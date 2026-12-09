@@ -22,6 +22,7 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
+from typing import Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
@@ -44,8 +45,24 @@ def admin_password():
     return pwd or os.environ.get("ADMIN_PASSWORD", "admin")
 
 
-def admin_token(pwd=None):
-    return hmac.new(b"novel-site-v1", (pwd or admin_password()).encode("utf-8"), hashlib.sha256).hexdigest()
+TOKEN_DAYS = 7
+
+
+def admin_token(pwd=None, day=None):
+    """token 按天滚动，只保留最近 7 天有效，泄露了也不会长期可用。"""
+    pwd = pwd or admin_password()
+    day = day or time.strftime("%Y%m%d")
+    return hmac.new(b"novel-site-v1", (pwd + "|" + day).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def token_valid(tok):
+    if not tok:
+        return False
+    for i in range(TOKEN_DAYS):
+        d = time.strftime("%Y%m%d", time.localtime(time.time() - i * 86400))
+        if hmac.compare_digest(tok, admin_token(None, d)):
+            return True
+    return False
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories(
@@ -87,6 +104,18 @@ CREATE TABLE IF NOT EXISTS settings(
     key TEXT PRIMARY KEY,
     value TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS user_state(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device TEXT NOT NULL,
+    book_id INTEGER NOT NULL,
+    score INTEGER DEFAULT 0,
+    last_ch INTEGER DEFAULT 0,
+    last_pct REAL DEFAULT 0,
+    bookmarks TEXT DEFAULT '',
+    updated_at TEXT,
+    UNIQUE(device, book_id)
+);
+CREATE INDEX IF NOT EXISTS ix_state_book ON user_state(book_id);
 """
 
 DEFAULT_SETTINGS = {
@@ -104,6 +133,8 @@ DEFAULT_SETTINGS = {
     "tts_engine": "auto",
     "tts_edge_voice": "zh-CN-XiaoxiaoNeural",
     "admin_password": "admin",
+    "force_update": "0",
+    "min_version": "1.0.0",
 }
 
 
@@ -122,6 +153,26 @@ def now():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def fts_init(c):
+    """章节全文索引（trigram 分词，中文也能命中）；老库/不支持的环境自动退化成 LIKE。"""
+    try:
+        c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS chapter_fts USING fts5(title, content, tokenize='trigram')")
+        c.execute("CREATE TRIGGER IF NOT EXISTS trg_ch_ins AFTER INSERT ON chapters BEGIN "
+                  "INSERT INTO chapter_fts(rowid, title, content) VALUES(new.id, new.title, new.content); END")
+        c.execute("CREATE TRIGGER IF NOT EXISTS trg_ch_upd AFTER UPDATE ON chapters BEGIN "
+                  "DELETE FROM chapter_fts WHERE rowid = old.id; "
+                  "INSERT INTO chapter_fts(rowid, title, content) VALUES(new.id, new.title, new.content); END")
+        c.execute("CREATE TRIGGER IF NOT EXISTS trg_ch_del AFTER DELETE ON chapters BEGIN "
+                  "DELETE FROM chapter_fts WHERE rowid = old.id; END")
+        total = c.execute("SELECT COUNT(*) FROM chapters").fetchone()[0]
+        idx = c.execute("SELECT COUNT(*) FROM chapter_fts").fetchone()[0]
+        if total and idx != total:
+            c.execute("DELETE FROM chapter_fts")
+            c.execute("INSERT INTO chapter_fts(rowid, title, content) SELECT id, title, content FROM chapters")
+    except Exception as e:
+        print("FTS 不可用，搜索回退 LIKE：", e)
+
+
 def init_db():
     with db() as c:
         c.executescript(SCHEMA)
@@ -133,6 +184,7 @@ def init_db():
             if k not in existing:
                 c.execute("INSERT INTO settings(key, value) VALUES(?,?)", (k, v))
         # 合并同名分类（历史原因可能重复），书统一指向保留的 id
+        fts_init(c)
         dups = c.execute("SELECT name, COUNT(*) AS n, MIN(id) AS keep FROM categories "
                          "GROUP BY name HAVING n > 1").fetchall()
         for d in dups:
@@ -143,7 +195,7 @@ def init_db():
 
 
 def require_admin(x_admin_token: str = Header(default="")):
-    if not x_admin_token or not hmac.compare_digest(x_admin_token, admin_token()):
+    if not token_valid(x_admin_token):
         raise HTTPException(status_code=401, detail="未授权，请先登录后台")
     return True
 
@@ -422,7 +474,7 @@ def site_info():
     return settings_dict()
 
 
-APP_VERSION = "1.6.16"
+APP_VERSION = "1.6.17"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -450,14 +502,30 @@ def latest_apk():
     return best, best_ver
 
 
+def notes_text():
+    """更新说明：由打包脚本把 manifest 的 changelog 写进 notes.txt。"""
+    for name in ("notes.txt", "NOTES.txt"):
+        f = BASE / name
+        if f.exists():
+            try:
+                return f.read_text(encoding="utf-8").strip()
+            except Exception:
+                return ""
+    return ""
+
+
 @app.get("/api/app/version")
 def app_version():
-    """手机 APK 启动时查版本：apk_url 可在站内直下，也可回落 GitHub 直链。"""
+    """手机 APK 启动时查版本：apk_url 站内直下，notes 为本次更新说明。"""
     apk, apk_ver = latest_apk()
-    return {"version": APP_VERSION, "apk_page": APK_PAGE, "min_supported": "1.0.0",
+    cfg = settings_dict()
+    return {"version": APP_VERSION, "apk_page": APK_PAGE,
+            "min_supported": cfg.get("min_version") or "1.0.0",
             "apk_version": apk_ver or APP_VERSION,
             "apk_url": ("/api/app/apk/" + apk.name) if apk else (APK_DL % (APP_VERSION, APP_VERSION)),
-            "apk_size": apk.stat().st_size if apk else 0}
+            "apk_size": apk.stat().st_size if apk else 0,
+            "notes": notes_text()[:600],
+            "force": 1 if cfg.get("force_update") == "1" else 0}
 
 
 @app.get("/api/app/apk/{name}")
@@ -824,9 +892,10 @@ def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
     return {"total": total, "page": page, "size": size, "items": items}
 
 
-def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8):
-    """智能推荐：人气 + 同品类偏好 + 上新 + 随机探索，已读过的下沉。"""
+def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8, dis_ids=None):
+    """智能推荐：人气 + 同品类偏好 + 上新 + 随机探索，已读过的下沉，不感兴趣的强降权。"""
     liked_ids = [int(x) for x in (liked_ids or []) if str(x).isdigit()]
+    dis = set(int(x) for x in (dis_ids or []) if str(x).isdigit())
     seen_ids = set(int(x) for x in (seen_ids or []) if str(x).isdigit())
     cfg = settings_dict()
     enabled = cfg.get("rec_enabled", "1") == "1"
@@ -884,6 +953,9 @@ def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8):
         if b["id"] in seen_ids:
             s -= 7
             reason = "看过"
+        if b["id"] in dis:
+            s -= 12
+            reason = "少推荐"
         s += (((b["id"] * 2654435761 + seed * 7919) % 1000) / 1000.0) * 2.2
         b["reason"] = reason
         b["_s"] = s
@@ -897,13 +969,15 @@ def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8):
 
 
 @app.get("/api/recommend")
-def recommend(page: int = 1, size: int = 8, seed: int = 0, liked: str = "", seen: str = ""):
-    """推荐流：liked=书架/历史书籍 id，seen=已展示 id，用于个性化排序。"""
+def recommend(page: int = 1, size: int = 8, seed: int = 0, liked: str = "", seen: str = "",
+              dis: str = ""):
+    """推荐流：liked=书架/历史书籍 id，seen=已展示 id，dis=不感兴趣 id（降权不剔除）。"""
     page = max(1, page)
     size = min(30, max(1, size))
     liked_list = [x for x in liked.split(",") if x.strip().isdigit()]
     seen_list = [x for x in seen.split(",") if x.strip().isdigit()]
-    return build_recommend(liked_list, seen_list, seed, page, size)
+    dis_list = [x for x in dis.split(",") if x.strip().isdigit()]
+    return build_recommend(liked_list, seen_list, seed, page, size, dis_list)
 
 
 @app.get("/api/books/{book_id}")
@@ -916,6 +990,11 @@ def book_detail(book_id: int):
         ch = rows(c, "SELECT id, idx, title FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,))
     book = dict(b)
     book["views"] = (book.get("views") or 0) + 1
+    with db() as c2:
+        agg = c2.execute("SELECT COUNT(*) AS n, AVG(score) AS a FROM user_state "
+                         "WHERE book_id=? AND score>0", (book_id,)).fetchone()
+    book["rating"] = round(agg["a"] or 0, 1)
+    book["rating_count"] = agg["n"] or 0
     return {"book": book, "chapters": ch}
 
 
@@ -935,38 +1014,51 @@ def chapter_detail(chapter_id: int):
 
 
 @app.get("/api/books/{book_id}/search")
-def book_search(book_id: int, q: str = "", limit: int = 40):
-    """全书搜索：章节标题 + 正文句子，可用于搜句子、章节、角色名。"""
+def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0):
+    """全书搜索：优先走 FTS5 trigram 索引，命中后取章节 + 分页 + 精确字符位置（pos）。"""
     kw = (q or "").strip()
-    if len(kw) < 1:
-        return {"q": kw, "total": 0, "items": []}
+    if not kw:
+        return {"q": kw, "total": 0, "items": [], "has_more": False}
     limit = min(50, max(1, limit))
+    offset = max(0, offset)
     like = "%" + kw + "%"
-    items = []
     with db() as c:
-        chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,)).fetchall()
-    total = 0
+        ids = None
+        if len(kw) >= 3:   # trigram 分词至少要 3 个字，短词直接扫正文
+            try:
+                ids = [r[0] for r in c.execute(
+                    "SELECT f.rowid FROM chapter_fts f JOIN chapters ch ON ch.id=f.rowid "
+                    "WHERE ch.book_id=? AND chapter_fts MATCH ? ORDER BY f.rowid",
+                    (book_id, '"' + kw.replace('"', '""') + '"')).fetchall()]
+            except Exception:
+                ids = None
+        if ids:
+            chs = [c.execute("SELECT id, idx, title, content FROM chapters WHERE id=?", (i,)).fetchone() for i in ids]
+            chs = [x for x in chs if x]
+        else:
+            chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? ORDER BY idx, id",
+                            (book_id,)).fetchall()
+
+    items, total = [], 0
     for ch in chs:
         text = ch["content"] or ""
         title = ch["title"] or ""
         hits = []
         pos = text.find(kw)
-        while pos >= 0 and len(hits) < 3:
-            hits.append(text[max(0, pos - 18): pos + len(kw) + 22].replace("\n", " "))
+        while pos >= 0 and len(hits) < 4:
+            hits.append((pos, text[max(0, pos - 18): pos + len(kw) + 22].replace("\n", " ")))
             pos = text.find(kw, pos + len(kw))
         if kw in title:
-            hits.insert(0, "【标题】" + title)
+            hits.insert(0, (-1, "【标题】" + title))
         if not hits:
             continue
         total += 1
-        for snip in hits:
-            if len(items) >= limit:
-                break
-            items.append({"chapter_id": ch["id"], "idx": ch["idx"], "title": title, "snippet": snip.strip()})
-        if len(items) >= limit:
-            break
-    return {"q": kw, "total": total, "items": items}
-
+        for p, snip in hits:
+            items.append({"chapter_id": ch["id"], "idx": ch["idx"], "title": title,
+                          "snippet": snip.strip(), "pos": p})
+    page_items = items[offset: offset + limit]
+    return {"q": kw, "total": total, "items": page_items, "hits": len(items),
+            "has_more": offset + limit < len(items)}
 
 @app.get("/api/books/{book_id}/full")
 def book_full(book_id: int):
@@ -977,6 +1069,78 @@ def book_full(book_id: int):
             raise HTTPException(404, "书籍不存在")
         chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,)).fetchall()
     return {"book": dict(b), "chapters": [dict(x) for x in chs]}
+
+
+class StateIn(BaseModel):
+    device: str = ""
+    book: int = 0
+    score: int = -1
+    last_ch: int = -1
+    last_pct: float = -1
+    bookmark: Optional[dict] = None
+    mark_delete: int = 0
+
+
+@app.get("/api/state")
+def get_state(device: str = "", book: int = 0):
+    """本机评分/书签/进度 + 这本书的平均分。"""
+    if not device or not book:
+        return {"score": 0, "avg": 0, "count": 0, "last_ch": 0, "last_pct": 0, "bookmarks": []}
+    with db() as c:
+        r = c.execute("SELECT * FROM user_state WHERE device=? AND book_id=?", (device, book)).fetchone()
+        agg = c.execute("SELECT COUNT(*) AS n, AVG(score) AS a FROM user_state "
+                        "WHERE book_id=? AND score>0", (book,)).fetchone()
+    bms = []
+    if r and r["bookmarks"]:
+        try:
+            bms = json.loads(r["bookmarks"]) or []
+        except Exception:
+            bms = []
+    return {"score": (r["score"] if r else 0) or 0,
+            "avg": round(agg["a"] or 0, 1), "count": agg["n"] or 0,
+            "last_ch": (r["last_ch"] if r else 0) or 0,
+            "last_pct": (r["last_pct"] if r else 0) or 0,
+            "bookmarks": bms}
+
+
+@app.post("/api/state")
+def set_state(body: StateIn):
+    """一次接口覆盖：打分、存进度、加/删书签。"""
+    if not body.device or not body.book:
+        raise HTTPException(400, "参数不全")
+    with db() as c:
+        r = c.execute("SELECT * FROM user_state WHERE device=? AND book_id=?",
+                      (body.device, body.book)).fetchone()
+        bms = []
+        if r and r["bookmarks"]:
+            try:
+                bms = json.loads(r["bookmarks"]) or []
+            except Exception:
+                bms = []
+        score = body.score if body.score >= 0 else ((r["score"] if r else 0) or 0)
+        last_ch = body.last_ch if body.last_ch >= 0 else ((r["last_ch"] if r else 0) or 0)
+        last_pct = body.last_pct if body.last_pct >= 0 else ((r["last_pct"] if r else 0) or 0)
+        if body.mark_delete:
+            bms = [x for x in bms if int(x.get("cid") or 0) != int(body.mark_delete)]
+        if body.bookmark:
+            bm = dict(body.bookmark)
+            bm["t"] = int(time.time())
+            bms = [x for x in bms if not (int(x.get("cid") or 0) == int(bm.get("cid") or 0)
+                                         and int(x.get("pos") or 0) == int(bm.get("pos") or 0))]
+            bms.insert(0, bm)
+        bms = bms[:200]
+        if r:
+            c.execute("UPDATE user_state SET score=?, last_ch=?, last_pct=?, bookmarks=?, updated_at=? "
+                      "WHERE id=?", (int(score), int(last_ch), float(last_pct),
+                                     json.dumps(bms, ensure_ascii=False), now(), r["id"]))
+        else:
+            c.execute("INSERT INTO user_state(device, book_id, score, last_ch, last_pct, bookmarks, updated_at) "
+                      "VALUES(?,?,?,?,?,?,?)", (body.device, body.book, int(score), int(last_ch),
+                                                float(last_pct), json.dumps(bms, ensure_ascii=False), now()))
+        agg = c.execute("SELECT COUNT(*) AS n, AVG(score) AS a FROM user_state "
+                        "WHERE book_id=? AND score>0", (body.book,)).fetchone()
+    return {"ok": True, "score": int(score), "avg": round(agg["a"] or 0, 1), "count": agg["n"] or 0,
+            "bookmarks": bms}
 
 
 @app.get("/api/ads")
@@ -995,7 +1159,8 @@ class LoginIn(BaseModel):
 def admin_login(body: LoginIn):
     if not hmac.compare_digest(body.password, admin_password()):
         raise HTTPException(401, "密码错误")
-    return {"token": admin_token()}
+    return {"token": admin_token(), "need_change": admin_password() == "admin",
+            "expires_in_days": TOKEN_DAYS}
 
 
 class PasswordIn(BaseModel):

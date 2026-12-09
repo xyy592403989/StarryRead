@@ -36,6 +36,11 @@ def sync_sources():
     ui_src = FPK / "_ui"
     if ui_src.is_dir():
         shutil.copytree(ui_src, target / "ui")
+    # 把 manifest 的 changelog 写进 app/notes.txt，供 /api/app/version 返回更新说明
+    for line in (FPK / "manifest").read_text(encoding="utf-8").splitlines():
+        if line.startswith("changelog="):
+            (target / "notes.txt").write_text(line.split("=", 1)[1].strip(), encoding="utf-8")
+            break
     print(f"[1/3] 源码已同步到 {target}")
 
 

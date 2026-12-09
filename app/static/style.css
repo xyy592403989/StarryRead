@@ -412,3 +412,26 @@ body.night .set-chip.on{background:#33251d;color:#ff9a63}
 .reader2.imm .rd-wrap{min-height:72vh}
 .reader2.imm .rd-float{position:fixed;left:auto;top:auto;right:16px;bottom:96px;transform:none}
 .reader2.imm .rd-float button{min-width:52px;height:52px;border-radius:26px;font-size:15px;opacity:.92}
+
+/* ---- 1.6.17 书架多选 / 撤销 / 搜索高亮 / 书签 ---- */
+.sh-item.editing{cursor:pointer}
+.sh-item.sel .sh-cover{outline:2.5px solid var(--primary);outline-offset:1px}
+.sh-check{position:absolute;right:6px;top:6px;width:20px;height:20px;border-radius:50%;background:rgba(0,0,0,.42);color:#fff;font-size:12px;line-height:20px;text-align:center}
+.sh-item.sel .sh-check{background:var(--primary)}
+.shelf-bar{position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto;display:flex;gap:10px;padding:8px 14px;background:var(--card);box-shadow:0 -2px 14px rgba(0,0,0,.1);z-index:30;border-radius:14px 14px 0 0}
+.shelf-bar button{flex:1;height:40px;border:0;border-radius:20px;font-size:14px;font-family:inherit}
+.sb-all{background:#f2f2f5;color:#555}
+.sb-del{background:#ffe9e6;color:#e64c3c}
+.sb-del[disabled]{opacity:.45}
+.sb-done{background:var(--primary);color:#fff}
+.toast.undo{display:flex;align-items:center;gap:16px;padding:10px 18px}
+.toast.undo b{color:#ffd479;font-weight:600}
+.rd-hit{background:rgba(255,196,0,.34);border-radius:3px;padding:0 1px}
+.bm-avg{font-size:12px;color:#8d8d96;margin-top:2px}
+.bm-bms{margin:8px 0 12px}
+.bm-bm{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.bm-jump{flex:1;display:flex;justify-content:space-between;align-items:center;border:0;background:var(--card);border-radius:10px;padding:9px 12px;font-size:13px;color:#3a3a42;text-align:left;font-family:inherit}
+.bm-x{width:28px;height:28px;border-radius:14px;border:0;background:#f2f2f5;color:#8d8d96;font-size:14px;flex:none}
+body.night .bm-jump,body.night .bm-x{background:#1f1f24;color:#ddd}
+.set-btn.ghost{background:#f2f2f5;color:#555}
+body.night .set-btn.ghost{background:#26262b;color:#ccc}

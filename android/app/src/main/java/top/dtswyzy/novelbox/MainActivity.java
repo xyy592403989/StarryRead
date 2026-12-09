@@ -212,16 +212,28 @@ public class MainActivity extends Activity {
                 final String page = o.optString("apk_page", "");
                 final String apkPath = o.optString("apk_url", "");
                 final String apkVer = o.optString("apk_version", "");
+                final String notes = o.optString("notes", "");
+                final boolean force = o.optInt("force", 0) == 1;
+                final int apkSize = o.optInt("apk_size", 0);
                 if (ver.isEmpty() || compareVersion(ver, BuildConfigVersion()) <= 0) return;
-                runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("发现新版本 " + ver)
-                        .setMessage("当前版本 " + BuildConfigVersion() + "。\n点「立即更新」会在应用内直接下载并安装，不用打开浏览器、也不用自己找安装包。")
-                        .setPositiveButton("立即更新", (d, w) -> {
-                            if (!apkPath.isEmpty()) startInAppUpdate(base, apkPath, apkVer.isEmpty() ? ver : apkVer);
-                            else openUrl(page);
-                        })
-                        .setNegativeButton("以后再说", (d, w) -> { })
-                        .show());
+                StringBuilder msg = new StringBuilder();
+                if (!notes.isEmpty()) msg.append(notes).append("\n\n");
+                msg.append("当前版本 ").append(BuildConfigVersion()).append(" → 新版本 ").append(ver);
+                if (apkSize > 0) msg.append("（").append(apkSize / 1024).append(" KB）");
+                msg.append("\n点「立即更新」在应用内直接下载安装，不用自己找安装包。");
+                if (force) msg.append("\n本次为强制更新。");
+                runOnUiThread(() -> {
+                    AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("发现新版本 " + ver)
+                            .setMessage(msg.toString())
+                            .setCancelable(!force)
+                            .setPositiveButton("立即更新", (d, w) -> {
+                                if (!apkPath.isEmpty()) startInAppUpdate(base, apkPath, apkVer.isEmpty() ? ver : apkVer);
+                                else openUrl(page);
+                            });
+                    if (!force) b.setNegativeButton("以后再说", (d, w) -> { });
+                    b.show();
+                });
             } catch (Exception ignored) {
             }
         }).start();
