@@ -1346,8 +1346,13 @@ function rdLayout(keepPage) {
   const body = document.getElementById('rdBody');
   if (!wrap || !body) return;
   const fs = getFont();
-  const h = Math.max(220, wrap.clientHeight - 34);
-  const w = Math.max(220, wrap.clientWidth - 34);
+  let h = wrap.clientHeight - 34;
+  if (!(h > 240)) {
+    // 首屏量不到高度时，用视口推算可用高度，别退化成一句话一页
+    const top = wrap.getBoundingClientRect().top || 60;
+    h = Math.max(240, window.innerHeight - top - 96);
+  }
+  const w = Math.max(220, (wrap.clientWidth || document.documentElement.clientWidth) - 34);
   const lines = Math.max(4, Math.floor(h / (fs * 1.85)) - 1);
   const perLine = Math.max(8, Math.floor(w / (fs * 1.04)));
   const perPage = Math.max(70, lines * perLine - 6);
@@ -1509,16 +1514,6 @@ function rdBind() {
   syncReaderShelf();
   const fromHere = document.getElementById('rdFromHere');
   if (fromHere) fromHere.onclick = listenFromHere;
-  const fp = document.getElementById('rdFloatPlay');
-  if (fp) fp.onclick = e => { e.stopPropagation(); if (tts.playing) stopTts(); else listenFromHere(); };
-  const fb = document.getElementById('rdFloatBack');
-  if (fb) fb.onclick = e => {
-    e.stopPropagation();
-    tts.follow = true;
-    if (tts.page !== rd.page) { rd.page = Math.max(0, Math.min(rd.pages - 1, tts.page)); rdRenderPage(); }
-    if (tts.playing) speakCurrent(); else startTts(rd.page);
-    toast('已回到刚才听到的位置');
-  };
 
   const toggleFloat = () => {
     const page = document.querySelector('.reader2');
@@ -1532,14 +1527,14 @@ function rdBind() {
   const TAP_MS = 260, TAP_PX = 10;
   const barHidden = () => { const pg = document.querySelector('.reader2'); return !!(pg && pg.classList.contains('imm')); };
   const tapAt = (clientX, clientY) => {
-    // 工具栏收起时，点任意位置只负责唤出，不翻页
-    if (barHidden()) { toggleFloat(); return; }
-    const r = wrap.getBoundingClientRect(), w = wrap.clientWidth;
-    const x = clientX - r.left;
-    if (clientY < r.top - 4 || clientY > r.top + wrap.clientHeight + 4) { toggleFloat(); return; }
-    if (x < w * 0.3) rdTurn(-1);
-    else if (x > w * 0.7) rdTurn(1);
-    else toggleFloat();
+    const r = wrap.getBoundingClientRect();
+    const w = wrap.clientWidth || r.width;
+    const h = wrap.clientHeight || r.height;
+    const x = clientX - r.left, y = clientY - r.top;
+    // 只有正文区域的正中间才唤出/收起底栏菜单；左右两侧一律翻页
+    if (x > w * 0.28 && x < w * 0.72 && y > h * 0.16 && y < h * 0.84) { toggleFloat(); return; }
+    if (x <= w * 0.28) rdTurn(-1);
+    else if (x >= w * 0.72) rdTurn(1);
   };
   wrap.addEventListener('touchstart', e => {
     const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); moved = false;
@@ -1626,7 +1621,6 @@ async function renderRead(cid) {
       <div class="meta">${esc(b.title || '')}${b.author ? ' · ' + esc(b.author) : ''}</div>
       <div class="rd-wrap" id="rdWrap">
         <div class="rd-body" id="rdBody" style="font-size:${getFont()}px"></div>
-        <div class="rd-float" id="rdFloat"><button id="rdFloatBack" title="回到刚才听到的位置">↩</button><button id="rdFloatPlay">听</button></div>
       </div>
       <div class="rd-bottom" id="rdBottom">
         <div class="rd-chap">
@@ -1649,8 +1643,12 @@ async function renderRead(cid) {
     (d.items || []).forEach(x => { rd.pc[Number(x.para) - 1] = Number(x.n); });
     if (typeof rdRenderPage === 'function') rdRenderPage();
   }).catch(() => { });
+  const pg0 = document.querySelector('.reader2');
+  if (pg0) { pg0.classList.add('imm'); pg0.setAttribute('data-bar', '0'); }
   rdLayout(false);
   rdBind();
+  // 首屏是空内容时量不到真实高度，稍微再排一次版，避免一页只显示两三行
+  requestAnimationFrame(() => setTimeout(() => { try { rdLayout(true); } catch (e) { } }, 60));
   const rdToc = document.getElementById('rdTocBtn');
   if (rdToc) rdToc.onclick = () => openTocSheet(ch.book_id, ch.id);
   const rdCm = document.getElementById('rdCmBtn');
@@ -2429,6 +2427,7 @@ function openParaComments(book, chapter, pi, text) {
     + '<input id="paIn" class="cm-in" placeholder="就这一段说点什么…" maxlength="200">'
     + '<button class="cm-send" id="paSend">发送</button></div>'
     + '<div id="paBox" class="cm-list"></div>');
+  m.classList.add('full');
   const box = document.getElementById('paBox');
   loadComments(box, book, chapter, 30, 'new', para);
   m.querySelector('#paSend').onclick = async () => {
