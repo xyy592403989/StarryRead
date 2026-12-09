@@ -553,8 +553,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setServer(String url) {
             if (url == null) return;
-            String u = url.trim();
-            while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+            String u0 = url.trim();
+            while (u0.endsWith("/")) u0 = u0.substring(0, u0.length() - 1);
+            final String u = u0;
             if (u.isEmpty()) return;
             sp.edit().putString(KEY_URL, u).apply();
             runOnUiThread(() -> {
