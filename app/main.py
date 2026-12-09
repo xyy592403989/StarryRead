@@ -422,7 +422,7 @@ def site_info():
     return settings_dict()
 
 
-APP_VERSION = "1.6.15"
+APP_VERSION = "1.6.16"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"

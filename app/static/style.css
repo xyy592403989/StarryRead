@@ -121,7 +121,8 @@ button{font-family:inherit;border:0;background:none;color:inherit;padding:0}
 .filters .sort svg *{fill:none;stroke:currentColor;stroke-width:1.8}
 
 .sh-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px 12px}
-.sh-item{position:relative;display:block}
+.sh-item{position:relative;display:block;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.sh-item *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .sh-cover{position:relative;aspect-ratio:3/4;border-radius:7px;overflow:hidden;background:linear-gradient(135deg,#ffb08a,#ff7a45);box-shadow:0 2px 8px rgba(0,0,0,.06)}
 .sh-cover img{width:100%;height:100%;object-fit:cover}
 .sh-cover .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:18px;font-weight:800;padding:8px;text-align:center;line-height:1.3}

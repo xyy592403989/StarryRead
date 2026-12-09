@@ -169,6 +169,17 @@ public class MainActivity extends Activity {
 
         web.setLongClickable(false);
         web.setHapticFeedbackEnabled(false);
+        // 彻底屏蔽长按弹出的系统文本菜单（复制/分享/全选/朗读）
+        web.setOnLongClickListener(v -> {
+            web.clearFocus();
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                    web.evaluateJavascript("try{document.getSelection&&document.getSelection().removeAllRanges();}catch(e){}", null);
+                }
+            } catch (Throwable ignored) { }
+            return true;
+        });
+        web.setHapticFeedbackEnabled(false);
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
 
         initTts();
