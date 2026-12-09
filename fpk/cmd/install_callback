@@ -12,6 +12,10 @@ mkdir -p "${TRIM_PKGVAR}/lib" "${TRIM_PKGVAR}/data"
   echo "pip_exit=$?"
 } >> "${LOG}" 2>&1
 
+# Edge 在线语音可选依赖：装不上不影响主程序（手机端会自动回落到在线合成）
+python3 -m pip install --target "${TRIM_PKGVAR}/lib" --no-warn-script-location --no-cache-dir \
+  -i https://pypi.tuna.tsinghua.edu.cn/simple "edge-tts>=6.1,<8" >> "${LOG}" 2>&1 || echo "edge-tts 可选依赖未装上（不影响使用）" >> "${LOG}"
+
 if ! PYTHONPATH="${TRIM_PKGVAR}/lib" python3 -c "import fastapi, uvicorn" >> "${LOG}" 2>&1; then
   echo "Python 依赖安装失败，请检查网络后重新安装。" > "${TRIM_TEMP_LOGFILE}"
   exit 1

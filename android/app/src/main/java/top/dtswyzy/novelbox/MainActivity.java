@@ -542,6 +542,26 @@ public class MainActivity extends Activity {
         public void setRate(float rate) {
             MainActivity.this.setTtsRate(rate);
         }
+
+        /** 供网页端「设置 → 服务器地址」读取当前地址 */
+        @JavascriptInterface
+        public String getServer() {
+            return sp.getString(KEY_URL, DEFAULT_URL);
+        }
+
+        /** 供网页端「设置 → 服务器地址」保存并重连（支持外网反代 https 地址） */
+        @JavascriptInterface
+        public void setServer(String url) {
+            if (url == null) return;
+            String u = url.trim();
+            while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+            if (u.isEmpty()) return;
+            sp.edit().putString(KEY_URL, u).apply();
+            runOnUiThread(() -> {
+                hideError();
+                web.loadUrl(u);
+            });
+        }
     }
 
     /** 朗读语速：0.5–3.0 倍速，立即对当前引擎生效 */

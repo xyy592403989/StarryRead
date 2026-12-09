@@ -71,9 +71,33 @@ function setFont(v) {
   if (rdBody) { rdBody.style.fontSize = v + 'px'; if (typeof rdLayout === 'function') rdLayout(true); }
   if (!el && !rdBody) route();
 }
-const isNight = () => localStorage.getItem('novel:night') === '1';
-const applyNight = () => document.body.classList.toggle('night', isNight());
-function toggleNight() { localStorage.setItem('novel:night', isNight() ? '0' : '1'); applyNight(); route(); }
+// ---------- 外观：跟随系统 / 浅色 / 深色 / 水墨屏 ----------
+const THEMES = [['auto', '跟随系统'], ['light', '浅色模式'], ['dark', '深色模式'], ['paper', '水墨屏模式']];
+const themeName = t => (THEMES.find(x => x[0] === t) || THEMES[0])[1];
+const sysDark = () => { try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) { return false; } };
+function getTheme() {
+  let t = localStorage.getItem('novel:theme');
+  if (!t) t = localStorage.getItem('novel:night') === '1' ? 'dark' : 'auto';
+  return THEMES.some(x => x[0] === t) ? t : 'auto';
+}
+function themeDark() { const t = getTheme(); return t === 'dark' || (t === 'auto' && sysDark()); }
+const isNight = () => themeDark();
+function applyTheme() {
+  const t = getTheme();
+  const dark = t === 'dark' || (t === 'auto' && sysDark());
+  document.body.classList.toggle('night', dark);
+  document.body.classList.toggle('paper', t === 'paper');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#141416' : '#ffffff');
+}
+const applyNight = applyTheme;
+function setTheme(t) {
+  localStorage.setItem('novel:theme', t);
+  localStorage.removeItem('novel:night');
+  applyTheme();
+  route();
+}
+function toggleNight() { setTheme(themeDark() ? 'light' : 'dark'); }
 
 const getCoins = () => Number(localStorage.getItem('novel:coins') || 0);
 const signedToday = () => localStorage.getItem('novel:sign') === new Date().toDateString();
@@ -138,7 +162,7 @@ function headerMine() {
       <button class="hd-icon" onclick="toast('扫码功能暂未开放')">${SV.scan}</button>
       ${searchPill()}
       <button class="hd-icon" onclick="toggleNight()">${SV.moon}</button>
-      <button class="hd-icon" onclick="toast('更多设置暂未开放')">${SV.menu}</button>
+      <button class="hd-icon" onclick="openSettings('menu')">${SV.menu}</button>
     </div>`;
 }
 
@@ -365,6 +389,178 @@ async function loadBigCards() {
   } catch (e) { }
 }
 
+// ---------- 设置面板：外观 / 用户管理 / 语音配置 / 关于应用 ----------
+const isAndroid = () => { try { return !!window.AndroidTTS; } catch (e) { return false; } };
+const engineLabel = k => ({ auto: '自动（本地优先）', local: '本地离线引擎', edge: 'Edge 在线语音', baidu: '在线合成' }[k] || '自动（本地优先）');
+let ttsOptsCache = null;
+async function ttsOptions() {
+  if (ttsOptsCache) return ttsOptsCache;
+  try {
+    ttsOptsCache = await api('/api/tts/options');
+  } catch (e) {
+    ttsOptsCache = { edge: { available: false, voices: [] }, local: { installed: false, models: [], runner: '' }, current: {} };
+  }
+  return ttsOptsCache;
+}
+function closeSheet() { const m = document.getElementById('setMask'); if (m) m.remove(); }
+function openSheet(title, body) {
+  closeSheet();
+  const m = document.createElement('div');
+  m.id = 'setMask';
+  m.className = 'set-mask';
+  m.innerHTML = '<div class="set-box"><div class="set-hd"><b>' + esc(title) + '</b><button class="set-x">✕</button></div><div class="set-bd">' + body + '</div></div>';
+  document.body.appendChild(m);
+  m.addEventListener('click', e => { if (e.target === m || e.target.classList.contains('set-x')) closeSheet(); });
+  return m;
+}
+function setStore(k, v) { localStorage.setItem(k, v); if (k === 'novel:ttsEngine') ttsOptsCache = null; }
+
+function openSettings(kind) {
+  kind = kind || 'menu';
+  if (kind === 'menu') {
+    openSheet('设置',
+      '<div class="set-list">'
+      + '<button class="set-row" onclick="openSettings(\'look\')"><span>外观</span><i class="val">' + esc(themeName(getTheme())) + ' ›</i></button>'
+      + '<button class="set-row" onclick="openSettings(\'user\')"><span>用户管理</span><i class="val">修改登录密码 ›</i></button>'
+      + '<button class="set-row" onclick="openSettings(\'voice\')"><span>语音配置</span><i class="val">' + esc(engineLabel(ttsCfg().engine)) + ' ›</i></button>'
+      + '<button class="set-row" onclick="openSettings(\'about\')"><span>关于应用</span><i class="val">›</i></button>'
+      + (isAndroid() ? '<button class="set-row" onclick="openSettings(\'server\')"><span>服务器地址</span><i class="val">›</i></button>' : '')
+      + '</div>');
+    return;
+  }
+
+  if (kind === 'look') {
+    const cur = getTheme();
+    const rows = THEMES.map(t => '<button class="set-row" data-t="' + t[0] + '"><span>' + t[1] + '</span><i class="val">' + (t[0] === cur ? '<b class="tick">✓</b>' : '') + '</i></button>').join('');
+    const m = openSheet('外观', '<div class="set-list">' + rows + '</div><div class="set-note">跟随系统会随手机的深色/浅色自动切换；水墨屏模式为高对比黑白配色。</div>');
+    m.querySelectorAll('.set-row').forEach(b => {
+      b.onclick = () => { setTheme(b.getAttribute('data-t')); toast('已切换为' + themeName(b.getAttribute('data-t'))); closeSheet(); };
+    });
+    return;
+  }
+
+  if (kind === 'user') {
+    const m = openSheet('用户管理',
+      '<div class="set-hd-sub">修改登录密码</div>'
+      + '<input class="set-in" id="pwOld" type="password" placeholder="原密码（默认 admin）">'
+      + '<input class="set-in" id="pwNew" type="password" placeholder="新密码（至少 4 位）">'
+      + '<input class="set-in" id="pwNew2" type="password" placeholder="再输一次新密码">'
+      + '<button class="set-btn" id="pwSave">保存新密码</button>'
+      + '<div class="set-note">密码用于网页端和手机端登录后台（/admin）。</div>');
+    document.getElementById('pwSave').onclick = async () => {
+      const o = document.getElementById('pwOld').value.trim();
+      const n1 = document.getElementById('pwNew').value.trim();
+      const n2 = document.getElementById('pwNew2').value.trim();
+      if (!o || !n1) return toast('请填写原密码和新密码');
+      if (n1.length < 4) return toast('新密码至少 4 位');
+      if (n1 !== n2) return toast('两次输入的新密码不一致');
+      try {
+        const r = await api('/api/password', { method: 'POST', body: JSON.stringify({ old: o, new: n1 }) });
+        if (r.token) { try { localStorage.setItem('admin:token', r.token); } catch (e) { } }
+        closeSheet();
+        toast('密码已修改，下次用新密码登录');
+      } catch (e) { toast(e.detail || e.message || '修改失败，请检查原密码'); }
+    };
+    return;
+  }
+
+  if (kind === 'voice') {
+    openVoiceSettings();
+    return;
+  }
+
+  if (kind === 'about') {
+    const m = openSheet('关于应用',
+      '<div class="about-box"><div class="about-logo">番</div>'
+      + '<div class="about-name">番茄书城</div>'
+      + '<div class="about-ver" id="aboutVer">版本 --</div></div>'
+      + '<div class="about-txt">一个自建的中文小说阅读站：书城、书架、分页阅读、逐句听书、后台管理一应俱全，数据都在自己的 NAS 上。</div>'
+      + '<div class="set-list"><div class="set-row"><span>作者</span><i class="val">薛羊羊</i></div>'
+      + '<div class="set-row"><span>服务端</span><i class="val">飞牛 fnOS · 原生应用</i></div>'
+      + '<div class="set-row"><span>客户端</span><i class="val">Android WebView</i></div></div>');
+    api('/api/app/version').then(v => {
+      const el = document.getElementById('aboutVer');
+      if (el && v && v.version) el.textContent = '版本 ' + v.version;
+    }).catch(() => { });
+    return m;
+  }
+
+  if (kind === 'server') {
+    let cur = '';
+    try { cur = (window.AndroidTTS && AndroidTTS.getServer) ? AndroidTTS.getServer() : ''; } catch (e) { }
+    openSheet('服务器地址',
+      '<input class="set-in" id="srvUrl" placeholder="http://192.168.1.99:8090" value="' + esc(cur) + '">'
+      + '<button class="set-btn" id="srvSave">保存并重新连接</button>'
+      + '<div class="set-note">内网用局域网地址；在外网可填 Fonu 反代出来的 https 地址（需配置证书）。</div>').querySelector('#srvSave').onclick = () => {
+      const u = document.getElementById('srvUrl').value.trim();
+      if (!/^https?:\/\//.test(u)) return toast('地址需以 http:// 或 https:// 开头');
+      try { AndroidTTS.setServer(u.replace(/\/$/, '')); } catch (e) { toast('保存失败'); }
+      closeSheet();
+    };
+    return;
+  }
+}
+
+async function openVoiceSettings() {
+  const opt = await ttsOptions();
+  const cfg = ttsCfg();
+  const eng = cfg.engine === 'edge' ? 'edge' : 'local';
+  const m = openSheet('语音配置',
+    '<div class="set-hd-sub">语音引擎</div>'
+    + '<div class="set-chips" id="vcEng">'
+    + '<button class="set-chip' + (eng === 'local' ? ' on' : '') + '" data-e="local">本地离线引擎</button>'
+    + '<button class="set-chip' + (eng === 'edge' ? ' on' : '') + '" data-e="edge">Edge 在线语音</button>'
+    + '</div><div id="vcBody"></div>'
+    + '<div class="set-note">手机上「听书」会用这里选的引擎合成；本地引擎更快、不依赖外网，Edge 在线音色更自然。</div>');
+
+  const body = () => {
+    const cur = ttsCfg();
+    const e = cur.engine === 'edge' ? 'edge' : 'local';
+    if (e === 'local') {
+      const models = (opt.local && opt.local.models) || [];
+      const row = models.length
+        ? models.map(n => '<button class="set-row" data-model="' + esc(n) + '"><span>' + esc(n.replace(/\.onnx$/i, '')) + '</span><i class="val">' + (n === cur.model ? '<b class="tick">✓</b>' : '') + '</i></button>').join('')
+        : '<div class="set-note">还没有本地模型库。到后台「语音听书」上传 piper 模型包，或在服务器上自建语音服务后填写地址。</div>';
+      return '<div class="set-hd-sub">本地模型库' + (models.length ? '<i class="val">共 ' + models.length + ' 个</i>' : '') + '</div>'
+        + '<div class="set-list">' + (models.length ? '<button class="set-row" data-model=""><span>自动选择</span><i class="val">' + (cur.model ? '' : '<b class="tick">✓</b>') + '</i></button>' + row : '') + '</div>'
+        + (opt.local && opt.local.installed ? '' : '<div class="set-note">本地引擎未安装，选择后会自动回落到在线语音。</div>');
+    }
+    const vs = (opt.edge && opt.edge.voices) || [];
+    return '<div class="set-hd-sub">在线音色' + (opt.edge && opt.edge.available ? '' : '<i class="val">服务器未装 edge-tts</i>') + '</div>'
+      + '<div class="set-list">' + vs.map(v => '<button class="set-row" data-voice="' + esc(v.id) + '"><span>' + esc(v.name) + '</span><i class="val">' + (v.id === (cur.voice || (vs[0] && vs[0].id)) ? '<b class="tick">✓</b>' : '') + '</i></button>').join('') + '</div>'
+      + (opt.edge && opt.edge.available ? '' : '<div class="set-note">服务器未安装 edge-tts 依赖时会自动改用在线合成（百度音质）。</div>');
+  };
+
+  const render = () => {
+    const b = document.getElementById('vcBody');
+    b.innerHTML = body();
+    b.querySelectorAll('[data-model]').forEach(x => {
+      x.onclick = () => {
+        setStore('novel:ttsModel', x.getAttribute('data-model'));
+        setStore('novel:ttsEngine', 'local');
+        document.querySelectorAll('#vcEng .set-chip').forEach(c => c.classList.toggle('on', c.getAttribute('data-e') === 'local'));
+        render(); toast('已选择本地模型');
+      };
+    });
+    b.querySelectorAll('[data-voice]').forEach(x => {
+      x.onclick = () => {
+        setStore('novel:ttsEdgeVoice', x.getAttribute('data-voice'));
+        setStore('novel:ttsEngine', 'edge');
+        document.querySelectorAll('#vcEng .set-chip').forEach(c => c.classList.toggle('on', c.getAttribute('data-e') === 'edge'));
+        render(); toast('已选择音色');
+      };
+    });
+  };
+  render();
+  m.querySelectorAll('#vcEng .set-chip').forEach(c => {
+    c.onclick = () => {
+      setStore('novel:ttsEngine', c.getAttribute('data-e'));
+      m.querySelectorAll('#vcEng .set-chip').forEach(x => x.classList.toggle('on', x === c));
+      render();
+    };
+  });
+}
+
 // ---------- 我的 ----------
 async function renderMine() {
   headerMine();
@@ -381,6 +577,12 @@ async function renderMine() {
     </div>
     <div class="me-icons">
       <a class="me-ic" href="#/history">${SV.clock}<span>浏览历史</span></a>
+    </div>
+    <div class="set-list">
+      <button class="set-row" onclick="openSettings('look')"><span>外观</span><i class="val">${esc(themeName(getTheme()))} ›</i></button>
+      <button class="set-row" onclick="openSettings('user')"><span>用户管理</span><i class="val">修改登录密码 ›</i></button>
+      <button class="set-row" onclick="openSettings('voice')"><span>语音配置</span><i class="val">${esc(engineLabel(ttsCfg().engine))} ›</i></button>
+      <button class="set-row" onclick="openSettings('about')"><span>关于应用</span><i class="val">›</i></button>
     </div>
     ${last ? `<a class="cont-card" href="#/read-book/${last.id}">
       <div class="cover">${last.cover ? `<img src="${esc(last.cover)}" alt="">` : ''}</div>
@@ -581,15 +783,28 @@ function speakCurrent() {
 let ttsAudio = null;
 let ttsPre = null;
 function ttsSpd() {
-  // 服务端可用的合成档位 1–7（5 为常速），超出部分交给 playbackRate 补
-  return Math.min(7, Math.max(1, Math.round(5 * clampRate(tts.rate))));
+  // 百度档位 1–7（5 为常速），Edge/本地引擎可到 15（3×），超出交给 playbackRate 补
+  const maxSpd = ttsCfg().engine === 'edge' ? 15 : 7;
+  return Math.min(maxSpd, Math.max(1, Math.round(5 * clampRate(tts.rate))));
 }
 function serverRate() {
   const spd = ttsSpd();
   return Math.min(3, Math.max(0.5, clampRate(tts.rate) / (spd / 5)));
 }
+function ttsCfg() {
+  return {
+    engine: localStorage.getItem('novel:ttsEngine') || 'auto',
+    voice: localStorage.getItem('novel:ttsEdgeVoice') || '',
+    model: localStorage.getItem('novel:ttsModel') || '',
+  };
+}
 function ttsUrl(text) {
-  return '/api/tts?spd=' + ttsSpd() + '&t=' + encodeURIComponent(String(text).slice(0, 200));
+  const c = ttsCfg();
+  let u = '/api/tts?spd=' + ttsSpd() + '&t=' + encodeURIComponent(String(text).slice(0, 200));
+  if (c.engine && c.engine !== 'auto') u += '&engine=' + encodeURIComponent(c.engine);
+  if (c.engine === 'edge' && c.voice) u += '&voice=' + encodeURIComponent(c.voice);
+  if (c.engine === 'local' && c.model) u += '&model=' + encodeURIComponent(c.model);
+  return u;
 }
 function serverSpeakLine(text) {
   const t = (text || '').trim();
@@ -997,6 +1212,10 @@ window.switchChannel = c => {
 };
 window.signIn = signIn;
 window.toggleNight = toggleNight;
+window.openSettings = openSettings;
+window.closeSheet = closeSheet;
+window.getTheme = getTheme;
+window.setTheme = setTheme;
 window.getFont = getFont;
 window.setFont = setFont;
 window.renderShelf = renderShelf;
@@ -1007,7 +1226,8 @@ window.delShelf = delShelf;
 window.shelfAllOn = shelfAllOn;
 
 (async function boot() {
-  applyNight();
+  applyTheme();
+  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (getTheme() === 'auto') applyTheme(); }); } catch (e) { }
   try { site = await api('/api/site'); } catch (e) { }
   if (site.site_name) document.title = site.site_name;
   window.addEventListener('hashchange', route);

@@ -1,6 +1,7 @@
 """番茄风格小说站 · 单容器后端
 FastAPI + SQLite，自带后台管理（书籍/章节/分类/广告/图片上传/站点设置）
 """
+import asyncio
 import hashlib
 import hmac
 import html as html_lib
@@ -34,8 +35,17 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "app.db"
 
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin")
-ADMIN_TOKEN = hmac.new(b"novel-site-v1", ADMIN_PASSWORD.encode("utf-8"), hashlib.sha256).hexdigest()
+def admin_password():
+    """后台密码：优先 settings 表里的 admin_password（手机端可改），其次环境变量。"""
+    try:
+        pwd = (settings_dict().get("admin_password") or "").strip()
+    except Exception:
+        pwd = ""
+    return pwd or os.environ.get("ADMIN_PASSWORD", "admin")
+
+
+def admin_token(pwd=None):
+    return hmac.new(b"novel-site-v1", (pwd or admin_password()).encode("utf-8"), hashlib.sha256).hexdigest()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories(
@@ -91,6 +101,9 @@ DEFAULT_SETTINGS = {
     "tts_local_url": "",
     "tts_local_method": "GET",
     "tts_local_token": "",
+    "tts_engine": "auto",
+    "tts_edge_voice": "zh-CN-XiaoxiaoNeural",
+    "admin_password": "admin",
 }
 
 
@@ -130,7 +143,7 @@ def init_db():
 
 
 def require_admin(x_admin_token: str = Header(default="")):
-    if not x_admin_token or not hmac.compare_digest(x_admin_token, ADMIN_TOKEN):
+    if not x_admin_token or not hmac.compare_digest(x_admin_token, admin_token()):
         raise HTTPException(status_code=401, detail="未授权，请先登录后台")
     return True
 
@@ -409,7 +422,7 @@ def site_info():
     return settings_dict()
 
 
-APP_VERSION = "1.6.11"
+APP_VERSION = "1.6.12"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -460,6 +473,61 @@ def app_apk(name: str):
 
 
 TTS_DIR = UPLOAD_DIR / "_tts"
+
+EDGE_VOICES = [
+    ("zh-CN-XiaoxiaoNeural", "晓晓 · 女声（标准）"),
+    ("zh-CN-XiaoyiNeural", "晓伊 · 女声（活泼）"),
+    ("zh-CN-XiaochenNeural", "晓辰 · 女声（自然）"),
+    ("zh-CN-XiaohanNeural", "晓涵 · 女声（沉稳）"),
+    ("zh-CN-YunxiNeural", "云希 · 男声（青年）"),
+    ("zh-CN-YunjianNeural", "云健 · 男声（浑厚）"),
+    ("zh-CN-YunyangNeural", "云扬 · 男声（播音）"),
+    ("zh-CN-XiaobeiNeural", "晓北 · 女声（东北）"),
+    ("zh-CN-XiaoniNeural", "晓妮 · 女声（陕西）"),
+]
+
+
+def edge_available():
+    try:
+        import edge_tts  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _edge_tts(text, spd, voice=""):
+    """微软 Edge 在线语音（edge-tts），返回 mp3 字节或 None。"""
+    try:
+        import edge_tts
+    except Exception:
+        return None
+    voice = voice or "zh-CN-XiaoxiaoNeural"
+    pct = int(round((spd / 5.0 - 1) * 100))
+    pct = max(-60, min(200, pct))
+    rate = "%+d%%" % pct
+
+    async def go():
+        comm = edge_tts.Communicate(text, voice, rate=rate)
+        buf = bytearray()
+        async for ch in comm.stream():
+            if ch.get("type") == "audio":
+                buf.extend(ch.get("data") or b"")
+        return bytes(buf)
+
+    try:
+        data = asyncio.run(go())
+    except Exception:
+        return None
+    if len(data) < 2000:
+        return None
+    return data, ".mp3"
+
+
+def engine_models():
+    """本地离线引擎里的 piper 模型清单（*.onnx）。"""
+    if not TTS_ENGINE_DIR.exists():
+        return []
+    return [p.name for p in sorted(TTS_ENGINE_DIR.rglob("*.onnx")) if p.is_file()]
 
 
 def _local_tts(text, spd):
@@ -520,7 +588,14 @@ def _engine_runner():
     return None
 
 
-def _engine_model():
+def _engine_model(name=""):
+    if name:
+        p = TTS_ENGINE_DIR / name
+        if p.is_file():
+            return p
+        for q in TTS_ENGINE_DIR.rglob(name):
+            if q.is_file():
+                return q
     for pat in ("*.onnx", "*/*.onnx"):
         for p in sorted(TTS_ENGINE_DIR.glob(pat)):
             if p.is_file():
@@ -541,7 +616,7 @@ def tts_engine_status():
             "model": (model.name if model else "")}
 
 
-def _engine_tts(text, spd):
+def _engine_tts(text, spd, model_name=""):
     """跑站内本地离线引擎（模型包由后台上传），返回音频字节或 None。"""
     runner = _engine_runner()
     if not runner:
@@ -559,7 +634,7 @@ def _engine_tts(text, spd):
             subprocess.run(cmd, cwd=str(TTS_ENGINE_DIR), env=env, timeout=40,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         else:
-            model = _engine_model()
+            model = _engine_model(model_name)
             if not model:
                 return None
             try:
@@ -636,53 +711,70 @@ def admin_tts_engine_remove(x_admin_token: str = Header(default="")):
     return tts_engine_status()
 
 
+@app.get("/api/tts/options")
+def tts_options():
+    """手机端「语音配置」用：可选的本地模型库 + Edge 音色。"""
+    st = tts_engine_status()
+    cfg = settings_dict()
+    return {
+        "edge": {"available": edge_available(),
+                 "voices": [{"id": i, "name": n} for i, n in EDGE_VOICES]},
+        "local": {"installed": st["installed"], "runner": st["runner"],
+                  "models": engine_models(), "size": st["size"]},
+        "current": {"engine": cfg.get("tts_engine") or "auto",
+                    "voice": cfg.get("tts_edge_voice") or EDGE_VOICES[0][0]},
+    }
+
+
+def _tts_response(data, ext, key):
+    TTS_DIR.mkdir(parents=True, exist_ok=True)
+    f = TTS_DIR / (key + ext)
+    if not f.exists():
+        f.write_bytes(data)
+    return FileResponse(str(f),
+                        media_type="audio/wav" if ext == ".wav" else "audio/mpeg",
+                        headers={"Cache-Control": "public, max-age=604800"})
+
+
 @app.get("/api/tts")
-def api_tts(t: str = "", spd: int = 5):
-    """朗读音频：本地离线引擎 > 后台配置的引擎地址 > 在线合成。"""
+def api_tts(t: str = "", spd: int = 5, engine: str = "", voice: str = "", model: str = ""):
+    """朗读音频。engine=local（本地离线引擎/自建地址）| edge（Edge 在线语音）| baidu；auto 走本地优先。"""
     text = (t or "").strip()[:200]
     if not text:
         raise HTTPException(400, "文本为空")
-    spd = max(1, min(15, int(spd)))  # 1–15，5 为常速；手机端 0.5×–3× 对应 3–15
+    spd = max(1, min(15, int(spd)))
     cfg = settings_dict()
-    if tts_engine_status()["installed"]:
-        engine = "engine"
-    elif (cfg.get("tts_local_url") or "").strip():
-        engine = "local"
+    want = (engine or cfg.get("tts_engine") or "auto").strip().lower()
+    if want in ("", "auto"):
+        cands = ["local", "edge", "baidu"]
+    elif want == "baidu":
+        cands = ["baidu"]
     else:
-        engine = "baidu"
-        spd = min(7, spd)  # 在线合成只接受 1–7 档
-    key = hashlib.md5(("%s|%d|%s" % (engine, spd, text)).encode("utf-8")).hexdigest()
-    TTS_DIR.mkdir(parents=True, exist_ok=True)
-    if engine == "engine":
-        got = _engine_tts(text, spd)
+        cands = [want, "baidu"]
+    local_model = model or ""
+    edge_voice = voice or (cfg.get("tts_edge_voice") or "")
+
+    for kind in cands:
+        got = None
+        if kind == "local":
+            if tts_engine_status()["installed"]:
+                got = _engine_tts(text, spd, local_model)
+            elif (cfg.get("tts_local_url") or "").strip():
+                got = _local_tts(text, spd)
+        elif kind == "edge":
+            got = _edge_tts(text, spd, edge_voice)
         if got:
             data, ext = got
-            cache_file = TTS_DIR / (key + ext)
-            if not cache_file.exists():
-                cache_file.write_bytes(data)
-            return FileResponse(str(cache_file),
-                                media_type="audio/wav" if ext == ".wav" else "audio/mpeg",
-                                headers={"Cache-Control": "public, max-age=604800"})
-        engine = "baidu"
-        spd = min(7, spd)
-        key = hashlib.md5(("b|%d|%s" % (spd, text)).encode("utf-8")).hexdigest()
-    elif engine == "local":
-        got = _local_tts(text, spd)
-        if got:
-            data, ext = got
-            cache_file = TTS_DIR / (key + ext)
-            if not cache_file.exists():
-                cache_file.write_bytes(data)
-            return FileResponse(str(cache_file),
-                                media_type="audio/wav" if ext == ".wav" else "audio/mpeg",
-                                headers={"Cache-Control": "public, max-age=604800"})
-        engine = "baidu"
-        spd = min(7, spd)
-        key = hashlib.md5(("b|%d|%s" % (spd, text)).encode("utf-8")).hexdigest()
+            key = hashlib.md5(("%s|%s|%d|%s" % (kind, local_model or edge_voice, spd, text)).encode("utf-8")).hexdigest()
+            return _tts_response(data, ext, key)
+
+    spd_b = min(7, spd)
+    key = hashlib.md5(("baidu|%d|%s" % (spd_b, text)).encode("utf-8")).hexdigest()
     cache_file = TTS_DIR / (key + ".mp3")
+    TTS_DIR.mkdir(parents=True, exist_ok=True)
     if not cache_file.exists():
         url = ("https://fanyi.baidu.com/gettts?lan=zh&text=%s&spd=%d&source=web"
-               % (urllib.parse.quote(text), spd))
+               % (urllib.parse.quote(text), spd_b))
         req = urllib.request.Request(url, headers={
             "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
             "Referer": "https://fanyi.baidu.com/",
@@ -697,7 +789,6 @@ def api_tts(t: str = "", spd: int = 5):
         cache_file.write_bytes(data)
     return FileResponse(str(cache_file), media_type="audio/mpeg",
                         headers={"Cache-Control": "public, max-age=604800"})
-
 
 @app.get("/api/home")
 def home():
@@ -857,9 +948,28 @@ class LoginIn(BaseModel):
 
 @app.post("/api/admin/login")
 def admin_login(body: LoginIn):
-    if not hmac.compare_digest(body.password, ADMIN_PASSWORD):
+    if not hmac.compare_digest(body.password, admin_password()):
         raise HTTPException(401, "密码错误")
-    return {"token": ADMIN_TOKEN}
+    return {"token": admin_token()}
+
+
+class PasswordIn(BaseModel):
+    old: str = ""
+    new: str = ""
+
+
+@app.post("/api/password")
+def change_password(body: PasswordIn):
+    """手机端「用户管理」改登录密码：用原密码校验，改完返回新 token。"""
+    cur = admin_password()
+    if not hmac.compare_digest(body.old or "", cur):
+        raise HTTPException(401, "原密码不正确")
+    nw = (body.new or "").strip()
+    if len(nw) < 4:
+        raise HTTPException(400, "新密码至少 4 位")
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('admin_password', ?)", (nw,))
+    return {"ok": True, "token": admin_token(nw)}
 
 
 class BookIn(BaseModel):

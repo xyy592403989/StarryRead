@@ -324,3 +324,45 @@ body.night .rd-status{color:#8d8d96}
 .fq-entry .arrow{color:#c2c2c8;font-size:20px;flex:none}
 body.night .fq-entry{background:#1e1e21;border-color:#33251d}
 body.night .fq-entry .t{color:#e8e8ec}
+
+/* ============ 水墨屏 ============ */
+body.paper{
+  --primary:#1a1a1a;--primary-soft:#f0f0f0;--bg:#fff;--card:#fff;
+  --text:#0d0d0d;--text-2:#5c5c5c;--text-3:#9b9b9b;--line:#dcdcdc;--chip:#f1f1f1;
+}
+body.paper #hdr,body.paper .tabbar{background:#fff;border-color:#dcdcdc}
+body.paper img,body.paper .cover img,body.paper .cv img{filter:grayscale(1) contrast(1.12)}
+body.paper .cover,body.paper .cv{background:#f1f1f1}
+body.paper .search-pill,body.paper .cat-btn{box-shadow:none;border:1px solid #dcdcdc;background:#fff}
+body.paper .me-avatar,body.paper .hot,body.paper .tag{background:#1a1a1a!important;color:#fff!important}
+body.paper .btn,body.paper .set-btn,body.paper .vchip{background:#1a1a1a;color:#fff}
+body.paper .reader .content{color:#0d0d0d}
+
+/* ============ 设置面板 ============ */
+.set-mask{position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:400;display:flex;align-items:flex-end;animation:fadeIn .16s ease}
+.set-box{width:100%;max-width:640px;margin:0 auto;background:var(--card);color:var(--text);border-radius:18px 18px 0 0;padding:0 0 calc(14px + env(safe-area-inset-bottom));max-height:84vh;overflow:auto;animation:setUp .2s ease}
+@keyframes setUp{from{transform:translateY(18px);opacity:.6}to{transform:none;opacity:1}}
+.set-hd{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 10px;font-size:16px}
+.set-hd b{font-size:16px}
+.set-x{width:30px;height:30px;border:0;border-radius:15px;background:var(--chip);color:var(--text-2);font-size:15px;line-height:1}
+.set-bd{padding:0 14px}
+.set-hd-sub{display:flex;align-items:center;justify-content:space-between;padding:10px 4px 6px;font-size:13px;color:var(--text-2)}
+.set-list{background:var(--card);border-radius:14px}
+.set-row{display:flex;align-items:center;justify-content:space-between;width:100%;padding:14px 6px;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--text);font-size:15px;text-align:left}
+.set-row:last-child{border-bottom:0}
+.set-row .val{font-style:normal;color:var(--text-2);font-size:13px;display:flex;align-items:center;gap:6px}
+.set-row .tick{color:var(--primary);font-weight:700}
+body.paper .set-row .tick{color:#111}
+.set-in{width:100%;height:46px;border-radius:12px;background:var(--chip);border:1px solid var(--line);color:var(--text);padding:0 14px;font-size:15px;margin-top:10px;outline:none}
+.set-btn{width:100%;height:46px;margin-top:14px;border:0;border-radius:23px;background:var(--primary);color:#fff;font-size:15px;font-weight:600}
+.set-btn:active{opacity:.86}
+.set-note{padding:10px 6px 4px;font-size:12px;line-height:1.6;color:var(--text-2)}
+.set-chips{display:flex;gap:8px;flex-wrap:wrap;padding:2px 2px 6px}
+.set-chip{padding:9px 14px;border-radius:16px;border:1px solid var(--line);background:var(--chip);color:var(--text);font-size:13.5px}
+.set-chip.on{background:var(--primary-soft);border-color:var(--primary);color:var(--primary);font-weight:600}
+body.night .set-chip.on{background:#33251d;color:#ff9a63}
+.about-box{display:flex;flex-direction:column;align-items:center;padding:12px 0 6px}
+.about-logo{width:64px;height:64px;border-radius:16px;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700}
+.about-name{margin-top:10px;font-size:18px;font-weight:700}
+.about-ver{margin-top:2px;font-size:12px;color:var(--text-2)}
+.about-txt{padding:12px 8px;font-size:13px;line-height:1.7;color:var(--text-2)}
