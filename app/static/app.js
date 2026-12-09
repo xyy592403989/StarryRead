@@ -594,6 +594,8 @@ function openSheet(title, body) {
 }
 function setStore(k, v) { localStorage.setItem(k, v); if (k === 'novel:ttsEngine') ttsOptsCache = null; }
 
+function needPwdChange() { return String(site.need_pwd_change || '') === '1'; }
+
 function openSettings(kind) {
   kind = kind || 'menu';
   if (kind === 'menu') {
@@ -626,7 +628,8 @@ function openSettings(kind) {
       + '<input class="set-in" id="pwNew" type="password" placeholder="新密码（至少 4 位）">'
       + '<input class="set-in" id="pwNew2" type="password" placeholder="再输一次新密码">'
       + '<button class="set-btn" id="pwSave">保存新密码</button>'
-      + '<div class="set-note">密码用于网页端和手机端登录后台（/admin）。</div>');
+      + '<div class="set-note">密码用于网页端和手机端登录后台（/admin）。'
+      + (needPwdChange() ? '<b class="set-warn">当前还是默认密码 admin，客户拿到域名就能进后台，请先改掉。</b>' : '') + '</div>');
     document.getElementById('pwSave').onclick = async () => {
       const o = document.getElementById('pwOld').value.trim();
       const n1 = document.getElementById('pwNew').value.trim();
@@ -1234,6 +1237,7 @@ function rdRenderPage() {
   const pc = document.getElementById('rdPrevCh'), nc = document.getElementById('rdNextCh');
   if (pc) pc.style.opacity = rd.prev ? '1' : '.35';
   if (nc) nc.style.opacity = rd.next ? '1' : '.35';
+  syncReadPct();
   const ttsBtn = document.getElementById('rdTtsBtn');
   if (ttsBtn) ttsBtn.classList.toggle('on', !!tts.playing);
   if (rd.page === tts.page && tts.playing) rdHighlight(tts.idx); else rdHighlight(-1);
@@ -1254,6 +1258,16 @@ function jumpToChapter(cid, pos, kw) {
   try { sessionStorage.setItem('novel:jump', JSON.stringify({ cid: Number(cid), pos: Number(pos || 0), kw: kw || '' })); } catch (e) { }
   if (Number(cid) === Number(rd.cid)) { rdJumpPos(pos); rd.kw = kw || ''; rdRenderPage(); return; }
   location.hash = '#/read/' + cid;
+}
+
+let pctTimer = 0;
+function syncReadPct() {
+  if (!rd.book || !rd.pages) return;
+  const now = Date.now();
+  if (window.__pctAt && now - window.__pctAt < 5000) return;   // 5 秒最多同步一次
+  window.__pctAt = now;
+  const pct = Math.round((rd.page + 1) / rd.pages * 100);
+  pushState(rd.book.id, { last_pct: pct, last_ch: Number(rd.cid || 0) });
 }
 
 function rdTurn(delta) {
@@ -1505,18 +1519,16 @@ async function idbDel(k) {
 
 async function offlineChapter(cid) {
   try {
-    const keys = await idbKeys();
-    for (const k of keys) {
-      const v = await idbGet(k);
-      if (!v || !v.chapters) continue;
-      const idx = v.chapters.findIndex(x => Number(x.id) === Number(cid));
-      if (idx < 0) continue;
-      const ch = v.chapters[idx];
+    const rec = await idbGet('ch:' + Number(cid));
+    if (rec) {
+      const meta = await idbGet('book:' + Number(rec.bookId));
+      const ids = (meta && meta.ids) || [];
+      const idx = ids.indexOf(Number(cid));
       return {
-        chapter: { id: ch.id, idx: idx, title: ch.title, content: ch.content, book_id: v.bookId },
-        book: { id: v.bookId, title: v.title || '', author: v.author || '' },
-        prev_id: idx > 0 ? v.chapters[idx - 1].id : null,
-        next_id: idx < v.chapters.length - 1 ? v.chapters[idx + 1].id : null
+        chapter: { id: rec.id, idx: rec.idx, title: rec.title, content: rec.content, book_id: rec.bookId },
+        book: { id: rec.bookId, title: (meta && meta.title) || '', author: (meta && meta.author) || '' },
+        prev_id: idx > 0 ? ids[idx - 1] : null,
+        next_id: idx >= 0 && idx < ids.length - 1 ? ids[idx + 1] : null
       };
     }
   } catch (e) { }
@@ -1551,17 +1563,26 @@ async function downloadBook(bookId) {
   paint('…');
   try {
     const d = await api('/api/books/' + bookId + '/full');
-    const chs = (d.chapters || []).map(x => ({ id: x.id, title: x.title, content: x.content }));
+    const chs = (d.chapters || []).map((x, i) => ({ id: x.id, idx: x.idx || i + 1, title: x.title, content: x.content }));
     const total = chs.length;
-    const data = { t: Date.now(), bookId: bookId, title: (d.book && d.book.title) || '', author: (d.book && d.book.author) || '', chapters: chs };
+    const meta = { bookId: bookId, title: (d.book && d.book.title) || '', author: (d.book && d.book.author) || '',
+      ids: chs.map(x => x.id), n: total, t: Date.now() };
     try {
-      await idbPut('book:' + bookId, data);
+      for (let i = 0; i < chs.length; i++) {
+        const x = chs[i];
+        await idbPut('ch:' + x.id, { bookId: bookId, id: x.id, idx: x.idx, title: x.title, content: x.content });
+        if (i % 20 === 0 || i === chs.length - 1) paint(Math.round((i + 1) / total * 100) + '%');
+      }
+      await idbPut('book:' + bookId, meta);
     } catch (err) {
-      // IndexedDB 不可用时退回小体量 localStorage
+      // IndexedDB 不可用时退回 localStorage（仅小书能成功）
+      const data = { t: Date.now(), bookId: bookId, title: meta.title, author: meta.author,
+        chapters: chs.map(x => ({ id: x.id, title: x.title, content: x.content })) };
       try { localStorage.setItem('novel:dl:' + bookId, JSON.stringify(data)); }
       catch (e2) { toast('存储失败，这本书太大，建议清一点空间'); paint('⤓'); return; }
     }
-    localStorage.setItem('novel:dlmeta:' + bookId, JSON.stringify({ n: total, t: Date.now(), size: chs.reduce((a, x) => a + (x.content || '').length, 0) }));
+    localStorage.setItem('novel:dlmeta:' + bookId, JSON.stringify({ n: total, t: Date.now(),
+      size: chs.reduce((a, x) => a + (x.content || '').length, 0) }));
     dlState[bookId] = { n: total };
     toast('已缓存 ' + total + ' 章，可离线阅读');
     paint('✓');

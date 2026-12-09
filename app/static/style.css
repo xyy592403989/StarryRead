@@ -435,3 +435,4 @@ body.night .set-chip.on{background:#33251d;color:#ff9a63}
 body.night .bm-jump,body.night .bm-x{background:#1f1f24;color:#ddd}
 .set-btn.ghost{background:#f2f2f5;color:#555}
 body.night .set-btn.ghost{background:#26262b;color:#ccc}
+.set-warn{display:block;margin-top:8px;color:#e64c3c;font-size:12.5px;line-height:1.6}

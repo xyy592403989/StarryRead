@@ -471,7 +471,9 @@ def health():
 
 @app.get("/api/site")
 def site_info():
-    return settings_dict()
+    d = settings_dict()
+    d["need_pwd_change"] = "1" if admin_password() == "admin" else "0"
+    return d
 
 
 APP_VERSION = "1.6.17"
