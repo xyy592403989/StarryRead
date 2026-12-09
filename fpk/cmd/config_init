@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "[NovelSite] config_init"
+exit 0

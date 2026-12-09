@@ -1,0 +1,55 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "top.dtswyzy.novelbox"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "top.dtswyzy.novelbox"
+        minSdk = 21
+        targetSdk = 34
+        versionCode = 10
+        versionName = "1.6.10"
+    }
+
+    signingConfigs {
+        create("official") {
+            // 固定签名证书（随仓库一起提交），保证每次构建签名一致，可直接覆盖升级
+            storeFile = file("fanqieshucheng.p12")
+            storeType = "PKCS12"
+            storePassword = "Fanqie2026Store"
+            keyAlias = "fanqie"
+            keyPassword = "Fanqie2026Store"
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("official")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // 输出文件名：FanQieShuCheng-<版本>-release.apk（GitHub 不支持中文资产名，用拼音）
+    applicationVariants.all {
+        outputs.all {
+            val impl = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            impl.outputFileName = "FanQieShuCheng-${defaultConfig.versionName}-release.apk"
+        }
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core:1.12.0")
+}

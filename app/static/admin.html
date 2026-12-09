@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>后台管理 · 番茄书城</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body{background:#f2f4f7}
+  .wrap{max-width:900px;margin:0 auto;padding:16px}
+  .panel{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px}
+  .panel h3{margin:0 0 12px;font-size:16px}
+  .tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+  .tabs button{padding:8px 16px;border-radius:20px;border:1px solid #eceef2;background:#fff;cursor:pointer;font-size:14px}
+  .tabs button.on{background:#ff5a2c;color:#fff;border-color:#ff5a2c}
+  input,textarea,select{width:100%;padding:9px 12px;border:1px solid #e3e6eb;border-radius:10px;font-size:14px;font-family:inherit;outline:none;background:#fff}
+  textarea{min-height:110px;resize:vertical}
+  label{display:block;font-size:13px;color:#666;margin:10px 0 4px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .btnline{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+  .btn2{padding:9px 18px;border-radius:10px;border:none;background:#ff5a2c;color:#fff;cursor:pointer;font-size:14px}
+  .btn2.gray{background:#eceef2;color:#333}
+  .btn2.danger{background:#ff4d4f}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:9px 8px;border-bottom:1px solid #f0f2f5;text-align:left}
+  th{color:#888;font-weight:500;font-size:12px}
+  td img{width:44px;height:58px;object-fit:cover;border-radius:6px;background:#ffefe8}
+  .mini{padding:4px 10px;font-size:12px;border-radius:8px;border:1px solid #e3e6eb;background:#fff;cursor:pointer}
+  .err{color:#d4380d;font-size:13px;margin-top:8px}
+  .ok{color:#389e0d;font-size:13px;margin-top:8px}
+  .hint{color:#999;font-size:12px;margin-top:6px}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:20;padding:16px}
+  .modal.on{display:flex}
+  .modal-body{background:#fff;border-radius:14px;padding:18px;width:100%;max-width:560px;max-height:86vh;overflow:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h2 style="margin:8px 0 16px;font-size:20px">番茄书城 · 后台</h2>
+
+  <div id="loginPanel" class="panel">
+    <h3>管理员登录</h3>
+    <label>后台密码</label>
+    <input id="pwd" type="password" placeholder="默认 admin，可用环境变量 ADMIN_PASSWORD 修改">
+    <div class="btnline"><button class="btn2" id="loginBtn">登录</button></div>
+    <div class="err" id="loginErr"></div>
+  </div>
+
+  <div id="main" style="display:none">
+    <div class="tabs">
+      <button class="on" data-tab="books">书籍</button>
+      <button data-tab="rec">智能推荐</button>
+      <button data-tab="cats">分类</button>
+      <button data-tab="tts">语音听书</button>
+    </div>
+
+    <div id="tab-books" class="tabpane">
+      <div class="panel">
+        <h3>新增 / 编辑书籍</h3>
+        <input type="hidden" id="b_id">
+        <div class="row2">
+          <div><label>书名</label><input id="b_title" placeholder="书名"></div>
+          <div><label>作者</label><input id="b_author" placeholder="作者"></div>
+        </div>
+        <div class="row2">
+          <div><label>分类</label><select id="b_cat"></select></div>
+          <div><label>状态</label><select id="b_status"><option>连载</option><option>完结</option></select></div>
+        </div>
+        <label>封面图片 <span class="hint" style="display:inline">（留空保存时自动上网找同名书籍的封面）</span></label>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input id="b_cover" placeholder="可留空，自动找封面" style="flex:1;min-width:180px">
+          <button class="btn2 gray" id="findCover" style="padding:9px 12px">自动找封面</button>
+          <input type="file" id="b_cover_file" accept="image/*" style="width:150px;padding:6px">
+        </div>
+        <div id="coverPreview"></div>
+        <label>简介</label>
+        <textarea id="b_intro" style="min-height:80px"></textarea>
+        <div class="btnline">
+          <button class="btn2" id="saveBook">保存书籍</button>
+          <button class="btn2 gray" id="resetBook">清空</button>
+        </div>
+        <div class="ok" id="bookMsg"></div>
+      </div>
+      <div class="panel">
+        <h3>书籍列表</h3>
+        <div class="btnline" style="margin:0 0 10px">
+          <button class="btn2 gray" id="fillCovers">给没封面的书自动补封面</button>
+        </div>
+        <div id="booksTable"></div>
+      </div>
+
+      <div class="panel">
+        <h3>导入书籍文件（txt / epub）</h3>
+        <label>方式一：从电脑上传（可多选，自动分章、自动配封面、自动归类）</label>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="file" id="book_files" accept=".txt,.md,.text,.epub" multiple style="flex:1;min-width:220px;padding:6px">
+          <button class="btn2" id="importUpload">上传并导入</button>
+        </div>
+        <label style="margin-top:14px">方式二：扫描 NAS 上的书籍文件夹（先在「应用设置 → 可访问文件」授权该文件夹）</label>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input id="scan_dir" list="dirList" placeholder="/vol1/1000/books" style="flex:1;min-width:220px">
+          <datalist id="dirList"></datalist>
+          <label style="display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap">
+            <input type="checkbox" id="scan_rec" checked style="width:auto"> 含子文件夹
+          </label>
+          <button class="btn2" id="scanImport">扫描并自动导入</button>
+        </div>
+        <div class="hint">同名书已存在会自动跳过；书名按文件名识别，分类按书名/文件夹名自动匹配（玄幻/仙侠/都市/科幻/悬疑/历史/言情/游戏）。</div>
+        <div class="ok" id="importMsg"></div>
+        <div id="importResult"></div>
+      </div>
+    </div>
+
+    <div id="tab-chapters" class="tabpane" style="display:none"></div>
+
+    <div id="tab-rec" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>推荐策略</h3>
+        <label style="display:flex;align-items:center;gap:8px">
+          <input type="checkbox" id="rec_on" checked style="width:auto"> 开启智能推荐（关闭则只按人气排）
+        </label>
+        <div class="row2">
+          <div><label>同类偏好权重（读者看过的品类加权）</label><input id="rec_cat" type="number" step="0.5" value="3"></div>
+          <div><label>人气权重（阅读量）</label><input id="rec_hot" type="number" step="0.5" value="9"></div>
+        </div>
+        <div class="row2">
+          <div><label>上新权重（14 天内新书加权）</label><input id="rec_new" type="number" step="0.5" value="2"></div>
+          <div><label>已读过的书</label><input value="自动下沉（不直接隐藏）" disabled></div>
+        </div>
+        <div class="btnline"><button class="btn2" id="saveRec">保存策略</button></div>
+        <div class="hint">前台会带上读者的书架与阅读记录，按「同品类 + 人气 + 上新」打分排序，每次下拉刷新换一批。</div>
+        <div class="ok" id="recMsg"></div>
+      </div>
+      <div class="panel">
+        <h3>推荐效果预览 <span class="hint" style="display:inline">（新读者视角·前 6 本）</span></h3>
+        <div id="recPreview"></div>
+        <div class="hint" id="recStats"></div>
+      </div>
+    </div>
+
+    <div id="tab-cats" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>新增分类</h3>
+        <div class="row2">
+          <div><label>名称</label><input id="cat_name"></div>
+          <div><label>排序</label><input id="cat_sort" type="number" value="0"></div>
+        </div>
+        <div class="btnline"><button class="btn2" id="addCat">添加</button></div>
+        <div class="ok" id="catMsg"></div>
+      </div>
+      <div class="panel"><h3>分类列表</h3><div id="catsTable"></div></div>
+    </div>
+
+    <div id="tab-tts" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>听书语音引擎</h3>
+        <div class="hint" style="margin-bottom:10px">留空＝用站内在线合成（无需配置，手机没装中文语音包也能听）。<br>
+        填了自己 NAS 上的本地离线引擎地址后，会优先走本地引擎，失败自动回落在线。</div>
+        <label>本地引擎地址模板</label>
+        <input id="tts_url" placeholder="例：http://192.168.1.99:9966/tts?text={text}&amp;speed={speed}">
+        <div class="hint">可用占位符：{text} 正文（自动 URL 编码）、{spd} 语速（5 正常 / 4 慢）、{speed} 0.8 或 1.0、{lang} 固定 zh</div>
+        <div class="row2">
+          <div><label>请求方式</label><select id="tts_method"><option>GET</option><option>POST</option></select></div>
+          <div><label>鉴权 Token（可留空）</label><input id="tts_token" placeholder="Bearer xxx"></div>
+        </div>
+        <div class="btnline">
+          <button class="btn2" id="saveTts">保存</button>
+          <button class="btn2 gray" id="testTts">试听一句</button>
+        </div>
+        <div class="ok" id="ttsMsg"></div>
+        <div class="hint" id="ttsState"></div>
+      </div>
+      <div class="panel">
+        <h3>本地离线引擎（模型包）</h3>
+        <div class="hint" style="margin-bottom:10px">上传一个 ZIP 模型包，服务器本地直接跑，断网也能听书。<br>
+        包内需有入口：<b>tts.sh</b>（传入 文本、输出wav、语速）、<b>tts.py</b>（--text/--out/--spd），或 <b>piper</b> 二进制 + .onnx 中文模型（推荐）。</div>
+        <input type="file" id="ttsZip" accept=".zip">
+        <div class="btnline">
+          <button class="btn2" id="uploadTts">上传并启用</button>
+          <button class="btn2 gray" id="delTts">删除本地引擎</button>
+        </div>
+        <div class="ok" id="ttsZipMsg"></div>
+        <div class="hint" id="ttsEngineState"></div>
+      </div>
+      <div class="panel">
+        <h3>手机端听书怎么生效</h3>
+        <div class="hint">
+          1. 装 1.6.9 及以上版本的 APK（应用内「我的 → 检查更新」直接在应用里下载并拉起安装，不再跳浏览器）。<br>
+          2. 阅读页点中间「听」开始朗读，点「音色」选择女声/慢速。<br>
+          3. 本地离线引擎：上面传模型包点「上传并启用」，状态显示「已启用」后点「试听一句」确认出声；没装也能用站内在线合成。
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="/static/admin.js"></script>
+</body>
+</html>
+
+

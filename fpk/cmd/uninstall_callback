@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "[NovelSite] uninstall_callback"
+exit 0

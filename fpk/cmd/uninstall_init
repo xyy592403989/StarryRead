@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "[NovelSite] uninstall_init"
+exit 0

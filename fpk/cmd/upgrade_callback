@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "[NovelSite] upgrade_callback"
+exit 0

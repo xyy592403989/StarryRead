@@ -1,0 +1,361 @@
+let token = localStorage.getItem('novel:admin') || '';
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+async function api(path, opt = {}) {
+  opt.headers = Object.assign({}, opt.headers || {}, { 'X-Admin-Token': token });
+  const r = await fetch(path, opt);
+  if (r.status === 401) { logout(); throw new Error('未授权'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
+  return data;
+}
+const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+function logout() {
+  token = '';
+  localStorage.removeItem('novel:admin');
+  $('main').style.display = 'none';
+  $('loginPanel').style.display = 'block';
+}
+
+$('loginBtn').onclick = async () => {
+  const pwd = $('pwd').value.trim();
+  $('loginErr').textContent = '';
+  try {
+    const d = await api('/api/admin/login', json('POST', { password: pwd }));
+    token = d.token;
+    localStorage.setItem('novel:admin', token);
+    boot();
+  } catch (e) { $('loginErr').textContent = '登录失败：' + e.message; }
+};
+
+// ---------- tab ----------
+document.querySelectorAll('.tabs button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('on'));
+    btn.classList.add('on');
+    document.querySelectorAll('.tabpane').forEach(p => p.style.display = 'none');
+    $('tab-' + btn.dataset.tab).style.display = 'block';
+  };
+});
+
+async function uploadFile(file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  const d = await api('/api/admin/upload', { method: 'POST', body: fd });
+  return d.url;
+}
+
+// ---------- 封面 ----------
+function showCover(url) {
+  $('coverPreview').innerHTML = url
+    ? `<div style="margin-top:8px;display:flex;gap:10px;align-items:center">
+        <img src="${esc(url)}" style="width:56px;height:74px;object-fit:cover;border-radius:6px;background:#ffefe8">
+        <span class="hint" style="margin:0">${esc(url)}</span></div>`
+    : '';
+}
+
+async function findCover() {
+  const title = $('b_title').value.trim();
+  if (!title) { $('bookMsg').textContent = '先填书名再找封面'; return; }
+  $('bookMsg').textContent = '正在网上找封面…';
+  try {
+    const d = await api(`/api/admin/cover/search?title=${encodeURIComponent(title)}&author=${encodeURIComponent($('b_author').value.trim())}`);
+    if (d.url) {
+      $('b_cover').value = d.url;
+      showCover(d.url);
+      $('bookMsg').textContent = '已自动配好封面，可保存；不满意可点下面其他候选';
+    } else {
+      $('bookMsg').textContent = '没找到合适的竖版封面，可以手动上传';
+    }
+    const cands = (d.candidates || []).filter(u => u);
+    if (cands.length) {
+      $('coverPreview').innerHTML += `<div class="hint" style="margin:10px 0 4px">其他候选（点一下就用它，会自动下载）</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${cands.map((u, i) =>
+          `<img src="${esc(u)}" data-url="${esc(u)}" title="候选${i + 1}"
+            style="width:52px;height:70px;object-fit:cover;border-radius:6px;border:1px solid #e6e6e6;cursor:pointer;background:#fff"
+            onerror="this.style.display='none'" onclick="useCandidate(this.dataset.url)">`).join('')}</div>`;
+    }
+  } catch (e) { $('bookMsg').textContent = '找封面失败：' + e.message; }
+}
+
+async function useCandidate(url) {
+  if (!url) return;
+  $('bookMsg').textContent = '正在下载这张…';
+  try {
+    const d = await api('/api/admin/cover/search?title=' + encodeURIComponent($('b_title').value.trim()) +
+      '&author=' + encodeURIComponent($('b_author').value.trim()) + '&pick=' + encodeURIComponent(url));
+    if (d.url) {
+      $('b_cover').value = d.url;
+      showCover(d.url);
+      $('bookMsg').textContent = '已换成这张，可保存';
+    } else { $('bookMsg').textContent = '这张下载失败，换一张试试'; }
+  } catch (e) { $('bookMsg').textContent = '下载失败：' + e.message; }
+}
+window.useCandidate = useCandidate;
+
+$('findCover').onclick = findCover;
+
+$('fillCovers').onclick = async () => {
+  $('bookMsg').textContent = '正在给没封面的书补图，可能要几十秒…';
+  try {
+    const d = await api('/api/admin/covers/fill?limit=5', { method: 'POST' });
+    $('bookMsg').textContent = `本次补了 ${d.filled} 本${d.remain ? '，还剩 ' + d.remain + ' 本，可再点一次' : ''}`;
+    await loadBooks();
+  } catch (e) { $('bookMsg').textContent = '补封面失败：' + e.message; }
+};
+
+// ---------- 书籍 ----------
+let catCache = [];
+
+async function loadCats() {
+  catCache = await api('/api/admin/categories');
+  const opts = '<option value="0">未分类</option>' + catCache.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('b_cat').innerHTML = opts;
+  $('catsTable').innerHTML = `<table><tr><th>ID</th><th>名称</th><th>排序</th><th></th></tr>${
+    catCache.map(c => `<tr><td>${c.id}</td><td>${esc(c.name)}</td><td>${c.sort}</td>
+      <td><button class="mini" onclick="delCat(${c.id})">删除</button></td></tr>`).join('')}</table>`;
+}
+
+async function loadBooks() {
+  const d = await api('/api/admin/books?size=100');
+  const catName = id => {
+    if (!id) return '未分类';
+    const c = catCache.find(x => x.id === id);
+    return c ? c.name : ('分类' + id);
+  };
+  $('booksTable').innerHTML = d.items.length ? `<table>
+    <tr><th>封面</th><th>书名</th><th>作者</th><th>分类</th><th>章节</th><th>操作</th></tr>
+    ${d.items.map(b => `<tr>
+      <td><img src="${esc(b.cover || '')}" onerror="this.style.visibility='hidden'"></td>
+      <td>${esc(b.title)}</td><td>${esc(b.author || '-')}</td>
+      <td>${esc(catName(b.category_id))}</td><td>${b.chapter_count}</td>
+      <td>
+        <button class="mini" onclick='editBook(${JSON.stringify(JSON.stringify(b))})'>编辑</button>
+        <button class="mini" onclick="delBook(${b.id})">删除</button>
+      </td></tr>`).join('')}</table>` : '<div class="hint">还没有书</div>';
+}
+
+function editBook(raw) {
+  const b = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  $('b_id').value = b.id; $('b_title').value = b.title; $('b_author').value = b.author || '';
+  $('b_cat').value = b.category_id || 0; $('b_status').value = b.status || '连载';
+  $('b_cover').value = b.cover || ''; $('b_intro').value = b.intro || '';
+  showCover(b.cover || '');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+async function saveBook() {
+  const body = {
+    title: $('b_title').value.trim(), author: $('b_author').value.trim(),
+    category_id: Number($('b_cat').value || 0), cover: $('b_cover').value.trim(),
+    intro: $('b_intro').value.trim(), status: $('b_status').value
+  };
+  if (!body.title) { $('bookMsg').textContent = '书名不能为空'; return; }
+  try {
+    const id = $('b_id').value;
+    $('bookMsg').textContent = body.cover ? '保存中…' : '保存中，没填封面会自动上网找…';
+    const d = id ? await api('/api/admin/books/' + id, json('PUT', body))
+                 : await api('/api/admin/books', json('POST', body));
+    const catSel = $('b_cat').selectedOptions[0];
+    const catName = catSel ? catSel.textContent : '未分类';
+    $('bookMsg').textContent = d.cover && !body.cover ? `已保存（分类：${catName}），并自动配好了封面` : `已保存（分类：${catName}）`;
+    resetBook(); await loadBooks();
+  } catch (e) { $('bookMsg').textContent = '保存失败：' + e.message; }
+}
+function resetBook() {
+  $('b_id').value = ''; $('b_title').value = ''; $('b_author').value = '';
+  $('b_cover').value = ''; $('b_intro').value = ''; $('b_status').value = '连载';
+  $('b_cat').value = 0; showCover('');
+}
+async function delBook(id) {
+  if (!confirm('确认删除这本书及其全部章节？')) return;
+  await api('/api/admin/books/' + id, { method: 'DELETE' });
+  await loadBooks();
+}
+
+$('saveBook').onclick = saveBook;
+$('resetBook').onclick = resetBook;
+$('b_cover_file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('bookMsg').textContent = '上传中…';
+  $('b_cover').value = await uploadFile(f);
+  showCover($('b_cover').value);
+  $('bookMsg').textContent = '封面已上传';
+};
+
+// ---------- 书籍文件导入 ----------
+async function loadDirs() {
+  try {
+    const d = await api('/api/admin/import/dirs');
+    $('dirList').innerHTML = (d.items || []).map(it => `<option value="${esc(it.path)}">`).join('');
+    if (!$('scan_dir').value && d.items && d.items.length) $('scan_dir').value = d.items[0].path;
+  } catch (e) { /* 忽略 */ }
+}
+
+function renderImport(items) {
+    $('importResult').innerHTML = items.length ? `<table style="margin-top:10px">
+    <tr><th>文件</th><th>书名</th><th>章节</th><th>分类</th><th>结果</th></tr>
+    ${items.map(i => `<tr><td>${esc(i.file || '')}</td><td>${esc(i.title || '-')}</td>
+      <td>${i.chapters || 0}</td><td>${esc(i.category || '-')}</td>
+      <td>${i.ok ? '<span style="color:#389e0d">已导入</span>' : '<span style="color:#999">' + esc(i.reason || '跳过') + '</span>'}</td></tr>`).join('')}
+  </table>` : '';
+}
+
+$('importUpload').onclick = async () => {
+  const fl = $('book_files').files;
+  if (!fl || !fl.length) { $('importMsg').textContent = '先选择 txt / epub 文件'; return; }
+  const fd = new FormData();
+  for (const f of fl) fd.append('files', f);
+  $('importMsg').textContent = `正在导入 ${fl.length} 个文件（自动配封面会慢一点）…`;
+  try {
+    const d = await api('/api/admin/import/upload', { method: 'POST', body: fd });
+    $('importMsg').textContent = `导入完成：成功 ${d.added} / ${d.total}`;
+    renderImport(d.items || []);
+    $('book_files').value = '';
+    await loadBooks(); await loadCats();
+  } catch (e) { $('importMsg').textContent = '导入失败：' + e.message; }
+};
+
+$('scanImport').onclick = async () => {
+  const dir = $('scan_dir').value.trim();
+  if (!dir) { $('importMsg').textContent = '请填写文件夹路径'; return; }
+  $('importMsg').textContent = '正在扫描并导入，书多的话要等一会儿…';
+  try {
+    const d = await api('/api/admin/import/scan', json('POST', { dir, recursive: $('scan_rec').checked, limit: 300 }));
+    $('importMsg').textContent = `扫描到 ${d.scanned} 个书籍文件，成功导入 ${d.added} 本`;
+    renderImport(d.items || []);
+    await loadBooks(); await loadCats();
+  } catch (e) { $('importMsg').textContent = '扫描失败：' + e.message; }
+};
+
+// ---------- 分类 ----------
+$('addCat').onclick = async () => {
+  const name = $('cat_name').value.trim();
+  if (!name) { $('catMsg').textContent = '名称不能为空'; return; }
+  await api('/api/admin/categories', json('POST', { name, sort: Number($('cat_sort').value || 0) }));
+  $('cat_name').value = ''; $('catMsg').textContent = '已添加';
+  await loadCats();
+};
+async function delCat(id) {
+  if (!confirm('删除这个分类？')) return;
+  await api('/api/admin/categories/' + id, { method: 'DELETE' });
+  await loadCats();
+}
+
+// ---------- 智能推荐 ----------
+async function loadRec() {
+  const s = await api('/api/admin/recommend/settings');
+  $('rec_on').checked = !!s.enabled;
+  $('rec_cat').value = s.cat_weight;
+  $('rec_hot').value = s.hot_weight;
+  $('rec_new').value = s.new_weight;
+  await loadRecPreview();
+}
+
+async function loadRecPreview() {
+  const d = await api('/api/admin/recommend/preview?size=6');
+  $('recPreview').innerHTML = d.items.length ? `<table>
+    <tr><th>封面</th><th>书名</th><th>推荐理由</th><th>阅读量</th><th>章节</th></tr>
+    ${d.items.map(b => `<tr>
+      <td><img src="${esc(b.cover || '')}" onerror="this.style.visibility='hidden'"></td>
+      <td>${esc(b.title)}</td>
+      <td><span style="background:#fff3ec;color:#e0824f;padding:2px 8px;border-radius:4px;font-size:12px">${esc(b.reason || '')}</span></td>
+      <td>${b.views || 0}</td><td>${b.chapter_count || 0}</td></tr>`).join('')}</table>`
+    : '<div class="hint">还没有书，先去「书籍」里添加</div>';
+  if (d.stats) $('recStats').textContent = `书库共 ${d.stats.books} 本 / ${d.stats.chapters} 章 / 累计阅读 ${d.stats.views} 次`;
+}
+
+$('saveRec').onclick = async () => {
+  try {
+    await api('/api/admin/recommend/settings', json('PUT', {
+      enabled: $('rec_on').checked,
+      cat_weight: Number($('rec_cat').value || 0),
+      hot_weight: Number($('rec_hot').value || 0),
+      new_weight: Number($('rec_new').value || 0),
+    }));
+    $('recMsg').textContent = '已保存';
+    await loadRecPreview();
+  } catch (e) { $('recMsg').textContent = '保存失败：' + e.message; }
+};
+
+async function loadTts() {
+  try {
+    const s = await api('/api/site');
+    $('tts_url').value = s.tts_local_url || '';
+    $('tts_method').value = (s.tts_local_method || 'GET').toUpperCase();
+    $('tts_token').value = s.tts_local_token || '';
+  } catch (e) { }
+  try {
+    const st = await api('/api/admin/tts/engine');
+    $('ttsEngineState').textContent = st.installed
+      ? '本地离线引擎：已启用（' + (st.runner || '') + '，模型 ' + (st.model || '无') + '，'
+        + Math.round(st.size / 1024 / 1024) + 'MB）'
+      : '本地离线引擎：未安装（当前用在线合成 / 上面填的引擎地址）';
+    $('ttsState').textContent = st.installed
+      ? '当前：本地离线引擎优先' : (($('tts_url').value || '').trim() ? '当前：自建引擎地址' : '当前：站内在线合成');
+  } catch (e) { $('ttsState').textContent = '当前：无法读取引擎状态'; }
+}
+
+$('uploadTts').onclick = async () => {
+  const f = $('ttsZip').files[0];
+  if (!f) { $('ttsZipMsg').textContent = '请先选 ZIP 模型包'; return; }
+  $('ttsZipMsg').textContent = '上传中…' + Math.round(f.size / 1024 / 1024) + 'MB';
+  try {
+    const fd = new FormData();
+    fd.append('file', f);
+    const r = await fetch('/api/admin/tts/engine', {
+      method: 'POST', headers: token ? { 'X-Admin-Token': token } : {}, body: fd,
+    });
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).detail) || ('HTTP ' + r.status));
+    $('ttsZipMsg').textContent = '模型包已安装并启用，点「试听一句」验证';
+    await loadTts();
+  } catch (e) { $('ttsZipMsg').textContent = '上传失败：' + e.message; }
+};
+
+$('delTts').onclick = async () => {
+  if (!confirm('删除服务器上的本地模型包？')) return;
+  try {
+    await api('/api/admin/tts/engine', { method: 'DELETE' });
+    $('ttsZipMsg').textContent = '已删除本地模型包';
+    await loadTts();
+  } catch (e) { $('ttsZipMsg').textContent = '删除失败：' + e.message; }
+};
+
+$('saveTts').onclick = async () => {
+  try {
+    await api('/api/admin/settings', json('PUT', {
+      values: {
+        tts_local_url: $('tts_url').value.trim(),
+        tts_local_method: $('tts_method').value,
+        tts_local_token: $('tts_token').value.trim(),
+      },
+    }));
+    $('ttsMsg').textContent = '已保存';
+    await loadTts();
+  } catch (e) { $('ttsMsg').textContent = '保存失败：' + e.message; }
+};
+
+$('testTts').onclick = async () => {
+  $('ttsMsg').textContent = '合成中…';
+  try {
+    const r = await fetch('/api/tts?t=' + encodeURIComponent('这是试听，番茄书城朗读已就绪。'));
+    if (!r.ok) throw new Error('接口返回 ' + r.status);
+    const blob = await r.blob();
+    const a = new Audio(URL.createObjectURL(blob));
+    a.play();
+    $('ttsMsg').textContent = '合成成功，正在播放（' + Math.round(blob.size / 1024) + ' KB）';
+  } catch (e) { $('ttsMsg').textContent = '试听失败：' + e.message; }
+};
+
+async function boot() {
+  $('loginPanel').style.display = 'none';
+  $('main').style.display = 'block';
+  try {
+    await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts()]);
+    await loadDirs();
+  } catch (e) { console.warn(e); }
+}
+
+if (token) boot();

@@ -1,0 +1,544 @@
+package top.dtswyzy.novelbox;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+
+import androidx.core.content.FileProvider;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+public class MainActivity extends Activity {
+
+    private static final String PREF = "novelbox";
+    private static final String KEY_URL = "server_url";
+    private static final String KEY_SKIP_VER = "skip_version";
+    private static final String DEFAULT_URL = "http://192.168.1.99:8090";
+
+    private WebView web;
+    private SharedPreferences sp;
+
+    // 等用户去系统设置里打开「允许安装应用」后，回到前台自动续上更新
+    private String pendingBase = "";
+    private String pendingPath = "";
+    private String pendingVer = "";
+
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private boolean ttsSpeaking = false;
+    private final List<String> ttsQueue = new ArrayList<>();
+    private boolean lineMode = false;   // 逐句朗读模式：读完一句回调 JS 继续下一句
+    private float ttsRate = 1.0f;       // 朗读语速 0.5–3.0，由页面「播放语速」控制
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        sp = getSharedPreferences(PREF, MODE_PRIVATE);
+
+        FrameLayout root = new FrameLayout(this);
+        web = new WebView(this);
+        root.addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // 听书在线朗读是连续播放，必须允许无需手势自动播放
+        s.setMediaPlaybackRequiresUserGesture(false);
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return false;
+            }
+        });
+
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onReceivedTitle(WebView view, String title) {
+                if (title != null && !title.isEmpty()) setTitle(title);
+            }
+        });
+
+        web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
+
+        initTts();
+
+        // 长按 WebView 弹出服务器地址设置
+        web.setOnLongClickListener(v -> {
+            showServerDialog();
+            return true;
+        });
+
+        String url = sp.getString(KEY_URL, null);
+        if (url == null || url.isEmpty()) {
+            showServerDialog();
+        } else {
+            web.loadUrl(url);
+            checkUpdate(url);
+        }
+    }
+
+    // ---------- 版本检查 ----------
+    private void checkUpdate(final String base) {
+        new Thread(() -> {
+            try {
+                HttpURLConnection conn = (HttpURLConnection) new URL(base + "/api/app/version").openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                conn.disconnect();
+                JSONObject o = new JSONObject(sb.toString());
+                final String ver = o.optString("version", "");
+                final String page = o.optString("apk_page", "");
+                final String apkPath = o.optString("apk_url", "");
+                final String apkVer = o.optString("apk_version", "");
+                if (ver.isEmpty() || compareVersion(ver, BuildConfigVersion()) <= 0) return;
+                if (ver.equals(sp.getString(KEY_SKIP_VER, ""))) return;
+                runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("发现新版本 " + ver)
+                        .setMessage("当前版本 " + BuildConfigVersion() + "。\n点「立即更新」会在应用内直接下载并安装，不用打开浏览器、也不用自己找安装包。")
+                        .setPositiveButton("立即更新", (d, w) -> {
+                            if (!apkPath.isEmpty()) startInAppUpdate(base, apkPath, apkVer.isEmpty() ? ver : apkVer);
+                            else openUrl(page);
+                        })
+                        .setNegativeButton("以后再说", (d, w) -> sp.edit().putString(KEY_SKIP_VER, ver).apply())
+                        .show());
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    private void openUrl(String url) {
+        try {
+            if (!url.isEmpty()) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!pendingPath.isEmpty() && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
+            String base = pendingBase, path = pendingPath, ver = pendingVer;
+            pendingBase = pendingPath = pendingVer = "";
+            startInAppUpdate(base, path, ver);
+        }
+    }
+
+    /** 应用内下载 APK 并直接拉起系统安装器（签名一致就是覆盖升级，不会再提示冲突） */
+    private void startInAppUpdate(final String base, final String path, final String ver) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingBase = base;
+            pendingPath = path;
+            pendingVer = ver;
+            new AlertDialog.Builder(this)
+                    .setTitle("需要允许安装应用")
+                    .setMessage("系统要求先允许「番茄书城」安装应用，打开开关回来后会自动继续下载安装。")
+                    .setPositiveButton("去设置", (d, w) -> {
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Exception ignored) {
+                        }
+                    })
+                    .setNegativeButton("取消", (d, w) -> {
+                        pendingBase = pendingPath = pendingVer = "";
+                    })
+                    .show();
+            return;
+        }
+        final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("正在下载 " + ver)
+                .setView(bar)
+                .setCancelable(false)
+                .setNegativeButton("取消", (d, w) -> { })
+                .show();
+        final String url = path.startsWith("http") ? path : (base + path);
+        new Thread(() -> {
+            File outFile = new File(getCacheDir(), "updates/FanQieShuCheng-" + ver + ".apk");
+            try {
+                outFile.getParentFile().mkdirs();
+                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(20000);
+                conn.connect();
+                int total = conn.getContentLength();
+                InputStream in = conn.getInputStream();
+                FileOutputStream fos = new FileOutputStream(outFile);
+                byte[] buf = new byte[8192];
+                long done = 0;
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                    done += n;
+                    if (total > 0) {
+                        final int pct = (int) (done * 100 / total);
+                        runOnUiThread(() -> bar.setProgress(pct));
+                    }
+                }
+                fos.close();
+                in.close();
+                conn.disconnect();
+                runOnUiThread(() -> {
+                    dlg.dismiss();
+                    installApk(outFile, ver);
+                });
+            } catch (Exception e) {
+                outFile.delete();
+                runOnUiThread(() -> {
+                    dlg.dismiss();
+                    toastNative("下载失败：" + e.getMessage());
+                });
+            }
+        }).start();
+    }
+
+    private void installApk(File apk, String ver) {
+        try {
+            PackageManager pm = getPackageManager();
+            PackageInfo mine = pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
+            PackageInfo other = pm.getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNATURES);
+            String a = mine.signatures != null && mine.signatures.length > 0 ? mine.signatures[0].toCharsString() : "";
+            String b = other != null && other.signatures != null && other.signatures.length > 0
+                    ? other.signatures[0].toCharsString() : "";
+            if (b.isEmpty() || !a.equals(b)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("手机里是旧签名版本，需卸载一次")
+                        .setMessage("安卓不允许不同签名的应用互相覆盖，这是系统规则，不是应用本身的问题。\n"
+                                + "点「卸载旧版」后，用浏览器打开 GitHub 发布页装一次新版；从这版起签名就固定了，以后更新都能直接覆盖安装，不用再卸载。")
+                        .setPositiveButton("卸载旧版", (d, w) -> {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName())));
+                            } catch (Exception ignored) {
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+                return;
+            }
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
+            Intent it = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(it);
+        } catch (Exception e) {
+            toastNative("安装失败：" + e.getMessage());
+        }
+    }
+
+    private void toastNative(String msg) {
+        runOnUiThread(() -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show());
+    }
+
+    private String BuildConfigVersion() {
+        return BuildConfig.VERSION_NAME;
+    }
+
+    private static int compareVersion(String a, String b) {
+        String[] x = a.split("\\.");
+        String[] y = b.split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int xi = i < x.length ? parseInt(x[i]) : 0;
+            int yi = i < y.length ? parseInt(y[i]) : 0;
+            if (xi != yi) return xi > yi ? 1 : -1;
+        }
+        return 0;
+    }
+
+    private static int parseInt(String s) {
+        try {
+            return Integer.parseInt(s.replaceAll("[^0-9]", ""));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    // ---------- TTS ----------
+    private void initTts() {
+        tts = new TextToSpeech(this, status -> {
+            if (status != TextToSpeech.SUCCESS) {
+                ttsReady = false;
+                return;
+            }
+            int res = tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                res = tts.setLanguage(Locale.CHINESE);
+            }
+            ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED;
+            tts.setSpeechRate(ttsRate);
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) { }
+
+                @Override
+                public void onDone(String utteranceId) {
+                    onUtterEnd(utteranceId);
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    onUtterEnd(utteranceId);
+                }
+            });
+        });
+    }
+
+    private void onUtterEnd(String id) {
+        if (id == null) return;
+        if (id.startsWith("line")) {
+            web.post(() -> web.evaluateJavascript("window.__ttsLineDone&&window.__ttsLineDone()", null));
+        } else if (id.startsWith("novel")) {
+            ttsNext();
+        }
+    }
+
+    private void ttsStart(final String text) {
+        if (!ttsReady || tts == null) return;
+        runOnUiThread(() -> {
+            tts.stop();
+            ttsQueue.clear();
+            lineMode = false;
+            String norm = text == null ? "" : text.replace('\n', ' ').replace('\r', ' ');
+            for (int i = 0; i < norm.length(); i += 45) {
+                ttsQueue.add(norm.substring(i, Math.min(norm.length(), i + 45)));
+            }
+            ttsSpeaking = true;
+            ttsNext();
+        });
+    }
+
+    private void ttsSpeakLine(final String text) {
+        if (!ttsReady || tts == null) return;
+        runOnUiThread(() -> {
+            tts.stop();
+            ttsQueue.clear();
+            lineMode = true;
+            ttsSpeaking = true;
+            Bundle params = new Bundle();
+            params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "line");
+            int r = tts.speak(text == null ? "" : text, TextToSpeech.QUEUE_FLUSH, params, "line_" + System.nanoTime());
+            if (r != TextToSpeech.SUCCESS) ttsSpeaking = false;
+        });
+    }
+
+    private void ttsStop() {
+        ttsSpeaking = false;
+        lineMode = false;
+        ttsQueue.clear();
+        runOnUiThread(() -> { if (tts != null) tts.stop(); });
+    }
+
+    private void ttsNext() {
+        runOnUiThread(() -> {
+            if (lineMode || !ttsSpeaking || tts == null) return;
+            if (ttsQueue.isEmpty()) {
+                ttsSpeaking = false;
+                web.post(() -> web.evaluateJavascript("window.__ttsDone&&window.__ttsDone()", null));
+                return;
+            }
+            String chunk = ttsQueue.remove(0);
+            Bundle params = new Bundle();
+            params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "novel");
+            int r = tts.speak(chunk, TextToSpeech.QUEUE_ADD, params, "novel_" + System.nanoTime());
+            if (r != TextToSpeech.SUCCESS) ttsSpeaking = false;
+        });
+    }
+
+    private String voiceList() {
+        JSONArray arr = new JSONArray();
+        if (tts != null && ttsReady) {
+            try {
+                java.util.Set<android.speech.tts.Voice> voices = tts.getVoices();
+                if (voices != null) {
+                    for (android.speech.tts.Voice v : voices) {
+                        String loc = v.getLocale() == null ? "" : v.getLocale().toString();
+                        if (!loc.toLowerCase().contains("zh") && !loc.toLowerCase().contains("cmn")) continue;
+                        JSONObject o = new JSONObject();
+                        o.put("n", v.getName());
+                        o.put("l", loc + (v.getName().toLowerCase().contains("female") ? " 女声" : ""));
+                        arr.put(o);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return arr.toString();
+    }
+
+    private void setVoice(final String name) {
+        if (tts == null || !ttsReady || name == null || name.isEmpty()) return;
+        runOnUiThread(() -> {
+            try {
+                java.util.Set<android.speech.tts.Voice> voices = tts.getVoices();
+                if (voices != null) {
+                    for (android.speech.tts.Voice v : voices) {
+                        if (v.getName().equals(name)) {
+                            tts.setVoice(v);
+                            return;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    public class TtsBridge {
+        @JavascriptInterface
+        public boolean available() {
+            return ttsReady;
+        }
+
+        @JavascriptInterface
+        public void speak(String text) {
+            ttsStart(text);
+        }
+
+        @JavascriptInterface
+        public void speakLine(String text) {
+            ttsSpeakLine(text);
+        }
+
+        @JavascriptInterface
+        public void stop() {
+            ttsStop();
+        }
+
+        @JavascriptInterface
+        public String voices() {
+            return voiceList();
+        }
+
+        @JavascriptInterface
+        public int battery() {
+            try {
+                android.os.BatteryManager bm = (android.os.BatteryManager) getSystemService(BATTERY_SERVICE);
+                return bm == null ? -1 : bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            } catch (Exception e) {
+                return -1;
+            }
+        }
+
+        @JavascriptInterface
+        public void setVoice(String name) {
+            MainActivity.this.setVoice(name);
+        }
+
+        @JavascriptInterface
+        public void setRate(float rate) {
+            MainActivity.this.setTtsRate(rate);
+        }
+    }
+
+    /** 朗读语速：0.5–3.0 倍速，立即对当前引擎生效 */
+    private void setTtsRate(float rate) {
+        if (rate < 0.5f) rate = 0.5f;
+        if (rate > 3.0f) rate = 3.0f;
+        ttsRate = rate;
+        runOnUiThread(() -> {
+            if (tts != null) {
+                try {
+                    tts.setSpeechRate(ttsRate);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void showServerDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        input.setSingleLine(true);
+        input.setHint("http://192.168.1.99:8090");
+        input.setText(sp.getString(KEY_URL, DEFAULT_URL));
+        box.addView(input);
+
+        new AlertDialog.Builder(this)
+                .setTitle("服务器地址")
+                .setMessage("填写飞牛 NAS 上小说站的访问地址，例如 http://192.168.1.99:8090")
+                .setView(box)
+                .setPositiveButton("保存并打开", (d, w) -> {
+                    String u = input.getText().toString().trim();
+                    if (u.isEmpty()) u = DEFAULT_URL;
+                    if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
+                    sp.edit().putString(KEY_URL, u).apply();
+                    web.loadUrl(u);
+                    checkUpdate(u);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && web != null && web.canGoBack()) {
+            web.goBack();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    protected void onDestroy() {
+        ttsStop();
+        if (tts != null) { tts.shutdown(); tts = null; }
+        if (web != null) {
+            web.loadUrl("about:blank");
+            web.destroy();
+        }
+        super.onDestroy();
+    }
+}

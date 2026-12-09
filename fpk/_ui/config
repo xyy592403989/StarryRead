@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "novelsite.main": {
+      "title": "番茄书城",
+      "icon": "images/icon-{0}.png",
+      "type": "iframe",
+      "protocol": "http",
+      "port": 8090,
+      "url": "/admin",
+      "allUsers": true
+    }
+  }
+}

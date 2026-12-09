@@ -1,0 +1,6 @@
+#!/bin/bash
+# 配置变更后重启服务（cmd 目录不在 target 内，用脚本自身路径定位 main）
+HERE="$(cd "$(dirname "$0")" && pwd)"
+"${HERE}/main" stop
+"${HERE}/main" start
+exit 0

@@ -1,0 +1,1476 @@
+"""番茄风格小说站 · 单容器后端
+FastAPI + SQLite，自带后台管理（书籍/章节/分类/广告/图片上传/站点设置）
+"""
+import hashlib
+import hmac
+import html as html_lib
+import io
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+BASE = Path(__file__).resolve().parent
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+UPLOAD_DIR = DATA_DIR / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+DB_PATH = DATA_DIR / "app.db"
+
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin")
+ADMIN_TOKEN = hmac.new(b"novel-site-v1", ADMIN_PASSWORD.encode("utf-8"), hashlib.sha256).hexdigest()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS categories(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    sort INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS books(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    author TEXT DEFAULT '',
+    category_id INTEGER DEFAULT 0,
+    cover TEXT DEFAULT '',
+    intro TEXT DEFAULT '',
+    status TEXT DEFAULT '连载',
+    views INTEGER DEFAULT 0,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS chapters(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id INTEGER NOT NULL,
+    idx INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT DEFAULT '',
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_chapter_book ON chapters(book_id, idx);
+CREATE TABLE IF NOT EXISTS ads(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    position TEXT NOT NULL,
+    title TEXT DEFAULT '',
+    image TEXT DEFAULT '',
+    link TEXT DEFAULT '',
+    sort INTEGER DEFAULT 0,
+    enabled INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS settings(
+    key TEXT PRIMARY KEY,
+    value TEXT DEFAULT ''
+);
+"""
+
+DEFAULT_SETTINGS = {
+    "site_name": "番茄书城",
+    "site_notice": "本站内容由站长自行上传，仅用于内部演示",
+    "icp": "",
+    "splash_enabled": "0",
+    "rec_enabled": "1",
+    "rec_cat_weight": "3",
+    "rec_hot_weight": "9",
+    "rec_new_weight": "2",
+    "tts_local_url": "",
+    "tts_local_method": "GET",
+    "tts_local_token": "",
+}
+
+
+@contextmanager
+def db():
+    c = sqlite3.connect(DB_PATH, timeout=15)
+    c.row_factory = sqlite3.Row
+    try:
+        yield c
+        c.commit()
+    finally:
+        c.close()
+
+
+def now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def init_db():
+    with db() as c:
+        c.executescript(SCHEMA)
+        if c.execute("SELECT COUNT(*) FROM categories").fetchone()[0] == 0:
+            for i, name in enumerate(["玄幻", "都市", "仙侠", "科幻", "悬疑", "言情", "历史", "游戏"]):
+                c.execute("INSERT INTO categories(name, sort) VALUES(?,?)", (name, i))
+        existing = {r["key"] for r in c.execute("SELECT key FROM settings")}
+        for k, v in DEFAULT_SETTINGS.items():
+            if k not in existing:
+                c.execute("INSERT INTO settings(key, value) VALUES(?,?)", (k, v))
+        # 合并同名分类（历史原因可能重复），书统一指向保留的 id
+        dups = c.execute("SELECT name, COUNT(*) AS n, MIN(id) AS keep FROM categories "
+                         "GROUP BY name HAVING n > 1").fetchall()
+        for d in dups:
+            keep = d["keep"]
+            for r in c.execute("SELECT id FROM categories WHERE name=? AND id<>?", (d["name"], keep)).fetchall():
+                c.execute("UPDATE books SET category_id=? WHERE category_id=?", (keep, r["id"]))
+                c.execute("DELETE FROM categories WHERE id=?", (r["id"],))
+
+
+def require_admin(x_admin_token: str = Header(default="")):
+    if not x_admin_token or not hmac.compare_digest(x_admin_token, ADMIN_TOKEN):
+        raise HTTPException(status_code=401, detail="未授权，请先登录后台")
+    return True
+
+
+def settings_dict():
+    with db() as c:
+        return {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM settings")}
+
+
+def rows(c, sql, params=()):
+    return [dict(r) for r in c.execute(sql, params)]
+
+
+# ---------------- 自动找封面 ----------------
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+
+
+JUNK_WORDS = ("曲谱", "简谱", "歌谱", "歌词", "吉他", "钢琴", "ktvc8", "qupu",
+              "jianpu", "geci", "lyric", "music", "song")
+
+# 标题里带这些词的图基本不是书封（宣传图、壁纸、视频截图等）
+BAD_TITLE_WORDS = ("简历", "模板", "壁纸", "表情包", "头像", "logo", "图标", "商标",
+                   "视频", "解说", "漫画", "动漫", "电视剧", "电影", "综艺", "海报",
+                   "素材", "背景图", "截图", "宣传", "招聘", "课程", "试卷",
+                   "word", "ppt", "excel", "pdf")
+GOOD_TITLE_WORDS = ("书籍", "图书", "封面", "小说", "正版", "实体书", "作品")
+
+
+def _norm_txt(s):
+    return re.sub(r"[\s·・\.\-—_《》()（）\[\]【】:：,，、!！?？\"“”'’]+", "", s or "").lower()
+
+
+def _title_score(title, name, require_good=False):
+    """图片标题里没出现书名直接淘汰；出现「书籍/封面」等词加权。"""
+    n = _norm_txt(name)
+    if not n or _norm_txt(title) not in n:
+        return -1
+    if any(w in n for w in BAD_TITLE_WORDS):
+        return -1
+    good = sum(2 for w in ("书籍", "图书", "封面", "实体书") if w in n) + \
+        sum(1 for w in GOOD_TITLE_WORDS if w in n)
+    if require_good and not any(w in n for w in ("书籍", "图书", "封面", "实体书", "正版")):
+        return -1
+    return good
+
+
+def _get(url, timeout=6, ref=None):
+    if ref is None:
+        ref = "https://www.bing.com/"
+        if "doubanio.com" in url:
+            ref = "https://book.douban.com/"
+        elif "qhimgs" in url or "so.com" in url:
+            ref = "https://image.so.com/"
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA,
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Referer": ref,
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _search_douban(title, author=""):
+    """豆瓣图书建议接口，直接给同名书的封面大图，优先用。"""
+    title = title.strip()
+    queries = [q for q in ((title + " " + author).strip(), title, title + " 小说") if q]
+    for q in queries:
+        url = "https://book.douban.com/j/subject_suggest?q=" + urllib.parse.quote(q)
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": UA, "Referer": "https://book.douban.com/"})
+            data = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8", "ignore"))
+        except Exception:
+            data = []
+        out = []
+        for idx, it in enumerate(data or []):
+            pic = it.get("pic") or ""
+            t = (it.get("title") or "").strip()
+            if not pic or _norm_txt(title) not in _norm_txt(t):
+                continue
+            out.append((len(t) - len(title), idx, pic.replace("/s/public/", "/l/public/")))
+        if out:
+            out.sort(key=lambda x: (x[0], x[1]))
+            return [p for _, _, p in out]
+    return []
+
+
+def _search_bing(q, title=""):
+    url = "https://cn.bing.com/images/search?q=" + urllib.parse.quote(q)
+    html = _get(url, 8).decode("utf-8", "ignore")
+    out = []
+    for m in re.findall(r'\sm="(\{[^"]+?\})"', html):
+        try:
+            data = json.loads(m.replace("&quot;", '"'))
+        except Exception:
+            continue
+        murl = data.get("murl")
+        purl = (data.get("purl") or "").lower()
+        if not murl:
+            continue
+        lowurl = murl.lower()
+        if "logo" in lowurl or "icon" in lowurl or "avatar" in lowurl:
+            continue
+        if any(w in purl for w in JUNK_WORDS):
+            continue
+        if title and _title_score(title, data.get("t") or purl, True) < 0:
+            continue
+        out.append(murl)
+    if not out and not title:
+        out = re.findall(r'murl&quot;:&quot;(https?://[^&]+?)&quot;', html)
+    return out
+
+
+def _search_360(title, author=""):
+    """360 图片搜索：只收标题里带书名的竖版图，返回 [(score, -query_i, -idx, url)] 降序。"""
+    qs = [f"{title} {author} 小说 封面".strip(), f"{title} 小说 封面", f"{title} 封面"]
+    best = {}
+    for qi, q in enumerate(qs):
+        try:
+            raw = json.loads(_get(
+                "https://image.so.com/j?q=" + urllib.parse.quote(q) + "&src=srp&sn=0&pn=30",
+                8, "https://image.so.com/").decode("utf-8", "ignore"))
+        except Exception:
+            continue
+        for idx, it in enumerate(raw.get("list") or []):
+            name = it.get("title") or ""
+            sc = _title_score(title, name, True)
+            if sc < 0:
+                continue
+            try:
+                w, h = int(it.get("width") or 0), int(it.get("height") or 0)
+            except Exception:
+                w = h = 0
+            if w and h and not (1.1 <= h / w <= 2.0):
+                continue
+            for u in (it.get("img"), it.get("thumb"), it.get("thumb_bak")):
+                if not (u and u.startswith("http")):
+                    continue
+                key = u.split("?")[0]
+                val = (sc, -qi, -idx, u)
+                if key not in best or val > best[key]:
+                    best[key] = val
+    return sorted(best.values(), reverse=True)
+
+
+def _search_sogou(q):
+    url = "https://pic.sogou.com/napi/pc/searchList?mode=1&start=0&xml_len=20&query=" + urllib.parse.quote(q)
+    raw = _get(url, 8).decode("utf-8", "ignore")
+    try:
+        data = json.loads(raw)
+        items = (data.get("data") or {}).get("items") or []
+        return [it.get("picUrl") or it.get("thumbUrl") for it in items if (it.get("picUrl") or it.get("thumbUrl"))]
+    except Exception:
+        return re.findall(r'"picUrl":"(https?://[^"]+)"', raw)
+
+
+def find_cover_urls(title, author=""):
+    """豆瓣同名书优先，其次 360 搜图（标题命中书名 + 竖版），最后必应兜底。"""
+    title = (title or "").strip()
+    if not title:
+        return []
+    out = []
+    try:
+        out += _search_douban(title, author)
+    except Exception:
+        pass
+    if len(out) < 6:
+        try:
+            out += [u for _, _, _, u in _search_360(title, author)[:8]]
+        except Exception:
+            pass
+    if len(out) < 6:
+        for q in (f"{title} 小说 封面", f"{title} 书籍 封面"):
+            try:
+                out += _search_bing(q, title)
+            except Exception:
+                pass
+            if len(out) >= 10:
+                break
+    seen, res = set(), []
+    for u in out:
+        k = u.split("?")[0]
+        if k in seen:
+            continue
+        seen.add(k)
+        res.append(u)
+    return res[:12]
+
+
+def _img_size(raw):
+    """只用标准库读 JPEG / PNG 宽高，读不到返回 (0,0)。"""
+    try:
+        if raw[:8] == b"\x89PNG\r\n\x1a\n":
+            return (int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big"))
+        if raw[:2] == b"\xff\xd8":
+            i = 2
+            while i < len(raw) - 9:
+                if raw[i] != 0xFF:
+                    i += 1
+                    continue
+                m = raw[i + 1]
+                ln = int.from_bytes(raw[i + 2:i + 4], "big")
+                if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    h = int.from_bytes(raw[i + 5:i + 7], "big")
+                    w = int.from_bytes(raw[i + 7:i + 9], "big")
+                    return (w, h)
+                i += 2 + ln
+    except Exception:
+        pass
+    return (0, 0)
+
+
+def download_cover(url):
+    """下载并转存到 uploads，返回本地路径或 None。竖图优先（封面基本是 3:4）。"""
+    try:
+        raw = _get(url, 10)
+    except Exception:
+        return None
+    if len(raw) < 5000 or len(raw) > 8 * 1024 * 1024:
+        return None
+    head = raw[:12]
+    if head[:3] == b"\xff\xd8\xff":
+        ext = ".jpg"
+    elif head[:8] == b"\x89PNG\r\n\x1a\n":
+        ext = ".png"
+    else:
+        return None
+    w, h = _img_size(raw)
+    if not w or not h or w < 200:
+        return None
+    ratio = h / w
+    if ratio < 1.15 or ratio > 1.9:
+        return None
+    name = "auto_" + uuid.uuid4().hex + ext
+    (UPLOAD_DIR / name).write_bytes(raw)
+    return f"/uploads/{name}"
+
+
+def auto_cover(title, author=""):
+    """找第一张能下载的图，成功返回 /uploads/xxx。"""
+    for u in find_cover_urls(title, author):
+        p = download_cover(u)
+        if p:
+            return p
+    return ""
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="Novel Site", docs_url=None, redoc_url=None, lifespan=lifespan)
+
+
+@app.middleware("http")
+async def no_cache_static(request, call_next):
+    resp = await call_next(request)
+    path = request.url.path
+    if path.startswith("/static/") or path in ("/", "/index.html"):
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
+
+# ---------------- 公共接口 ---------------------------
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "time": now()}
+
+
+@app.get("/api/site")
+def site_info():
+    return settings_dict()
+
+
+APP_VERSION = "1.6.10"
+APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
+APK_DIR = BASE / "apk"
+APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
+          "FanQieShuCheng-%s-release.apk")
+
+
+def _ver_key(ver):
+    """1.6.10 要排在 1.6.9 之后，按数字段比较。"""
+    return tuple(int(x) for x in re.findall(r"\d+", ver))
+
+
+def latest_apk():
+    """取 apk 目录里版本号最大的安装包，文件名形如 FanQieShuCheng-1.6.10-release.apk。"""
+    best, best_ver = None, ""
+    try:
+        for p in APK_DIR.glob("FanQieShuCheng-*-release.apk"):
+            m = re.search(r"FanQieShuCheng-([0-9.]+)-release\.apk$", p.name)
+            if not m or p.stat().st_size < 10000:
+                continue
+            ver = m.group(1)
+            if not best_ver or _ver_key(ver) > _ver_key(best_ver):
+                best, best_ver = p, ver
+    except OSError:
+        return None, ""
+    return best, best_ver
+
+
+@app.get("/api/app/version")
+def app_version():
+    """手机 APK 启动时查版本：apk_url 可在站内直下，也可回落 GitHub 直链。"""
+    apk, apk_ver = latest_apk()
+    return {"version": APP_VERSION, "apk_page": APK_PAGE, "min_supported": "1.0.0",
+            "apk_version": apk_ver or APP_VERSION,
+            "apk_url": ("/api/app/apk/" + apk.name) if apk else (APK_DL % (APP_VERSION, APP_VERSION)),
+            "apk_size": apk.stat().st_size if apk else 0}
+
+
+@app.get("/api/app/apk/{name}")
+def app_apk(name: str):
+    """站内直出 APK，手机应用内下载后直接拉起安装器。"""
+    if not re.match(r"^FanQieShuCheng-[0-9.]+-release\.apk$", name):
+        raise HTTPException(404, "文件不存在")
+    p = APK_DIR / name
+    if not p.exists():
+        raise HTTPException(404, "文件不存在")
+    return FileResponse(str(p), media_type="application/vnd.android.package-archive",
+                        filename=name, headers={"Cache-Control": "no-store"})
+
+
+TTS_DIR = UPLOAD_DIR / "_tts"
+
+
+def _local_tts(text, spd):
+    """调用站长自己配的本地/自建语音引擎（地址模板里用 {text} {spd} {speed} {lang} 占位）。"""
+    cfg = settings_dict()
+    tpl = (cfg.get("tts_local_url") or "").strip()
+    if not tpl:
+        return None
+    rate = max(0.2, min(3.0, spd / 5.0))
+    url = (tpl.replace("{text}", urllib.parse.quote(text))
+              .replace("{spd}", str(spd))
+              .replace("{speed}", "%.2f" % rate)
+              .replace("{lang}", "zh"))
+    method = (cfg.get("tts_local_method") or "GET").upper()
+    headers = {"User-Agent": "novelsite-tts/1.0"}
+    tok = (cfg.get("tts_local_token") or "").strip()
+    if tok:
+        headers["Authorization"] = tok if tok.lower().startswith("bearer") else "Bearer " + tok
+    data = None
+    if method == "POST":
+        headers["Content-Type"] = "application/json"
+        data = json.dumps({"input": text, "text": text, "voice": "", "speed": round(rate, 2)},
+                          ensure_ascii=False).encode("utf-8")
+    try:
+        req = urllib.request.Request(url, data=data, headers=headers)
+        with urllib.request.urlopen(req, timeout=25) as r:
+            body = r.read()
+            ctype = r.headers.get("Content-Type", "")
+        if len(body) < 1000:
+            return None
+        ext = ".wav" if ("wav" in ctype or body[:4] == b"RIFF") else ".mp3"
+        return body, ext
+    except Exception:
+        return None
+
+
+TTS_ENGINE_DIR = UPLOAD_DIR / "_tts_engine"
+
+
+def _engine_runner():
+    """在本地引擎目录里找可执行入口：tts.sh > tts.py > piper 二进制。"""
+    if not TTS_ENGINE_DIR.exists():
+        return None
+    for name in ("tts.sh", "run.sh"):
+        p = TTS_ENGINE_DIR / name
+        if p.exists():
+            return ("sh", p)
+    for name in ("tts.py", "main.py"):
+        p = TTS_ENGINE_DIR / name
+        if p.exists():
+            return ("py", p)
+    for p in sorted(TTS_ENGINE_DIR.glob("piper*")):
+        if p.is_file():
+            return ("piper", p)
+    bins = [p for p in sorted(TTS_ENGINE_DIR.glob("*/piper*")) if p.is_file()]
+    if bins:
+        return ("piper", bins[0])
+    return None
+
+
+def _engine_model():
+    for pat in ("*.onnx", "*/*.onnx"):
+        for p in sorted(TTS_ENGINE_DIR.glob(pat)):
+            if p.is_file():
+                return p
+    return None
+
+
+def tts_engine_status():
+    """本地离线引擎的安装情况，后台展示用。"""
+    runner = _engine_runner()
+    files = [p for p in TTS_ENGINE_DIR.rglob("*") if p.is_file()] if TTS_ENGINE_DIR.exists() else []
+    size = sum(p.stat().st_size for p in files) if files else 0
+    model = _engine_model()
+    return {"installed": bool(runner),
+            "runner": (runner[0] if runner else ""),
+            "files": len(files),
+            "size": size,
+            "model": (model.name if model else "")}
+
+
+def _engine_tts(text, spd):
+    """跑站内本地离线引擎（模型包由后台上传），返回音频字节或 None。"""
+    runner = _engine_runner()
+    if not runner:
+        return None
+    kind, path = runner
+    out = Path(tempfile.mkdtemp(prefix="tts_")) / "out.wav"
+    env = dict(os.environ, TTS_SPD=str(spd), TTS_OUT=str(out))
+    try:
+        if kind == "sh":
+            cmd = ["sh", str(path), text, str(out), str(spd)]
+            subprocess.run(cmd, cwd=str(TTS_ENGINE_DIR), env=env, timeout=40,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        elif kind == "py":
+            cmd = [sys.executable or "python3", str(path), "--text", text, "--out", str(out), "--spd", str(spd)]
+            subprocess.run(cmd, cwd=str(TTS_ENGINE_DIR), env=env, timeout=40,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        else:
+            model = _engine_model()
+            if not model:
+                return None
+            try:
+                os.chmod(path, 0o755)
+            except OSError:
+                pass
+            # 语速：spd 5 为常速，越小越慢；换算成 piper 的 length_scale（越大越慢）
+            scale = "%.2f" % max(0.33, min(2.5, 5.0 / max(1, spd)))
+            cmd = [str(path), "-m", str(model), "-f", str(out), "--length_scale", scale]
+            subprocess.run(cmd, cwd=str(TTS_ENGINE_DIR), input=text.encode("utf-8"),
+                           timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if out.exists() and out.stat().st_size > 1000:
+            data = out.read_bytes()
+            return data, ".wav"
+    except Exception:
+        return None
+    finally:
+        shutil.rmtree(str(out.parent), ignore_errors=True)
+    return None
+
+
+def _store_engine_zip(data):
+    """解包并替换本地引擎目录，返回安装状态。"""
+    tmp = TTS_ENGINE_DIR.parent / "_tts_engine_tmp"
+    shutil.rmtree(str(tmp), ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        for name in zf.namelist():
+            if name.startswith("/") or ".." in name:
+                continue
+            zf.extract(name, tmp)
+    entries = [p for p in tmp.iterdir()]
+    if len(entries) == 1 and entries[0].is_dir():
+        for p in entries[0].iterdir():
+            shutil.move(str(p), str(tmp / p.name))
+        entries[0].rmdir()
+    shutil.rmtree(str(TTS_ENGINE_DIR), ignore_errors=True)
+    shutil.move(str(tmp), str(TTS_ENGINE_DIR))
+    for p in TTS_ENGINE_DIR.rglob("*"):
+        if p.is_file() and (p.suffix in (".sh", ".py") or "piper" in p.name):
+            try:
+                os.chmod(p, 0o755)
+            except OSError:
+                pass
+    return tts_engine_status()
+
+
+@app.post("/api/admin/tts/engine")
+async def admin_tts_engine_upload(file: UploadFile = File(...),
+                                  x_admin_token: str = Header(default="")):
+    """上传本地离线引擎模型包（ZIP）：内含 tts.sh / tts.py / piper 二进制 + onnx 模型。"""
+    require_admin(x_admin_token)
+    data = await file.read()
+    if len(data) > 300 * 1024 * 1024:
+        raise HTTPException(413, "模型包超过 300MB")
+    if not zipfile.is_zipfile(io.BytesIO(data)):
+        raise HTTPException(400, "请上传 ZIP 格式的模型包")
+    st = _store_engine_zip(data)
+    if not st["installed"]:
+        raise HTTPException(400, "包里没找到 tts.sh / tts.py / piper 入口")
+    return st
+
+
+@app.get("/api/admin/tts/engine")
+def admin_tts_engine_info(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    return tts_engine_status()
+
+
+@app.delete("/api/admin/tts/engine")
+def admin_tts_engine_remove(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    shutil.rmtree(str(TTS_ENGINE_DIR), ignore_errors=True)
+    return tts_engine_status()
+
+
+@app.get("/api/tts")
+def api_tts(t: str = "", spd: int = 5):
+    """朗读音频：本地离线引擎 > 后台配置的引擎地址 > 在线合成。"""
+    text = (t or "").strip()[:200]
+    if not text:
+        raise HTTPException(400, "文本为空")
+    spd = max(1, min(15, int(spd)))  # 1–15，5 为常速；手机端 0.5×–3× 对应 3–15
+    cfg = settings_dict()
+    if tts_engine_status()["installed"]:
+        engine = "engine"
+    elif (cfg.get("tts_local_url") or "").strip():
+        engine = "local"
+    else:
+        engine = "baidu"
+        spd = min(7, spd)  # 在线合成只接受 1–7 档
+    key = hashlib.md5(("%s|%d|%s" % (engine, spd, text)).encode("utf-8")).hexdigest()
+    TTS_DIR.mkdir(parents=True, exist_ok=True)
+    if engine == "engine":
+        got = _engine_tts(text, spd)
+        if got:
+            data, ext = got
+            cache_file = TTS_DIR / (key + ext)
+            if not cache_file.exists():
+                cache_file.write_bytes(data)
+            return FileResponse(str(cache_file),
+                                media_type="audio/wav" if ext == ".wav" else "audio/mpeg",
+                                headers={"Cache-Control": "public, max-age=604800"})
+        engine = "baidu"
+        spd = min(7, spd)
+        key = hashlib.md5(("b|%d|%s" % (spd, text)).encode("utf-8")).hexdigest()
+    elif engine == "local":
+        got = _local_tts(text, spd)
+        if got:
+            data, ext = got
+            cache_file = TTS_DIR / (key + ext)
+            if not cache_file.exists():
+                cache_file.write_bytes(data)
+            return FileResponse(str(cache_file),
+                                media_type="audio/wav" if ext == ".wav" else "audio/mpeg",
+                                headers={"Cache-Control": "public, max-age=604800"})
+        engine = "baidu"
+        spd = min(7, spd)
+        key = hashlib.md5(("b|%d|%s" % (spd, text)).encode("utf-8")).hexdigest()
+    cache_file = TTS_DIR / (key + ".mp3")
+    if not cache_file.exists():
+        url = ("https://fanyi.baidu.com/gettts?lan=zh&text=%s&spd=%d&source=web"
+               % (urllib.parse.quote(text), spd))
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+            "Referer": "https://fanyi.baidu.com/",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=12) as r:
+                data = r.read()
+        except Exception:
+            raise HTTPException(502, "语音合成失败")
+        if not data or len(data) < 2000:
+            raise HTTPException(502, "语音合成失败")
+        cache_file.write_bytes(data)
+    return FileResponse(str(cache_file), media_type="audio/mpeg",
+                        headers={"Cache-Control": "public, max-age=604800"})
+
+
+@app.get("/api/home")
+def home():
+    with db() as c:
+        cats = rows(c, "SELECT id,name FROM categories ORDER BY sort, id")
+        banners = rows(c, "SELECT id,title,image,link FROM ads WHERE position='home_banner' AND enabled=1 ORDER BY sort, id")
+        hot = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                      "FROM books b ORDER BY b.views DESC, b.id DESC LIMIT 12")
+        fresh = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                       "FROM books b ORDER BY b.id DESC LIMIT 12")
+        feed_ads = rows(c, "SELECT id,title,image,link FROM ads WHERE position='feed' AND enabled=1 ORDER BY sort, id")
+    return {"banners": banners, "categories": cats, "hot": hot, "fresh": fresh, "feed_ads": feed_ads}
+
+
+@app.get("/api/books")
+def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
+    page = max(1, page)
+    size = min(50, max(1, size))
+    with db() as c:
+        where = []
+        params = []
+        if category_id:
+            where.append("category_id=?")
+            params.append(category_id)
+        if q.strip():
+            where.append("(title LIKE ? OR author LIKE ?)")
+            params += [f"%{q.strip()}%", f"%{q.strip()}%"]
+        w = (" WHERE " + " AND ".join(where)) if where else ""
+        total = c.execute("SELECT COUNT(*) FROM books" + w, params).fetchone()[0]
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                        "FROM books b" + w + " ORDER BY b.views DESC, b.id DESC LIMIT ? OFFSET ?",
+                     params + [size, (page - 1) * size])
+    return {"total": total, "page": page, "size": size, "items": items}
+
+
+def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8):
+    """智能推荐：人气 + 同品类偏好 + 上新 + 随机探索，已读过的下沉。"""
+    liked_ids = [int(x) for x in (liked_ids or []) if str(x).isdigit()]
+    seen_ids = set(int(x) for x in (seen_ids or []) if str(x).isdigit())
+    cfg = settings_dict()
+    enabled = cfg.get("rec_enabled", "1") == "1"
+    try:
+        w_cat = float(cfg.get("rec_cat_weight", "3") or 3)
+        w_hot = float(cfg.get("rec_hot_weight", "9") or 9)
+        w_new = float(cfg.get("rec_new_weight", "2") or 2)
+    except ValueError:
+        w_cat, w_hot, w_new = 3.0, 9.0, 2.0
+
+    with db() as c:
+        books = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count FROM books b")
+        liked_cats = set()
+        if liked_ids:
+            liked_cats = {r["category_id"] for r in c.execute(
+                "SELECT DISTINCT category_id FROM books WHERE id IN (%s)" % ",".join("?" * len(liked_ids)),
+                liked_ids) if r["category_id"]}
+        cats = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM categories")}
+
+    if not enabled:
+        ordered = sorted(books, key=lambda b: (b["views"] or 0), reverse=True)
+        out = []
+        for b in ordered:
+            b["reason"] = "站长精选"
+            out.append(b)
+        total = len(out)
+        return {"total": total, "page": page, "size": size, "seed": seed,
+                "mode": "manual", "items": out[(page - 1) * size: (page - 1) * size + size]}
+
+    now_ts = time.time()
+    scored = []
+    for b in books:
+        # 本页之前已经展示过的书直接不再出现，避免翻页/刷新后同一本重复
+        if b["id"] in seen_ids:
+            continue
+        hot = math.log10((b["views"] or 0) + 1) * w_hot
+        chap = min(b["chapter_count"] or 0, 60) * 0.12
+        s = hot + chap
+        reason = "人气榜"
+        if liked_cats and b["category_id"] in liked_cats:
+            s += w_cat * 8
+            reason = "猜你喜欢·" + (cats.get(b["category_id"]) or "同类")
+        if b["created_at"]:
+            try:
+                age = now_ts - time.mktime(time.strptime(b["created_at"][:19], "%Y-%m-%d %H:%M:%S"))
+                if age < 15 * 86400:
+                    s += w_new
+                    if reason == "人气榜":
+                        reason = "新书上架"
+            except ValueError:
+                pass
+        if b["id"] in seen_ids:
+            s -= 7
+            reason = "看过"
+        if b["id"] in seen_ids:
+            s -= 7
+            reason = "看过"
+        s += (((b["id"] * 2654435761 + seed * 7919) % 1000) / 1000.0) * 2.2
+        b["reason"] = reason
+        b["_s"] = s
+        scored.append(b)
+    scored.sort(key=lambda x: (x["_s"], x["id"]), reverse=True)
+    for b in scored:
+        b.pop("_s", None)
+    total = len(scored)
+    return {"total": total, "page": page, "size": size, "seed": seed,
+            "mode": "smart", "items": scored[(page - 1) * size: (page - 1) * size + size]}
+
+
+@app.get("/api/recommend")
+def recommend(page: int = 1, size: int = 8, seed: int = 0, liked: str = "", seen: str = ""):
+    """推荐流：liked=书架/历史书籍 id，seen=已展示 id，用于个性化排序。"""
+    page = max(1, page)
+    size = min(30, max(1, size))
+    liked_list = [x for x in liked.split(",") if x.strip().isdigit()]
+    seen_list = [x for x in seen.split(",") if x.strip().isdigit()]
+    return build_recommend(liked_list, seen_list, seed, page, size)
+
+
+@app.get("/api/books/{book_id}")
+def book_detail(book_id: int):
+    with db() as c:
+        b = c.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+        if not b:
+            raise HTTPException(404, "书籍不存在")
+        c.execute("UPDATE books SET views=views+1 WHERE id=?", (book_id,))
+        ch = rows(c, "SELECT id, idx, title FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,))
+    book = dict(b)
+    book["views"] = (book.get("views") or 0) + 1
+    return {"book": book, "chapters": ch}
+
+
+@app.get("/api/chapters/{chapter_id}")
+def chapter_detail(chapter_id: int):
+    with db() as c:
+        ch = c.execute("SELECT * FROM chapters WHERE id=?", (chapter_id,)).fetchone()
+        if not ch:
+            raise HTTPException(404, "章节不存在")
+        prev = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx<? ORDER BY idx DESC, id DESC LIMIT 1",
+                         (ch["book_id"], ch["idx"])).fetchone()
+        nxt = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx>? ORDER BY idx, id LIMIT 1",
+                        (ch["book_id"], ch["idx"])).fetchone()
+        book = c.execute("SELECT id, title, author FROM books WHERE id=?", (ch["book_id"],)).fetchone()
+    return {"chapter": dict(ch), "book": dict(book) if book else None,
+            "prev_id": prev["id"] if prev else None, "next_id": nxt["id"] if nxt else None}
+
+
+@app.get("/api/ads")
+def ads(position: str = "reader_bottom"):
+    with db() as c:
+        return rows(c, "SELECT id,title,image,link FROM ads WHERE position=? AND enabled=1 ORDER BY sort, id", (position,))
+
+
+# ---------------- 后台 ---------------------------
+
+class LoginIn(BaseModel):
+    password: str
+
+
+@app.post("/api/admin/login")
+def admin_login(body: LoginIn):
+    if not hmac.compare_digest(body.password, ADMIN_PASSWORD):
+        raise HTTPException(401, "密码错误")
+    return {"token": ADMIN_TOKEN}
+
+
+class BookIn(BaseModel):
+    title: str
+    author: str = ""
+    category_id: int = 0
+    cover: str = ""
+    intro: str = ""
+    status: str = "连载"
+
+
+@app.get("/api/admin/books")
+def admin_books(q: str = "", page: int = 1, size: int = 20, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    page = max(1, page)
+    with db() as c:
+        w = " WHERE title LIKE ?" if q.strip() else ""
+        params = [f"%{q.strip()}%"] if q.strip() else []
+        total = c.execute("SELECT COUNT(*) FROM books" + w, params).fetchone()[0]
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count FROM books b"
+                        + w + " ORDER BY b.id DESC LIMIT ? OFFSET ?", params + [size, (page - 1) * size])
+    return {"total": total, "items": items}
+
+
+@app.post("/api/admin/books")
+def admin_book_create(body: BookIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    cover = (body.cover or "").strip()
+    if not cover:
+        cover = auto_cover(body.title, body.author)
+    with db() as c:
+        cur = c.execute("INSERT INTO books(title,author,category_id,cover,intro,status,created_at,updated_at) "
+                        "VALUES(?,?,?,?,?,?,?,?)",
+                        (body.title, body.author, body.category_id, cover, body.intro, body.status, now(), now()))
+        return {"id": cur.lastrowid, "cover": cover}
+
+
+@app.put("/api/admin/books/{book_id}")
+def admin_book_update(book_id: int, body: BookIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        cur = c.execute("SELECT cover FROM books WHERE id=?", (book_id,)).fetchone()
+        if not cur:
+            raise HTTPException(404, "书籍不存在")
+        cover = (body.cover or "").strip() or (cur["cover"] or "")
+        c.execute("UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,updated_at=? WHERE id=?",
+                  (body.title, body.author, body.category_id, cover, body.intro, body.status, now(), book_id))
+    return {"ok": True, "cover": cover}
+
+
+@app.delete("/api/admin/books/{book_id}")
+def admin_book_delete(book_id: int, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("DELETE FROM chapters WHERE book_id=?", (book_id,))
+        c.execute("DELETE FROM books WHERE id=?", (book_id,))
+    return {"ok": True}
+
+
+@app.get("/api/admin/books/{book_id}/chapters")
+def admin_chapters(book_id: int, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        return rows(c, "SELECT id, idx, title, LENGTH(content) AS len FROM chapters WHERE book_id=? ORDER BY idx, id",
+                    (book_id,))
+
+
+class ChapterIn(BaseModel):
+    title: str
+    content: str = ""
+
+
+@app.post("/api/admin/books/{book_id}/chapters")
+def admin_chapter_add(book_id: int, body: ChapterIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        if not c.execute("SELECT 1 FROM books WHERE id=?", (book_id,)).fetchone():
+            raise HTTPException(404, "书籍不存在")
+        seq = c.execute("SELECT COALESCE(MAX(idx),0)+1 FROM chapters WHERE book_id=?", (book_id,)).fetchone()[0]
+        cur = c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
+                        (book_id, seq, body.title, body.content, now()))
+        c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
+    return {"id": cur.lastrowid, "idx": seq}
+
+
+class BulkIn(BaseModel):
+    text: str
+
+
+HEAD_RE = re.compile(r"^\s*第\s*[0-9一二三四五六七八九十百千万零两]+\s*[章节回卷].*$")
+
+
+@app.post("/api/admin/books/{book_id}/chapters/bulk")
+def admin_chapter_bulk(book_id: int, body: BulkIn, x_admin_token: str = Header(default="")):
+    """按"第X章"标题切分整本书，没有标题则整段作为一章"""
+    require_admin(x_admin_token)
+    text = body.text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    heads = [i for i, l in enumerate(lines) if HEAD_RE.match(l) and len(l.strip()) <= 40]
+    parts = []
+    if heads:
+        for n, start in enumerate(heads):
+            end = heads[n + 1] if n + 1 < len(heads) else len(lines)
+            title = lines[start].strip()
+            content = "\n".join(lines[start + 1:end]).strip()
+            parts.append((title, content))
+    else:
+        parts = [("第1章", text.strip())]
+    with db() as c:
+        seq = c.execute("SELECT COALESCE(MAX(idx),0) FROM chapters WHERE book_id=?", (book_id,)).fetchone()[0]
+        for i, (title, content) in enumerate(parts, start=1):
+            c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
+                      (book_id, seq + i, title, content, now()))
+        c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
+    return {"ok": True, "count": len(parts)}
+
+
+@app.put("/api/admin/chapters/{chapter_id}")
+def admin_chapter_update(chapter_id: int, body: ChapterIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        if not c.execute("SELECT 1 FROM chapters WHERE id=?", (chapter_id,)).fetchone():
+            raise HTTPException(404, "章节不存在")
+        c.execute("UPDATE chapters SET title=?, content=? WHERE id=?", (body.title, body.content, chapter_id))
+    return {"ok": True}
+
+
+@app.delete("/api/admin/chapters/{chapter_id}")
+def admin_chapter_delete(chapter_id: int, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("DELETE FROM chapters WHERE id=?", (chapter_id,))
+    return {"ok": True}
+
+
+class CatIn(BaseModel):
+    name: str
+    sort: int = 0
+
+
+@app.get("/api/admin/categories")
+def admin_cats(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        return rows(c, "SELECT id,name,sort FROM categories ORDER BY sort, id")
+
+
+@app.post("/api/admin/categories")
+def admin_cat_add(body: CatIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    name = (body.name or "").strip()
+    if not name:
+        raise HTTPException(400, "分类名不能为空")
+    with db() as c:
+        r = c.execute("SELECT id FROM categories WHERE name=?", (name,)).fetchone()
+        if r:
+            return {"id": r["id"], "existed": True}
+        cur = c.execute("INSERT INTO categories(name, sort) VALUES(?,?)", (name, body.sort))
+    return {"id": cur.lastrowid}
+
+
+@app.put("/api/admin/categories/{cat_id}")
+def admin_cat_update(cat_id: int, body: CatIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("UPDATE categories SET name=?, sort=? WHERE id=?", (body.name, body.sort, cat_id))
+    return {"ok": True}
+
+
+@app.delete("/api/admin/categories/{cat_id}")
+def admin_cat_delete(cat_id: int, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("DELETE FROM categories WHERE id=?", (cat_id,))
+    return {"ok": True}
+
+
+class AdIn(BaseModel):
+    position: str
+    title: str = ""
+    image: str = ""
+    link: str = ""
+    sort: int = 0
+    enabled: int = 1
+
+
+@app.get("/api/admin/ads")
+def admin_ads(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        return rows(c, "SELECT * FROM ads ORDER BY position, sort, id")
+
+
+@app.post("/api/admin/ads")
+def admin_ad_add(body: AdIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        cur = c.execute("INSERT INTO ads(position,title,image,link,sort,enabled) VALUES(?,?,?,?,?,?)",
+                        (body.position, body.title, body.image, body.link, body.sort, body.enabled))
+    return {"id": cur.lastrowid}
+
+
+@app.put("/api/admin/ads/{ad_id}")
+def admin_ad_update(ad_id: int, body: AdIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("UPDATE ads SET position=?,title=?,image=?,link=?,sort=?,enabled=? WHERE id=?",
+                  (body.position, body.title, body.image, body.link, body.sort, body.enabled, ad_id))
+    return {"ok": True}
+
+
+@app.delete("/api/admin/ads/{ad_id}")
+def admin_ad_delete(ad_id: int, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("DELETE FROM ads WHERE id=?", (ad_id,))
+    return {"ok": True}
+
+
+class SettingsIn(BaseModel):
+    values: dict
+
+
+@app.put("/api/admin/settings")
+def admin_settings(body: SettingsIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        for k, v in body.values.items():
+            if k in DEFAULT_SETTINGS:
+                c.execute("INSERT INTO settings(key,value) VALUES(?,?) "
+                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, str(v)))
+    return {"ok": True}
+
+
+@app.get("/api/admin/recommend/settings")
+def admin_rec_get(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    cfg = settings_dict()
+    return {
+        "enabled": cfg.get("rec_enabled", "1") == "1",
+        "cat_weight": float(cfg.get("rec_cat_weight", "3") or 3),
+        "hot_weight": float(cfg.get("rec_hot_weight", "9") or 9),
+        "new_weight": float(cfg.get("rec_new_weight", "2") or 2),
+    }
+
+
+class RecIn(BaseModel):
+    enabled: bool = True
+    cat_weight: float = 3
+    hot_weight: float = 9
+    new_weight: float = 2
+
+
+@app.put("/api/admin/recommend/settings")
+def admin_rec_put(body: RecIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        for k, v in {
+            "rec_enabled": "1" if body.enabled else "0",
+            "rec_cat_weight": str(body.cat_weight),
+            "rec_hot_weight": str(body.hot_weight),
+            "rec_new_weight": str(body.new_weight),
+        }.items():
+            c.execute("INSERT INTO settings(key,value) VALUES(?,?) "
+                      "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
+    return {"ok": True}
+
+
+@app.get("/api/admin/recommend/preview")
+def admin_rec_preview(size: int = 6, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    d = build_recommend([], [], 0, 1, min(20, max(1, size)))
+    with db() as c:
+        stats = {
+            "books": c.execute("SELECT COUNT(*) FROM books").fetchone()[0],
+            "chapters": c.execute("SELECT COUNT(*) FROM chapters").fetchone()[0],
+            "views": c.execute("SELECT COALESCE(SUM(views),0) FROM books").fetchone()[0],
+        }
+    d["stats"] = stats
+    return d
+
+
+ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
+
+
+@app.get("/api/admin/cover/search")
+def admin_cover_search(title: str = "", author: str = "", pick: str = "",
+                       x_admin_token: str = Header(default="")):
+    """按书名去网上找封面，下载成功后返回本地 /uploads 地址。pick 时只下载指定那张。"""
+    require_admin(x_admin_token)
+    urls = find_cover_urls(title, author)
+    if pick:
+        if not pick.startswith(("http://", "https://")):
+            raise HTTPException(400, "链接不对")
+        p = download_cover(pick)
+        return {"url": p or "", "candidates": urls[:6]}
+    for u in urls:
+        p = download_cover(u)
+        if p:
+            return {"url": p, "candidates": urls[:6]}
+    return {"url": "", "candidates": urls[:6]}
+
+
+@app.post("/api/admin/covers/fill")
+def admin_covers_fill(limit: int = 5, x_admin_token: str = Header(default="")):
+    """给所有没封面的书批量补图（一次最多 limit 本，避免超时）。"""
+    require_admin(x_admin_token)
+    limit = max(1, min(10, limit))
+    done = []
+    with db() as c:
+        miss = rows(c, "SELECT id, title, author FROM books WHERE cover IS NULL OR cover='' ORDER BY id")
+    for b in miss[:limit]:
+        p = auto_cover(b["title"], b["author"] or "")
+        if not p:
+            continue
+        with db() as c:
+            c.execute("UPDATE books SET cover=? WHERE id=?", (p, b["id"]))
+        done.append({"id": b["id"], "title": b["title"], "cover": p})
+    return {"filled": len(done), "items": done, "remain": max(0, len(miss) - limit)}
+
+
+@app.post("/api/admin/upload")
+async def admin_upload(file: UploadFile = File(...), x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_EXT:
+        raise HTTPException(400, "只允许 jpg/jpeg/png/gif/webp")
+    raw = await file.read()
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(400, "图片不能超过 10MB")
+    name = uuid.uuid4().hex + ext
+    (UPLOAD_DIR / name).write_bytes(raw)
+    return {"url": f"/uploads/{name}"}
+
+
+# ---------------- 书籍文件导入（本地上传 / 扫描文件夹） ----------------
+
+BOOK_EXTS = (".txt", ".md", ".text", ".epub")
+
+CATEGORY_KEYWORDS = [
+    ("玄幻", ("玄幻", "异世", "斗气", "神魔", "高武", "大陆", "西幻")),
+    ("仙侠", ("仙侠", "修真", "修仙", "飞升", "剑仙", "洪荒", "蜀山")),
+    ("都市", ("都市", "重生", "校园", "职场", "总裁", "兵王", "赘婿", "神医")),
+    ("科幻", ("科幻", "星际", "末世", "机甲", "未来", "赛博", "诸天")),
+    ("悬疑", ("悬疑", "盗墓", "推理", "灵异", "惊悚", "诡秘", "奇闻")),
+    ("历史", ("历史", "三国", "大唐", "大宋", "明朝", "架空", "春秋")),
+    ("言情", ("言情", "甜宠", "豪门", "宠文", "青梅", "虐恋")),
+    ("游戏", ("游戏", "网游", "电竞", "副本", "全服")),
+]
+
+
+def _decode_text(raw):
+    for enc in ("utf-8", "utf-8-sig", "gb18030", "big5", "utf-16"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", "ignore")
+
+
+def _fix_name(name):
+    """把上传文件名里的乱码/编码还原成中文。"""
+    name = (name or "").strip()
+    if not name:
+        return name
+    m = re.match(r"=\?utf-8\?B\?(.+?)\?=", name, re.I)
+    if m:
+        try:
+            import base64
+            return base64.b64decode(m.group(1)).decode("utf-8", "ignore")
+        except Exception:
+            pass
+    m = re.match(r"=\?utf-8\?Q\?(.+?)\?=", name, re.I)
+    if m:
+        try:
+            return urllib.parse.unquote(m.group(1).replace("_", " "))
+        except Exception:
+            pass
+    try:
+        fixed = name.encode("latin-1").decode("utf-8")
+        return fixed
+    except Exception:
+        return name
+
+
+def _epub_text(raw):
+    """读 epub：优先取 OPF 里的书名/作者，正文按章节文件顺序拼起来。"""
+    title = author = ""
+    parts = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            names = z.namelist()
+            opf = next((n for n in names if n.lower().endswith(".opf")), "")
+            if opf:
+                head = z.read(opf).decode("utf-8", "ignore")
+                m = re.search(r"<dc:title[^>]*>(.*?)</dc:title>", head, re.S | re.I)
+                if m:
+                    title = html_lib.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
+                m = re.search(r"<dc:creator[^>]*>(.*?)</dc:creator>", head, re.S | re.I)
+                if m:
+                    author = html_lib.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
+            pages = [n for n in names if n.lower().endswith((".xhtml", ".html", ".htm"))]
+            pages.sort()
+            for n in pages:
+                body = z.read(n).decode("utf-8", "ignore")
+                body = re.sub(r"(?is)<(script|style).*?</\1>", "", body)
+                body = re.sub(r"(?i)<(br|/p|/div|/h\d)[^>]*>", "\n", body)
+                txt = html_lib.unescape(re.sub(r"(?s)<[^>]+>", "", body))
+                txt = re.sub(r"\n{3,}", "\n\n", txt).strip()
+                if len(txt) > 20:
+                    parts.append(txt)
+    except Exception:
+        return title, author, ""
+    return title, author, "\n\n".join(parts)
+
+
+def _split_book_text(text):
+    """按「第X章」切分；切不出来就整本当一章。"""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    heads = [i for i, l in enumerate(lines) if HEAD_RE.match(l) and len(l.strip()) <= 40]
+    if heads:
+        parts = []
+        for n, start in enumerate(heads):
+            end = heads[n + 1] if n + 1 < len(heads) else len(lines)
+            parts.append((lines[start].strip(), "\n".join(lines[start + 1:end]).strip()))
+        return parts
+    body = text.strip()
+    return [("第1章", body)] if body else []
+
+
+def _guess_category(title, intro="", folder=""):
+    folder = folder or ""
+    for name, _ in CATEGORY_KEYWORDS:
+        if name in folder:
+            return name
+    blob = (title or "") + " " + (intro or "") + " " + folder
+    for name, kws in CATEGORY_KEYWORDS:
+        if any(k in blob for k in kws):
+            return name
+    return ""
+
+
+def _ensure_category(name):
+    if not name:
+        return 0
+    with db() as c:
+        r = c.execute("SELECT id FROM categories WHERE name=?", (name,)).fetchone()
+        if r:
+            return r["id"]
+        cur = c.execute("INSERT INTO categories(name, sort) VALUES(?,?)", (name, 0))
+        return cur.lastrowid
+
+
+def _clean_book_name(filename):
+    """从文件名猜书名和作者：支持《书名》作者、书名 - 作者、书名（作者）"""
+    stem = Path(filename).stem.strip()
+    stem = re.sub(r"[【\[（(](精校|全本|完结|TXT|txt|番外)[】\]）)]", "", stem).strip()
+    author = ""
+    m = re.match(r"《(.+?)》\s*([^\s《》]*)$", stem)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    m = re.match(r"(.+?)[\s\-_—]*作者[：:]\s*(\S+)", stem)
+    if m:
+        return m.group(1).strip(" -_—"), m.group(2).strip()
+    for sep in (" - ", "—", " -"):
+        if sep in stem:
+            a, b = stem.split(sep, 1)
+            if a.strip() and b.strip() and len(a.strip()) <= 20:
+                return a.strip(), b.strip()
+    return stem, author
+
+
+def _import_one(title, author, text, folder=""):
+    """建一本书并写章节，返回摘要；重名则跳过。"""
+    title = (title or "").strip()
+    if not title:
+        return {"ok": False, "reason": "书名为空"}
+    with db() as c:
+        if c.execute("SELECT id FROM books WHERE title=?", (title,)).fetchone():
+            return {"ok": False, "reason": "书库里已有《%s》" % title}
+    parts = _split_book_text(text)
+    if not parts:
+        return {"ok": False, "reason": "正文为空"}
+    cat_id = _ensure_category(_guess_category(title, "", folder))
+    cover = ""
+    try:
+        cover = auto_cover(title, author)
+    except Exception:
+        cover = ""
+    with db() as c:
+        cur = c.execute("INSERT INTO books(title,author,category_id,cover,intro,status,created_at,updated_at) "
+                        "VALUES(?,?,?,?,?,?,?,?)",
+                        (title, author or "", cat_id, cover, "", "连载", now(), now()))
+        bid = cur.lastrowid
+        for i, (ct, cc) in enumerate(parts, start=1):
+            c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
+                      (bid, i, ct, cc, now()))
+    return {"ok": True, "id": bid, "title": title, "chapters": len(parts),
+            "cover": cover, "category": _guess_category(title, "", folder) or "未分类"}
+
+
+@app.post("/api/admin/import/upload")
+async def admin_import_upload(files: list[UploadFile] = File(...), x_admin_token: str = Header(default="")):
+    """后台直接上传 txt / epub 文件，自动分章、自动配封面、自动归类。"""
+    require_admin(x_admin_token)
+    items = []
+    for f in files:
+        name = _fix_name(f.filename or "未命名.txt")
+        ext = Path(name).suffix.lower()
+        raw = await f.read()
+        if not raw:
+            items.append({"ok": False, "file": name, "reason": "文件为空"})
+            continue
+        if ext == ".epub":
+            t, a, text = _epub_text(raw)
+            if not t:
+                t, a = _clean_book_name(name)
+        else:
+            text = _decode_text(raw)
+            t, a = _clean_book_name(name)
+        r = _import_one(t, a, text)
+        r["file"] = name
+        items.append(r)
+    return {"total": len(items), "added": len([i for i in items if i.get("ok")]), "items": items}
+
+
+class ScanIn(BaseModel):
+    dir: str = ""
+    recursive: bool = True
+    limit: int = 300
+
+
+@app.post("/api/admin/import/scan")
+def admin_import_scan(body: ScanIn, x_admin_token: str = Header(default="")):
+    """扫描 NAS 上已授权的书籍文件夹，自动导入里面的 txt / epub。"""
+    require_admin(x_admin_token)
+    root = (body.dir or "").strip()
+    if not root:
+        raise HTTPException(400, "请填写文件夹路径")
+    if not os.path.isdir(root):
+        raise HTTPException(400, "路径不存在或应用没有访问权限：" + root)
+    limit = max(1, min(body.limit or 300, 2000))
+    files = []
+    if body.recursive:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "@eaDir"]
+            for fn in sorted(filenames):
+                if Path(fn).suffix.lower() in BOOK_EXTS:
+                    files.append((os.path.join(dirpath, fn), os.path.basename(dirpath) if dirpath != root else ""))
+    else:
+        for fn in sorted(os.listdir(root)):
+            p = os.path.join(root, fn)
+            if os.path.isfile(p) and Path(fn).suffix.lower() in BOOK_EXTS:
+                files.append((p, ""))
+    items = []
+    for path, folder in files[:limit]:
+        try:
+            raw = Path(path).read_bytes()
+        except Exception as e:
+            items.append({"ok": False, "file": os.path.basename(path), "reason": "读取失败：" + str(e)})
+            continue
+        ext = Path(path).suffix.lower()
+        if ext == ".epub":
+            t, a, text = _epub_text(raw)
+            if not t:
+                t, a = _clean_book_name(path)
+        else:
+            text = _decode_text(raw)
+            t, a = _clean_book_name(path)
+        r = _import_one(t, a, text, folder)
+        r["file"] = os.path.basename(path)
+        items.append(r)
+    return {"scanned": len(files), "processed": len(items),
+            "added": len([i for i in items if i.get("ok")]), "items": items}
+
+
+@app.get("/api/admin/import/dirs")
+def admin_import_dirs(x_admin_token: str = Header(default="")):
+    """给后台一个可选文件夹列表（存储空间根目录 + 一级子文件夹）。"""
+    require_admin(x_admin_token)
+    out = []
+    for root in ("/vol1", "/vol2", "/vol3", str(DATA_DIR)):
+        if not os.path.isdir(root):
+            continue
+        out.append({"path": root, "name": os.path.basename(root) or root})
+        try:
+            for d in sorted(os.listdir(root))[:80]:
+                p = os.path.join(root, d)
+                if os.path.isdir(p) and not d.startswith(".") and not d.startswith("@") and not d.startswith("."):
+                    out.append({"path": p, "name": d})
+        except Exception:
+            pass
+    return {"items": out}
+
+
+# ---------------- 静态页面 ---------------------------
+
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+
+
+@app.get("/")
+def index_page():
+    # 每次发版给静态资源换版本号，避免手机 WebView 用旧缓存
+    html = (BASE / "static" / "index.html").read_text(encoding="utf-8")
+    html = html.replace("__VER__", APP_VERSION)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/admin")
+def admin_page():
+    return FileResponse(BASE / "static" / "admin.html")
+

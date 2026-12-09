@@ -1,0 +1,50 @@
+#!/bin/bash
+# 运行控制：按官方约定使用 TRIM_* 环境变量，服务端口取 TRIM_SERVICE_PORT
+PIDFILE="${TRIM_PKGVAR}/app.pid"
+LOGFILE="${TRIM_PKGVAR}/app.log"
+PORT="${TRIM_SERVICE_PORT:-8090}"
+
+start_app() {
+  if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    exit 0
+  fi
+  if [ ! -f "${TRIM_APPDEST}/main.py" ]; then
+    echo "应用文件缺失：${TRIM_APPDEST}/main.py" > "${TRIM_TEMP_LOGFILE}"
+    return 1
+  fi
+  mkdir -p "${TRIM_PKGVAR}/data" "${TRIM_PKGVAR}/lib"
+  cd "${TRIM_APPDEST}" || return 1
+  PYTHONPATH="${TRIM_PKGVAR}/lib" \
+  DATA_DIR="${TRIM_PKGVAR}/data" \
+  ADMIN_PASSWORD="${ADMIN_PASSWORD:-admin}" \
+  nohup python3 -m uvicorn main:app --host 0.0.0.0 --port "${PORT}" >> "${LOGFILE}" 2>&1 &
+  echo $! > "$PIDFILE"
+  sleep 3
+  if curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api/site"; then
+    exit 0
+  fi
+  echo "服务启动失败，请查看 ${LOGFILE}" > "${TRIM_TEMP_LOGFILE}"
+  return 1
+}
+
+stop_app() {
+  if [ -f "$PIDFILE" ]; then
+    kill "$(cat "$PIDFILE")" 2>/dev/null
+    rm -f "$PIDFILE"
+  fi
+  pkill -f "uvicorn main:app" 2>/dev/null
+  exit 0
+}
+
+case "$1" in
+  start) start_app ;;
+  stop) stop_app ;;
+  status)
+    curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api/site" && exit 0
+    exit 3
+    ;;
+  *)
+    echo "未知指令：$1" > "${TRIM_TEMP_LOGFILE}"
+    exit 1
+    ;;
+esac

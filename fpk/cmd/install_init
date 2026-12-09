@@ -1,0 +1,5 @@
+#!/bin/bash
+# 安装前准备：按官方约定准备配置/数据目录
+set -e
+mkdir -p "${TRIM_PKGVAR}/lib" "${TRIM_PKGVAR}/data" "${TRIM_PKGETC}"
+exit 0
