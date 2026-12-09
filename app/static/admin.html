@@ -52,6 +52,7 @@
       <button data-tab="rec">智能推荐</button>
       <button data-tab="cats">分类</button>
       <button data-tab="tts">语音听书</button>
+      <button data-tab="collections">书单</button>
       <button data-tab="comments">评论</button>
       <button data-tab="users">用户</button>
     </div>
@@ -67,6 +68,7 @@
         <div class="row2">
           <div><label>分类</label><select id="b_cat"></select></div>
           <div><label>状态</label><select id="b_status"><option>连载</option><option>完结</option></select></div>
+          <div style="min-width:240px"><label>标签（空格或逗号分隔，最多 6 个）</label><input id="b_tags" placeholder="都市 爽文 悬疑"></div>
         </div>
         <label>封面图片 <span class="hint" style="display:inline">（留空保存时自动上网找同名书籍的封面）</span></label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -151,6 +153,20 @@
         <div class="ok" id="catMsg"></div>
       </div>
       <div class="panel"><h3>分类列表</h3><div id="catsTable"></div></div>
+    </div>
+
+    <div id="tab-collections" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>书单 <span class="hint" style="display:inline">（手机端「书单」频道显示，按自己的口味给书友编榜单）</span></h3>
+        <div class="btnline" style="margin:0 0 10px">
+          <input id="cl_title" placeholder="书单名，如「熬夜也要看完的 5 本」" style="min-width:260px">
+          <input id="cl_intro" placeholder="一句话介绍（可留空）" style="min-width:240px">
+          <button class="btn2" id="clAdd">新建书单</button>
+          <button class="btn2 gray" id="clRefresh">刷新</button>
+        </div>
+        <div id="clList"></div>
+        <div class="ok" id="clMsg"></div>
+      </div>
     </div>
 
     <div id="tab-comments" class="tabpane" style="display:none">

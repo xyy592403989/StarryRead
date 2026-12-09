@@ -142,6 +142,7 @@ function editBook(raw) {
   $('b_id').value = b.id; $('b_title').value = b.title; $('b_author').value = b.author || '';
   $('b_cat').value = b.category_id || 0; $('b_status').value = b.status || '连载';
   $('b_cover').value = b.cover || ''; $('b_intro').value = b.intro || '';
+  $('b_tags').value = b.tags || '';
   showCover(b.cover || '');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -150,7 +151,7 @@ async function saveBook() {
   const body = {
     title: $('b_title').value.trim(), author: $('b_author').value.trim(),
     category_id: Number($('b_cat').value || 0), cover: $('b_cover').value.trim(),
-    intro: $('b_intro').value.trim(), status: $('b_status').value
+    intro: $('b_intro').value.trim(), status: $('b_status').value, tags: $('b_tags').value.trim()
   };
   if (!body.title) { $('bookMsg').textContent = '书名不能为空'; return; }
   try {
@@ -166,7 +167,7 @@ async function saveBook() {
 }
 function resetBook() {
   $('b_id').value = ''; $('b_title').value = ''; $('b_author').value = '';
-  $('b_cover').value = ''; $('b_intro').value = ''; $('b_status').value = '连载';
+  $('b_cover').value = ''; $('b_intro').value = ''; $('b_status').value = '连载'; $('b_tags').value = '';
   $('b_cat').value = 0; showCover('');
 }
 async function delBook(id) {
@@ -349,6 +350,40 @@ $('testTts').onclick = async () => {
   } catch (e) { $('ttsMsg').textContent = '试听失败：' + e.message; }
 };
 
+// ---------- 书单 ----------
+async function loadCollections() {
+  try {
+    const d = await api('/api/admin/collections');
+    $('clList').innerHTML = d.items.length ? d.items.map(c =>
+      '<div class="panel" style="margin:0 0 10px"><div class="btnline" style="margin:0 0 8px">'
+      + '<b>' + esc(c.title) + '</b><span class="hint" style="margin:0">' + (c.n || 0) + ' 本</span>'
+      + '<input class="mini-in" data-bid="' + c.id + '" placeholder="输入书籍ID，逗号分隔" style="width:180px">'
+      + '<button class="mini" data-addb="' + c.id + '">加书</button>'
+      + '<button class="mini" data-delc="' + c.id + '">删除书单</button></div>'
+      + '<div class="hint" style="margin:0">' + esc(c.intro || '') + '</div>'
+      + '<div class="hint" style="margin:6px 0 0">' + ((c.books || []).map(b =>
+          '<span style="display:inline-block;margin:2px 6px 2px 0">' + esc(b.title)
+          + ' <b data-rm="' + c.id + ':' + b.id + '" style="color:#d4380d;cursor:pointer">×</b></span>').join('') || '还没加书')
+      + '</div></div>').join('') : '<div class="hint">还没有书单</div>';
+    document.querySelectorAll('[data-addb]').forEach(b => b.onclick = async () => {
+      const cid = b.dataset.addb, inp = document.querySelector('[data-bid="' + cid + '"]');
+      const ids = (inp.value || '').split(/[,\s]+/).map(x => Number(x)).filter(Boolean);
+      if (!ids.length) { $('clMsg').textContent = '先填书籍 ID'; return; }
+      await api('/api/admin/collections/' + cid + '/books', json('POST', { book_ids: ids }));
+      inp.value = ''; $('clMsg').textContent = '已加入 ' + ids.length + ' 本'; loadCollections();
+    });
+    document.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+      const [cid, bid] = b.dataset.rm.split(':').map(Number);
+      await api('/api/admin/collections/' + cid + '/books', json('POST', { book_ids: [bid], remove: true }));
+      loadCollections();
+    });
+    document.querySelectorAll('[data-delc]').forEach(b => b.onclick = async () => {
+      if (!confirm('删除这个书单？书不会删')) return;
+      await api('/api/admin/collections/' + b.dataset.delc, { method: 'DELETE' }); loadCollections();
+    });
+  } catch (e) { $('clList').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }
+}
+
 // ---------- 评论 / 用户 ----------
 let cmPage = 1, usPage = 1;
 
@@ -395,12 +430,21 @@ async function loadUsersAdmin(page) {
       + d.items.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.nickname || '') + '</td><td>' + (u.books || 0) + '</td>'
         + '<td>' + (u.comments || 0) + '</td><td>' + esc((u.created_at || '').slice(0, 10)) + '</td>'
         + '<td><button class="mini" data-p="' + u.id + '" data-v="' + (u.public ? 0 : 1) + '">' + (u.public ? '已公开·点此关闭' : '仅自己·点此公开') + '</button></td>'
-        + '<td><button class="mini" data-e="' + u.id + '" data-v="' + (u.enabled ? 0 : 1) + '">' + (u.enabled ? '正常·点此停用' : '已停用·点此恢复') + '</button></td></tr>').join('') + '</table>')
+        + '<td><button class="mini" data-e="' + u.id + '" data-v="' + (u.enabled ? 0 : 1) + '">' + (u.enabled ? '正常·点此停用' : '已停用·点此恢复') + '</button> '
+        + '<button class="mini" data-pw="' + u.id + '">重置密码</button></td></tr>').join('') + '</table>')
       : '<div class="hint">还没有人注册</div>';
     document.querySelectorAll('#usTable [data-p]').forEach(b => {
       b.onclick = async () => {
         try { await api('/api/admin/users/' + b.dataset.p + '/public', json('POST', { on: Number(b.dataset.v) })); loadUsersAdmin(); }
         catch (e) { $('usMsg').textContent = '操作失败：' + e.message; }
+      };
+    });
+    document.querySelectorAll('#usTable [data-pw]').forEach(b => {
+      b.onclick = async () => {
+        try {
+          const r = await api('/api/admin/users/' + b.dataset.pw + '/pwd', { method: 'POST' });
+          $('usMsg').textContent = '临时密码：' + r.password + '（发给对方，登录后请他自己改）';
+        } catch (e) { $('usMsg').textContent = '操作失败：' + e.message; }
       };
     });
     document.querySelectorAll('#usTable [data-e]').forEach(b => {
@@ -413,6 +457,15 @@ async function loadUsersAdmin(page) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  const r0 = document.getElementById('clAdd'); if (r0) r0.onclick = async () => {
+    const t = document.getElementById('cl_title').value.trim();
+    if (!t) { document.getElementById('clMsg').textContent = '先填书单名'; return; }
+    const d = await api('/api/admin/collections', json('POST', { title: t, intro: document.getElementById('cl_intro').value.trim() }));
+    document.getElementById('cl_title').value = ''; document.getElementById('cl_intro').value = '';
+    document.getElementById('clMsg').textContent = '已新建书单 #' + d.id + '，可在下面加书';
+    loadCollections();
+  };
+  const r0b = document.getElementById('clRefresh'); if (r0b) r0b.onclick = () => loadCollections();
   const r1 = document.getElementById('cmRefresh'); if (r1) r1.onclick = () => loadCommentsAdmin(1);
   const r2 = document.getElementById('usRefresh'); if (r2) r2.onclick = () => loadUsersAdmin(1);
 });
@@ -421,7 +474,7 @@ async function boot() {
   $('loginPanel').style.display = 'none';
   $('main').style.display = 'block';
   try {
-    await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts(), loadCommentsAdmin(1), loadUsersAdmin(1)]);
+    await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts(), loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections()]);
     await loadDirs();
   } catch (e) { console.warn(e); }
 }
