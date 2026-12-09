@@ -1346,48 +1346,72 @@ function rdLayout(keepPage) {
   const body = document.getElementById('rdBody');
   if (!wrap || !body) return;
   const fs = getFont();
-  let h = wrap.clientHeight - 34;
-  if (!(h > 240)) {
-    // 首屏量不到高度时，用视口推算可用高度，别退化成一句话一页
+  body.style.fontSize = fs + 'px';
+  const width = Math.max(240, body.clientWidth || wrap.clientWidth);
+  let avail = body.clientHeight || wrap.clientHeight;
+  if (!(avail > 160)) {
     const top = wrap.getBoundingClientRect().top || 60;
-    h = Math.max(240, window.innerHeight - top - 96);
+    avail = Math.max(160, window.innerHeight - top - 40);
   }
-  const w = Math.max(220, (wrap.clientWidth || document.documentElement.clientWidth) - 34);
-  const lines = Math.max(4, Math.floor(h / (fs * 1.85)) - 1);
-  const perLine = Math.max(8, Math.floor(w / (fs * 1.04)));
-  const perPage = Math.max(70, lines * perLine - 6);
-  const pages = [];
-  let cur = [], curLen = 0;
-  const flush = () => { if (cur.length) { pages.push(cur); cur = []; curLen = 0; } };
+
+  const items = [];
   rd.paras.forEach((p, pi) => {
     const sents = p.match(/[^。！？!?…；;]+[。！？!?…；;]?[”’"」』]?/g) || [p];
     let first = true;
-    for (const st of sents) {
-      if (!st) continue;
-      if (curLen + st.length > perPage && curLen > 0) flush();
-      if (st.length > perPage) {
-        let rest = st;
-        while (rest.length) {
-          const room = Math.max(10, perPage - curLen);
-          cur.push({ t: rest.slice(0, room), brk: first, pi: pi });
-          rest = rest.slice(room);
-          first = false;
-          curLen += room;
-          if (rest.length) flush();
-        }
-        return;
-      }
-      cur.push({ t: st, brk: first, pi: pi });
-      first = false;
-      curLen += st.length;
-    }
+    sents.forEach(st => { if (!st) return; items.push({ t: st, brk: first, pi: pi }); first = false; });
   });
-  flush();
-  rd.sent = pages.length ? pages : [[{ t: '（本章暂无正文）', brk: true }]];
+  if (!items.length) {
+    rd.sent = [[{ t: '（本章暂无正文）', brk: true, pi: 0 }]];
+    rd.pages = 1; rd.page = 0; rdRenderPage(); return;
+  }
+
+  // 用真实排版测量分页，保证每页填满（不再按字数估算）
+  const probe = document.createElement('div');
+  probe.className = 'rd-body';
+  probe.style.cssText = 'position:absolute;left:-99999px;top:0;height:auto;overflow:visible;line-height:1.85;font-size:' + fs + 'px;width:' + width + 'px';
+  document.body.appendChild(probe);
+
+  const paint = (from, to) => {
+    probe.innerHTML = '';
+    let para = null;
+    for (let i = from; i < to; i++) {
+      const it = items[i];
+      if (!para || it.brk) { para = document.createElement('p'); probe.appendChild(para); }
+      const sp = document.createElement('span');
+      sp.textContent = it.t;
+      para.appendChild(sp);
+    }
+    return probe.scrollHeight;
+  };
+
+  const pages = [];
+  let start = 0;
+  while (start < items.length && pages.length < 500) {
+    let lo = start + 1, hi = items.length, best = start;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (paint(start, mid) <= avail) { best = mid; lo = mid + 1; } else { hi = mid - 1; }
+    }
+    if (best <= start) {
+      // 单句就超一页：按比例切开
+      const it = items[start];
+      const hOne = paint(start, start + 1);
+      let cut = Math.max(6, Math.floor(it.t.length * avail / Math.max(1, hOne)));
+      if (cut >= it.t.length) cut = Math.max(1, it.t.length - 1);
+      items.splice(start, 1,
+        { t: it.t.slice(0, cut), brk: it.brk, pi: it.pi },
+        { t: it.t.slice(cut), brk: false, pi: it.pi });
+      best = start + 1;
+    }
+    pages.push(items.slice(start, best));
+    start = best;
+  }
+  probe.remove();
+
+  rd.sent = pages.length ? pages : [[{ t: '（本章暂无正文）', brk: true, pi: 0 }]];
   rd.pages = rd.sent.length;
-  // 每页起始的字符偏移，用于书签定位、从搜索直接跳到命中的那一页
   let acc = 0;
-  rd.offsets = rd.sent.map(pg => { const st0 = acc; pg.forEach(x => { acc += x.t.length; }); return st0; });
+  rd.offsets = rd.sent.map(pg => { const st0 = acc; pg.forEach(x => acc += x.t.length); return st0; });
   if (rdPendingLast) { rd.page = rd.pages - 1; rdPendingLast = false; }
   else rd.page = keepPage ? Math.min(rd.page, rd.pages - 1) : 0;
   rdRenderPage();

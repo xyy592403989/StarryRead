@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.7.3
+version=1.7.4
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.7.3：去掉浮动「听」钮；只有点正文正中间才弹出底栏菜单，左右点击直接翻页；段评改为全屏页面；修正分页过短导致下方大片空白
+changelog=1.7.4：阅读页正文改为真实排版测量分页，每页填满整屏（不再按字数估算）；页面改为顶部章节名+正文铺满+底部页码；去掉已废弃的底栏留白。
