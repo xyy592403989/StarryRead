@@ -1,7 +1,7 @@
 import zipfile
 from pathlib import Path
 
-ROOT = Path(r"C:\Users\薛洋\DoubaoWork\chats\2026-11-27\new-chat-5\novel-site")
+ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "dist" / "novel-site-source.zip"
 EXCLUDE_DIRS = {".venv", "__pycache__", "dist", "data", "fpk/app/novelsite"}
 OUT.parent.mkdir(exist_ok=True)

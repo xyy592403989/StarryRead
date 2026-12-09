@@ -1,7 +1,7 @@
 from pathlib import Path
 from PIL import Image
 
-ROOT = Path(r"C:\Users\薛洋\DoubaoWork\chats\2026-11-27\new-chat-5\novel-site")
+ROOT = Path(__file__).resolve().parent.parent
 src = Image.open(ROOT / "docs" / "icon-source.png").convert("RGBA")
 
 
