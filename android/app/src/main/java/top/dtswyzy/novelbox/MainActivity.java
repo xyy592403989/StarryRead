@@ -143,14 +143,18 @@ public class MainActivity extends Activity {
                 if (request != null && request.isForMainFrame()) {
                     String target = request.getUrl() == null ? "" : request.getUrl().toString();
                     String desc = error == null ? "" : String.valueOf(error.getDescription());
-                    showError(target, desc);
+                    if (target.startsWith("file://")) { showError(target, desc); return; }
+                    // 连不上服务器（断网/外出无网）→ 自动进入内置离线页，读已下载的书
+                    loadOfflinePage();
                 }
             }
 
             @SuppressWarnings("deprecation")
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                if (Build.VERSION.SDK_INT < 23) showError(failingUrl, description);
+                if (Build.VERSION.SDK_INT < 23 && failingUrl != null && !failingUrl.startsWith("file://")) {
+                    loadOfflinePage();
+                }
             }
 
             @Override
@@ -181,6 +185,7 @@ public class MainActivity extends Activity {
         });
         web.setHapticFeedbackEnabled(false);
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
+        web.addJavascriptInterface(new OfflineBridge(), "AndroidStore");
         verifyPendingUpdate();
 
         initTts();
@@ -358,6 +363,96 @@ public class MainActivity extends Activity {
             startActivity(it);
         } catch (Exception e) {
             toastNative("安装失败：" + e.getMessage());
+        }
+    }
+
+    /** 服务器连不上时切到 APK 内置的离线页面（可读已下载的书） */
+    private void loadOfflinePage() {
+        runOnUiThread(() -> {
+            try {
+                hideError();
+                web.loadUrl("file:///android_asset/web/offline.html");
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    /** 离线书库：下载的整本书存在 APP 私有目录，网页跑在 file:// 下也能读 */
+    private class OfflineBridge {
+        private File dir() {
+            File d = new File(getFilesDir(), "offline");
+            if (!d.exists()) d.mkdirs();
+            return d;
+        }
+
+        private String safeId(String id) {
+            return String.valueOf(id).replaceAll("[^0-9]", "");
+        }
+
+        @JavascriptInterface
+        public boolean saveBook(String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                String id = safeId(o.optString("bookId", ""));
+                if (id.isEmpty()) return false;
+                File f = new File(dir(), id + ".json");
+                FileOutputStream fos = new FileOutputStream(f);
+                fos.write(json.getBytes("UTF-8"));
+                fos.close();
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String getBook(String id) {
+            try {
+                File f = new File(dir(), safeId(id) + ".json");
+                if (!f.exists()) return "";
+                byte[] b = new byte[(int) f.length()];
+                java.io.FileInputStream in = new java.io.FileInputStream(f);
+                in.read(b);
+                in.close();
+                return new String(b, "UTF-8");
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public String listBooks() {
+            JSONArray arr = new JSONArray();
+            File[] fs = dir().listFiles();
+            if (fs == null) return "[]";
+            for (File f : fs) {
+                if (!f.getName().endsWith(".json")) continue;
+                try {
+                    byte[] b = new byte[(int) f.length()];
+                    java.io.FileInputStream in = new java.io.FileInputStream(f);
+                    in.read(b);
+                    in.close();
+                    JSONObject o = new JSONObject(new String(b, "UTF-8"));
+                    JSONObject item = new JSONObject();
+                    item.put("bookId", o.optString("bookId", ""));
+                    item.put("title", o.optString("title", ""));
+                    item.put("author", o.optString("author", ""));
+                    item.put("n", o.optJSONArray("chapters") == null ? 0 : o.optJSONArray("chapters").length());
+                    item.put("size", f.length());
+                    arr.put(item);
+                } catch (Exception ignored) { }
+            }
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public boolean hasBook(String id) {
+            return new File(dir(), safeId(id) + ".json").exists();
+        }
+
+        @JavascriptInterface
+        public boolean delBook(String id) {
+            try { return new File(dir(), safeId(id) + ".json").delete(); } catch (Exception e) { return false; }
         }
     }
 
