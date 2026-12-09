@@ -7,24 +7,31 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.http.SslError;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.TextView;
 
 import androidx.core.content.FileProvider;
 
@@ -52,6 +59,10 @@ public class MainActivity extends Activity {
     private WebView web;
     private SharedPreferences sp;
 
+    // 连不上服务器时的兜底界面，避免外网打开白屏
+    private LinearLayout errBox;
+    private TextView errText;
+
     // 等用户去系统设置里打开「允许安装应用」后，回到前台自动续上更新
     private String pendingBase = "";
     private String pendingPath = "";
@@ -74,6 +85,35 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 连接失败兜底页（不在局域网、反代没通时不再白屏）
+        errBox = new LinearLayout(this);
+        errBox.setOrientation(LinearLayout.VERTICAL);
+        errBox.setGravity(Gravity.CENTER);
+        int epad = (int) (24 * getResources().getDisplayMetrics().density);
+        errBox.setPadding(epad, epad, epad, epad);
+        errBox.setBackgroundColor(0xFFF7F7F7);
+        errBox.setVisibility(View.GONE);
+
+        errText = new TextView(this);
+        errText.setTextSize(14);
+        errText.setTextColor(0xFF333333);
+        errText.setPadding(0, 0, 0, epad);
+        errBox.addView(errText);
+
+        Button btnRetry = new Button(this);
+        btnRetry.setText("重新连接");
+        btnRetry.setOnClickListener(v -> reloadCurrent());
+        errBox.addView(btnRetry);
+
+        Button btnServer = new Button(this);
+        btnServer.setText("修改服务器地址");
+        btnServer.setOnClickListener(v -> showServerDialog());
+        errBox.addView(btnServer);
+
+        root.addView(errBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         setContentView(root);
 
         WebSettings s = web.getSettings();
@@ -91,6 +131,32 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return false;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                hideError();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    String target = request.getUrl() == null ? "" : request.getUrl().toString();
+                    String desc = error == null ? "" : String.valueOf(error.getDescription());
+                    showError(target, desc);
+                }
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                if (Build.VERSION.SDK_INT < 23) showError(failingUrl, description);
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                // 自签名证书的反向代理也要能打开
+                handler.proceed();
             }
         });
 
@@ -493,6 +559,34 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ---------- 连接失败兜底 ----------
+    private void reloadCurrent() {
+        String u = sp.getString(KEY_URL, DEFAULT_URL);
+        hideError();
+        if (web != null) web.loadUrl(u);
+        checkUpdate(u);
+    }
+
+    private void showError(String target, String desc) {
+        if (errBox == null || errText == null) return;
+        StringBuilder sb = new StringBuilder();
+        sb.append("打不开服务器\n\n");
+        sb.append("地址：").append(target == null ? "" : target).append("\n");
+        if (desc != null && !desc.isEmpty()) sb.append("原因：").append(desc).append("\n");
+        sb.append("\n常见原因：\n");
+        sb.append("1. 不在同一局域网时，192.168.x.x 这类地址外网访问不到；\n");
+        sb.append("2. 反向代理域名/端口没通，或域名解析失败；\n");
+        sb.append("3. NAS 上的「番茄书城」应用没启动。\n\n");
+        sb.append("可以点「修改服务器地址」填外网地址，例如 https://你的域名");
+        errText.setText(sb.toString());
+        errText.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        errBox.setVisibility(View.VISIBLE);
+    }
+
+    private void hideError() {
+        if (errBox != null) errBox.setVisibility(View.GONE);
+    }
+
     private void showServerDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -508,13 +602,15 @@ public class MainActivity extends Activity {
 
         new AlertDialog.Builder(this)
                 .setTitle("服务器地址")
-                .setMessage("填写飞牛 NAS 上小说站的访问地址，例如 http://192.168.1.99:8090")
+                .setMessage("局域网填 http://192.168.1.99:8090；外网填反向代理地址，例如 https://你的域名（不要带结尾斜杠）")
                 .setView(box)
                 .setPositiveButton("保存并打开", (d, w) -> {
                     String u = input.getText().toString().trim();
                     if (u.isEmpty()) u = DEFAULT_URL;
                     if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
+                    while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
                     sp.edit().putString(KEY_URL, u).apply();
+                    hideError();
                     web.loadUrl(u);
                     checkUpdate(u);
                 })

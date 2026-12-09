@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.6.10
+version=1.6.11
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=听书新增 0.5×–3× 可调语速（本机 TTS 与服务端合成同步生效，设置持久保存）；后台语音引擎支持 1–15 档合成语速；README 移除真实域名与内网地址
+changelog=外网访问：手机端连不上服务器时不再白屏，改为显示原因并可一键改服务器地址（支持 https 反代、自签证书）；地址带结尾斜杠自动清理；听书 0.5×–3× 可调语速保留
