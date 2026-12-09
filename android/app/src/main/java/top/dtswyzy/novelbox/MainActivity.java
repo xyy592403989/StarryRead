@@ -172,6 +172,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
 
         initTts();
+        sp.edit().remove(KEY_SKIP_VER).apply();
 
         String url = sp.getString(KEY_URL, null);
         if (url == null || url.isEmpty()) {
@@ -201,7 +202,6 @@ public class MainActivity extends Activity {
                 final String apkPath = o.optString("apk_url", "");
                 final String apkVer = o.optString("apk_version", "");
                 if (ver.isEmpty() || compareVersion(ver, BuildConfigVersion()) <= 0) return;
-                if (ver.equals(sp.getString(KEY_SKIP_VER, ""))) return;
                 runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
                         .setTitle("发现新版本 " + ver)
                         .setMessage("当前版本 " + BuildConfigVersion() + "。\n点「立即更新」会在应用内直接下载并安装，不用打开浏览器、也不用自己找安装包。")
@@ -209,7 +209,7 @@ public class MainActivity extends Activity {
                             if (!apkPath.isEmpty()) startInAppUpdate(base, apkPath, apkVer.isEmpty() ? ver : apkVer);
                             else openUrl(page);
                         })
-                        .setNegativeButton("以后再说", (d, w) -> sp.edit().putString(KEY_SKIP_VER, ver).apply())
+                        .setNegativeButton("以后再说", (d, w) -> { })
                         .show());
             } catch (Exception ignored) {
             }
