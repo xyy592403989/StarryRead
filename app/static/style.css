@@ -529,3 +529,8 @@ body.night .set-btn.ghost{background:#26262b;color:#ccc}
 .toc-list{max-height:52vh;overflow:auto}
 .toc-list .chapter-item.cur{color:#ff5a2c;font-weight:700}
 #rdFloatBack{background:#fff;color:#ff5a2c;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+/* 阅读页浮钮缩小、只留「听」，并给正文留足底部空间 */
+.reader2.imm .rd-float{right:12px;bottom:78px;gap:8px}
+.reader2.imm .rd-float button{min-width:44px;height:44px;border-radius:22px;font-size:14px;opacity:.9}
+#rdBody{padding-bottom:72px}
+.reader2.imm .rd-float #rdFloatBack{min-width:40px;height:40px;border-radius:20px;font-size:15px}

@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.7.1
+version=1.7.2
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.7.1：首次打开直接用内置默认地址，不再弹地址确认；离线书库、更新下旧包修复等见 1.7.0
+changelog=1.7.2：段评改为长按段落触发（有评论才显示气泡）；去掉浮动音色钮，音色并入设置；阅读页底部留白，正文不再被遮挡

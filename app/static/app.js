@@ -685,6 +685,15 @@ function openSheet(title, body) {
 }
 function setStore(k, v) { localStorage.setItem(k, v); if (k === 'novel:ttsEngine') ttsOptsCache = null; }
 
+function voiceLabel() {
+  const c = ttsCfg();
+  if (c.engine === 'edge' && c.voice) {
+    const n = String(c.voice).split('-').pop().replace('Neural', '');
+    return n || c.voice;
+  }
+  if (c.engine === 'local' && c.model) return '本地音色';
+  return '默认（跟随系统）';
+}
 function srvHost() {
   try { if (window.AndroidTTS && AndroidTTS.getServer) return String(AndroidTTS.getServer() || '').replace(/^https?:\/\//, ''); } catch (e) { }
   return '';
@@ -720,10 +729,13 @@ function openSettings(kind) {
       + [['小', 14], ['标准', 17], ['大', 20], ['特大', 23]].map(x =>
         `<button data-fs="${x[1]}" class="${getFont() === x[1] ? 'on' : ''}">${x[0]}</button>`).join('')
       + '<button data-fs-d="-1">A−</button><button data-fs-d="1">A＋</button></div>'
-      + '<div class="set-note">字号改完立刻生效；阅读页也可以点正文中间调出设置。</div>');
+      + '<button class="set-row" id="fsVoice" style="margin-top:12px"><span>听书音色</span><i class="val">' + esc(voiceLabel()) + ' ›</i></button>'
+      + '<div class="set-note">字号改完立刻生效；阅读页也可以点正文中间调出设置。长按任意段落可以给这一段写评论。</div>');
     m.querySelectorAll('.set-row').forEach(b => {
       b.onclick = () => { setTheme(b.getAttribute('data-t')); toast('已切换为' + themeName(b.getAttribute('data-t'))); closeSheet(); };
     });
+    const vs = document.getElementById('fsVoice');
+    if (vs) vs.onclick = () => { closeSheet(); openVoiceSheet(); };
     const refreshFs = () => {
       const v = getFont();
       const val = document.getElementById('fsVal');
@@ -1384,11 +1396,12 @@ function rdRenderPage() {
   const closePara = () => {
     if (!open) return;
     const n = (rd.pc && rd.pc[curPi]) || 0;
-    html += `<button class="pa-cm${n ? ' has' : ''}" data-pi="${curPi}">💬${n || ''}</button></p>`;
+    if (n) html += `<button class="pa-cm has" data-pi="${curPi}">💬${n}</button>`;
+    html += '</p>';
     open = false;
   };
   items.forEach((s, i) => {
-    if (!open || s.brk) { closePara(); html += '<p>'; open = true; curPi = (s.pi == null ? -1 : s.pi); }
+    if (!open || s.brk) { closePara(); curPi = (s.pi == null ? -1 : s.pi); html += '<p data-pi="' + curPi + '">'; open = true; }
     html += `<span class="rd-s" data-i="${i}">${esc(s.t)}</span>`;
   });
   closePara();
@@ -1407,6 +1420,23 @@ function rdRenderPage() {
   if (pc) pc.style.opacity = rd.prev ? '1' : '.35';
   if (nc) nc.style.opacity = rd.next ? '1' : '.35';
   syncReadPct();
+  body.querySelectorAll('p[data-pi]').forEach(p => {
+    const pi = Number(p.getAttribute('data-pi'));
+    const openIt = () => {
+      const txt = (rd.paras && rd.paras[pi]) || p.textContent;
+      openParaComments(rd.book.id, rd.cid, pi, txt);
+    };
+    let tm = 0;
+    const begin = () => { clearTimeout(tm); tm = setTimeout(() => { tm = 0; try { if (window.AndroidTTS && AndroidTTS.haptic) AndroidTTS.haptic(); } catch (e) { } openIt(); }, 460); };
+    const end = () => clearTimeout(tm);
+    p.addEventListener('touchstart', begin, { passive: true });
+    p.addEventListener('touchend', end);
+    p.addEventListener('touchmove', end, { passive: true });
+    p.addEventListener('mousedown', begin);
+    p.addEventListener('mouseup', end);
+    p.addEventListener('mouseleave', end);
+    p.addEventListener('contextmenu', e => { e.preventDefault(); openIt(); });
+  });
   body.querySelectorAll('.pa-cm').forEach(b => {
     b.onclick = e => {
       e.stopPropagation();
@@ -1481,8 +1511,6 @@ function rdBind() {
   if (fromHere) fromHere.onclick = listenFromHere;
   const fp = document.getElementById('rdFloatPlay');
   if (fp) fp.onclick = e => { e.stopPropagation(); if (tts.playing) stopTts(); else listenFromHere(); };
-  const fv = document.getElementById('rdFloatVoice');
-  if (fv) fv.onclick = e => { e.stopPropagation(); openVoiceSheet(); };
   const fb = document.getElementById('rdFloatBack');
   if (fb) fb.onclick = e => {
     e.stopPropagation();
@@ -1598,7 +1626,7 @@ async function renderRead(cid) {
       <div class="meta">${esc(b.title || '')}${b.author ? ' · ' + esc(b.author) : ''}</div>
       <div class="rd-wrap" id="rdWrap">
         <div class="rd-body" id="rdBody" style="font-size:${getFont()}px"></div>
-        <div class="rd-float" id="rdFloat"><button id="rdFloatBack" title="回到刚才听到的位置">↩</button><button id="rdFloatPlay">听</button><button id="rdFloatVoice">音色</button></div>
+        <div class="rd-float" id="rdFloat"><button id="rdFloatBack" title="回到刚才听到的位置">↩</button><button id="rdFloatPlay">听</button></div>
       </div>
       <div class="rd-bottom" id="rdBottom">
         <div class="rd-chap">
@@ -1618,7 +1646,7 @@ async function renderRead(cid) {
     </div>`;
   rd.pc = {};
   api('/api/comments/counts?book=' + ch.book_id + '&chapter=' + ch.id).then(d => {
-    (d.items || []).forEach(x => { rd.pc[Number(x.para)] = Number(x.n); });
+    (d.items || []).forEach(x => { rd.pc[Number(x.para) - 1] = Number(x.n); });
     if (typeof rdRenderPage === 'function') rdRenderPage();
   }).catch(() => { });
   rdLayout(false);
@@ -2394,6 +2422,7 @@ function openTocSheet(bookId, curCid) {
 }
 
 function openParaComments(book, chapter, pi, text) {
+  const para = Number(pi) + 1;
   const m = openSheet('这一段的书友评论',
     '<div class="pa-quote">' + esc(String(text || '').slice(0, 100)) + (String(text || '').length > 100 ? '…' : '') + '</div>'
     + '<div class="cm-write" style="margin-top:8px">'
@@ -2401,18 +2430,18 @@ function openParaComments(book, chapter, pi, text) {
     + '<button class="cm-send" id="paSend">发送</button></div>'
     + '<div id="paBox" class="cm-list"></div>');
   const box = document.getElementById('paBox');
-  loadComments(box, book, chapter, 30, 'new', pi);
+  loadComments(box, book, chapter, 30, 'new', para);
   m.querySelector('#paSend').onclick = async () => {
     const txt = (document.getElementById('paIn').value || '').trim();
     if (!txt) return toast('写点内容');
     try {
       await api('/api/comments', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ book: book, chapter: chapter, para: pi, content: txt, device: getDevice() }) });
+        body: JSON.stringify({ book: book, chapter: chapter, para: para, content: txt, device: getDevice() }) });
       document.getElementById('paIn').value = '';
       toast('段评已发布');
-      rd.pc = rd.pc || {}; rd.pc[pi] = (rd.pc[pi] || 0) + 1;
+      rd.pc = rd.pc || {}; rd.pc[para - 1] = (rd.pc[para - 1] || 0) + 1;
       rdRenderPage();
-      loadComments(box, book, chapter, 30, 'new', pi);
+      loadComments(box, book, chapter, 30, 'new', para);
     } catch (e) { toast(e.message === 'HTTP 429' ? '发得太快了，等一会儿' : '发布失败'); }
   };
 }
