@@ -598,6 +598,10 @@ function openSheet(title, body) {
 }
 function setStore(k, v) { localStorage.setItem(k, v); if (k === 'novel:ttsEngine') ttsOptsCache = null; }
 
+function srvHost() {
+  try { if (window.AndroidTTS && AndroidTTS.getServer) return String(AndroidTTS.getServer() || '').replace(/^https?:\/\//, ''); } catch (e) { }
+  return '';
+}
 function clientVer() {
   try { if (window.AndroidTTS && window.AndroidTTS.appVersion) return String(window.AndroidTTS.appVersion() || '') || ''; } catch (e) { }
   return '';
@@ -614,7 +618,7 @@ function openSettings(kind) {
       + '<button class="set-row" onclick="openSettings(\'voice\')"><span>语音配置</span><i class="val">' + esc(engineLabel(ttsCfg().engine)) + ' ›</i></button>'
       + '<button class="set-row" onclick="openSettings(\'taste\')"><span>不感兴趣管理</span><i class="val">' + (getDislike().length ? getDislike().length + ' 本 ›' : '›') + '</i></button>'
       + '<button class="set-row" onclick="openSettings(\'about\')"><span>关于应用</span><i class="val">›</i></button>'
-      + (isAndroid() && window.srvUnlocked ? '<button class="set-row" onclick="openSettings(\'server\')"><span>服务器地址</span><i class="val">›</i></button>' : '')
+      + (isAndroid() ? '<button class="set-row" onclick="openSettings(\'server\')"><span>服务器地址</span><i class="val">' + esc(srvHost()) + ' ›</i></button>' : '')
       + '</div>');
     return;
   }
@@ -706,19 +710,6 @@ function openSettings(kind) {
       const el = document.getElementById('aboutVer');
       if (el && v && v.version) el.textContent = '服务端 ' + v.version + (clientVer() ? ' · 客户端 ' + clientVer() : '');
     }).catch(() => { });
-    const ver = document.getElementById('aboutVer');
-    if (ver) {
-      ver.style.cursor = 'pointer';
-      let taps = 0, t0 = 0;
-      ver.onclick = () => {
-        const nowT = Date.now();
-        if (nowT - t0 > 1600) taps = 0;
-        t0 = nowT;
-        taps += 1;
-        if (taps >= 7) { taps = 0; window.srvUnlocked = true; toast('已显示服务器地址设置'); closeSheet(); openSettings('server'); }
-        else if (taps >= 4) toast('再点 ' + (7 - taps) + ' 次');
-      };
-    }
     return m;
   }
 
