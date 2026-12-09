@@ -553,3 +553,4 @@ body.night .set-mask.full .set-box{background:#141416}
 @media (height:100dvh){.reader2{height:100dvh}}
 body.night .reader2{background:#141416}
 .reader2.imm .rd-status{display:flex;position:static;bottom:auto;margin-top:6px;padding:0 2px;font-size:12px;color:#a3a3ad;pointer-events:none}
+.reader2.imm .rd-status{width:100%;box-sizing:border-box}
