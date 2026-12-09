@@ -320,7 +320,7 @@ function shItem(b) {
   const cid = getProgress(b.id);
   const cnt = Number(b.chapter_count || 0);
   const meta = cid ? `在读 · ${cnt}章` : `${cnt}章`;
-  return `<a class="sh-item" href="#/book/${b.id}">
+  return `<a class="sh-item" href="#/book/${b.id}" data-bid="${b.id}" data-bt="${esc(b.title || '')}">
     <div class="sh-cover">${b.cover ? `<img src="${esc(b.cover)}" alt="">` : `<span class="ph">${esc((b.title || '').slice(0, 4))}</span>`}
       <span class="sh-badge ${done ? 'done' : ''}">${done ? '完结' : '更新'}</span>
       ${window.shelfEdit ? `<span class="sh-del" onclick="event.preventDefault();event.stopPropagation();delShelf(${b.id})">×</span>` : ''}
@@ -366,6 +366,7 @@ async function renderShelf(tab) {
   if (!list.length) {
     view.insertAdjacentHTML('afterbegin', `<div class="empty"><b>${tab === 'history' ? '还没有阅读记录' : '书架还是空的'}</b>${tab === 'history' ? '去书城读几章，这里就有记录了' : '去书城挑几本，点「加入书架」就到这了'}</div>`);
   }
+  bindShelfLongPress(view);
   loadBigCards();
 }
 
@@ -373,6 +374,44 @@ function shelfAllOn() { window.shelfAll = true; renderShelf('shelf'); }
 function hideBanner() { localStorage.setItem('novel:bannerOff', '1'); route(); }
 function toggleEdit() { window.shelfEdit = !window.shelfEdit; route(); }
 function delShelf(id) { removeShelf(id); toast('已从书架移除'); route(); }
+
+// 书架里长按书籍 → 弹出删除
+function longPressShelfDel(el) {
+  if (window.shelfEdit) return;
+  const d = el.dataset || {};
+  const id = Number(d.bid || 0);
+  if (!id) return;
+  lpUntil = Date.now() + 900;
+  try { if (navigator.vibrate) navigator.vibrate(35); } catch (e) { }
+  const m = openSheet('从书架移除',
+    '<div class="set-note">要把《' + esc(d.bt || '这本书') + '》从书架里删掉吗？</div>'
+    + '<button class="set-btn" id="shDelOk" style="background:#e64c3c">删除</button>');
+  const ok = m.querySelector('#shDelOk');
+  if (ok) ok.onclick = () => { closeSheet(); delShelf(id); };
+}
+
+function bindShelfLongPress(root) {
+  const scope = root || view;
+  if (!scope || !scope.querySelectorAll) return;
+  scope.querySelectorAll('.sh-item').forEach(el => {
+    if (el.dataset.slp) return;
+    el.dataset.slp = '1';
+    let tm = 0;
+    const on = () => { tm = setTimeout(() => { tm = 0; longPressShelfDel(el); }, 480); };
+    const off = () => { if (tm) { clearTimeout(tm); tm = 0; } };
+    el.addEventListener('touchstart', on, { passive: true });
+    el.addEventListener('touchmove', off, { passive: true });
+    el.addEventListener('touchend', off);
+    el.addEventListener('touchcancel', off);
+    el.addEventListener('mousedown', on);
+    el.addEventListener('mouseup', off);
+    el.addEventListener('mouseleave', off);
+    el.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      if (Date.now() > lpUntil) longPressShelfDel(el);
+    });
+  });
+}
 
 async function loadBigCards() {
   const box = document.getElementById('bigCards');
@@ -426,7 +465,7 @@ function bindLongPress(root) {
 }
 document.addEventListener('click', e => {
   if (Date.now() < lpUntil) {
-    const hit = e.target && e.target.closest ? e.target.closest('.big-card, .fc') : null;
+    const hit = e.target && e.target.closest ? e.target.closest('.big-card, .fc, .sh-item') : null;
     if (hit) { e.preventDefault(); e.stopPropagation(); }
   }
 }, true);
@@ -517,9 +556,7 @@ function openSettings(kind) {
       + '<div class="about-name">番茄书城</div>'
       + '<div class="about-ver" id="aboutVer">版本 --</div></div>'
       + '<div class="about-txt">一个自建的中文小说阅读站：书城、书架、分页阅读、逐句听书、后台管理一应俱全，数据都在自己的 NAS 上。</div>'
-      + '<div class="set-list"><div class="set-row"><span>作者</span><i class="val">拯救不开心</i></div>'
-      + '<div class="set-row"><span>服务端</span><i class="val">飞牛 fnOS · 原生应用</i></div>'
-      + '<div class="set-row"><span>客户端</span><i class="val">Android WebView</i></div></div>');
+      + '<div class="set-list"><div class="set-row"><span>客户端</span><i class="val">Android WebView</i></div></div>');
     api('/api/app/version').then(v => {
       const el = document.getElementById('aboutVer');
       if (el && v && v.version) el.textContent = '版本 ' + v.version;
