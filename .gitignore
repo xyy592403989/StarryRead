@@ -11,3 +11,5 @@ android/local.properties
 fpk/app/novelsite/
 fpk/*.fpk
 .DS_Store
+fpk/app/
+scripts/fnpack
