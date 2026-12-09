@@ -475,7 +475,7 @@ function openSettings(kind) {
       + '<div class="about-name">番茄书城</div>'
       + '<div class="about-ver" id="aboutVer">版本 --</div></div>'
       + '<div class="about-txt">一个自建的中文小说阅读站：书城、书架、分页阅读、逐句听书、后台管理一应俱全，数据都在自己的 NAS 上。</div>'
-      + '<div class="set-list"><div class="set-row"><span>作者</span><i class="val">薛羊羊</i></div>'
+      + '<div class="set-list"><div class="set-row"><span>作者</span><i class="val">拯救不开心</i></div>'
       + '<div class="set-row"><span>服务端</span><i class="val">飞牛 fnOS · 原生应用</i></div>'
       + '<div class="set-row"><span>客户端</span><i class="val">Android WebView</i></div></div>');
     api('/api/app/version').then(v => {
