@@ -8,6 +8,9 @@ const esc = s => String(s == null ? '' : s)
   .replace(/"/g, '&quot;');
 
 const api = async (path, opt) => {
+  opt = opt || {};
+  const tk = (() => { try { return localStorage.getItem('user:token') || ''; } catch (e) { return ''; } })();
+  if (tk) opt.headers = Object.assign({}, opt.headers || {}, { 'X-User-Token': tk });
   const r = await fetch(path, opt);
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
@@ -184,7 +187,6 @@ function headerMine() {
   header.style.display = "";
   header.innerHTML = `
     <div class="me-top">
-      <button class="hd-icon" onclick="toast('扫码功能暂未开放')">${SV.scan}</button>
       ${searchPill()}
       <button class="hd-icon" onclick="toggleNight()">${SV.moon}</button>
       <button class="hd-icon" onclick="openSettings('menu')">${SV.menu}</button>
@@ -515,7 +517,7 @@ async function loadBigCards() {
   const box = document.getElementById('bigCards');
   if (!box) return;
   try {
-    const d = await api('/api/recommend?size=2&seed=' + rnd() + '&liked=' + encodeURIComponent(likedIds()) + disParam());
+    const d = await api('/api/recommend?size=8&seed=' + rnd() + '&liked=' + encodeURIComponent(likedIds()) + disParam());
     const items = d.items || [];
     if (!items.length) return;
     box.innerHTML = `<div class="expand"><span class="ln"></span><b>为你推荐</b><span class="ln"></span></div>
@@ -606,7 +608,7 @@ function openSettings(kind) {
       + '<button class="set-row" onclick="openSettings(\'voice\')"><span>语音配置</span><i class="val">' + esc(engineLabel(ttsCfg().engine)) + ' ›</i></button>'
       + '<button class="set-row" onclick="openSettings(\'taste\')"><span>不感兴趣管理</span><i class="val">' + (getDislike().length ? getDislike().length + ' 本 ›' : '›') + '</i></button>'
       + '<button class="set-row" onclick="openSettings(\'about\')"><span>关于应用</span><i class="val">›</i></button>'
-      + (isAndroid() ? '<button class="set-row" onclick="openSettings(\'server\')"><span>服务器地址</span><i class="val">›</i></button>' : '')
+      + (isAndroid() && window.srvUnlocked ? '<button class="set-row" onclick="openSettings(\'server\')"><span>服务器地址</span><i class="val">›</i></button>' : '')
       + '</div>');
     return;
   }
@@ -680,6 +682,19 @@ function openSettings(kind) {
       const el = document.getElementById('aboutVer');
       if (el && v && v.version) el.textContent = '版本 ' + v.version;
     }).catch(() => { });
+    const ver = document.getElementById('aboutVer');
+    if (ver) {
+      ver.style.cursor = 'pointer';
+      let taps = 0, t0 = 0;
+      ver.onclick = () => {
+        const nowT = Date.now();
+        if (nowT - t0 > 1600) taps = 0;
+        t0 = nowT;
+        taps += 1;
+        if (taps >= 7) { taps = 0; window.srvUnlocked = true; toast('已显示服务器地址设置'); closeSheet(); openSettings('server'); }
+        else if (taps >= 4) toast('再点 ' + (7 - taps) + ' 次');
+      };
+    }
     return m;
   }
 
@@ -763,20 +778,23 @@ async function openVoiceSettings() {
 async function renderMine() {
   headerMine();
   window.scrollTo(0, 0);
+  await loadUser();
   const hist = getHistory();
   const last = hist[0];
   const coins = getCoins();
 
   view.innerHTML = `
-    <div class="me-head">
-      <div class="me-avatar">番</div>
-      <div class="nm">书友<small>· 番茄书城</small></div>
+    <div class="me-head" onclick="openUserCenter()">
+      <div class="me-avatar">${esc(avatarChar())}</div>
+      <div class="nm">${esc(nickText())}<small>${uTok() ? ' · 我的书库 ' + (window.myBookCount || 0) + ' 本' : ' · 点这里登录 / 注册'}</small></div>
       <span class="arrow">›</span>
     </div>
     <div class="me-icons">
       <a class="me-ic" href="#/history">${SV.clock}<span>浏览历史</span></a>
     </div>
     <div class="set-list">
+      ${uTok() ? '<button class="set-row" onclick="go(\'#/mybooks\')"><span>我的书库</span><i class="val">上架 / 管理我的书 ›</i></button>'
+        : '<button class="set-row" onclick="openAuth()"><span>登录 / 注册</span><i class="val">登录后可上架自己的书 ›</i></button>'}
       <button class="set-row" onclick="openSettings('look')"><span>外观</span><i class="val">${esc(themeName(getTheme()))} ›</i></button>
       <button class="set-row" onclick="openSettings('user')"><span>用户管理</span><i class="val">修改登录密码 ›</i></button>
       <button class="set-row" onclick="openSettings('voice')"><span>语音配置</span><i class="val">${esc(engineLabel(ttsCfg().engine))} ›</i></button>
@@ -821,7 +839,7 @@ async function renderBook(id) {
         <h1>${esc(b.title)}</h1>
         <div class="au">${esc(b.author || '佚名')} · ${done ? '已完结' : '连载中'}</div>
         <div class="tags">
-          <span class="tag orange">${b.rating ? b.rating + '分' : score(b) + '分'}${b.rating_count ? ' · ' + b.rating_count + '人评' : ''}</span>
+          <span class="tag orange">${b.rating ? b.rating + '分' : '暂无评分'}${b.rating_count ? ' · ' + b.rating_count + '人评' : ''}</span>
           <span class="tag">${heat(b.views)}人在读</span>
           <span class="tag">${chs.length}章</span>
         </div>
@@ -838,6 +856,15 @@ async function renderBook(id) {
       <div style="font-size:14px;color:#8f8f99;margin-bottom:10px">内容简介</div>
       <div style="font-size:14px;line-height:1.8;color:#3a3a42">${esc(b.intro || '暂无简介')}</div>
     </div>
+    <div class="card" id="cmCard">
+      <div class="cm-top"><b>书友评论</b><span id="cmCount">${b.comment_count || 0} 条</span></div>
+      <div id="cmList" class="cm-list"></div>
+      <div class="cm-write">
+        <input id="cmInput" class="cm-in" placeholder="${uTok() ? '说点什么…' : '说点什么…（未登录也能评论）'}" maxlength="300">
+        <button class="cm-send" id="cmSend">发送</button>
+      </div>
+      <div class="cm-more" id="cmMore">查看全部评论 ›</div>
+    </div>
     <div class="card" style="padding:14px 14px 4px">
       <div style="display:flex;justify-content:space-between;margin-bottom:6px">
         <span style="font-size:14px;color:#8f8f99">目录</span>
@@ -847,6 +874,11 @@ async function renderBook(id) {
         <span>${esc(c.title)}</span><span class="n">${c.idx}</span></a>`).join('')
         : '<div class="empty" style="padding:24px">这本还没有章节</div>'}
     </div>`;
+  loadComments(document.getElementById('cmList'), b.id, 0, 3);
+  const cmSendBtn = document.getElementById('cmSend');
+  if (cmSendBtn) cmSendBtn.onclick = () => sendComment(b.id, 0, document.getElementById('cmInput'));
+  const cmMoreEl = document.getElementById('cmMore');
+  if (cmMoreEl) cmMoreEl.onclick = () => openBookComments(b.id, 0);
   const fav = document.getElementById('favBtn');
   if (fav) fav.onclick = () => {
     if (inShelf(b.id)) { removeShelf(b.id); toast('已移出书架'); }
@@ -1686,6 +1718,7 @@ async function openBookMore() {
       + '<b>' + esc(x.title || ('第 ' + (x.cid || 0) + ' 章')) + '</b><span>' + (x.pct ? x.pct + '%' : '') + '</span></button>'
       + '<button class="bm-x" data-d="' + i + '">×</button></div>').join('') + '</div>' : '')
     + '<div class="set-list">'
+    + '<button class="set-row" id="bmCm"><span>查看评论</span><i class="val">›</i></button>'
     + '<button class="set-row" id="bmDetail"><span>书籍详情</span><i class="val">›</i></button>'
     + '<button class="set-row" id="bmMark"><span>添加书签</span><i class="val">›</i></button>'
     + '<button class="set-row" id="bmDislike"><span>' + (isDisliked(id) ? '取消不感兴趣' : '不感兴趣') + '</span><i class="val">›</i></button>'
@@ -1698,6 +1731,7 @@ async function openBookMore() {
       toast('已评分 ' + v + ' 星');
     };
   });
+  m.querySelector('#bmCm').onclick = () => { closeSheet(); openBookComments(id, rd.chapterId || rd.cid || 0); };
   m.querySelector('#bmDetail').onclick = () => { closeSheet(); location.hash = '#/book/' + id; };
   m.querySelector('#bmMark').onclick = async () => { await addBookmark(); closeSheet(); };
   m.querySelector('#bmDislike').onclick = () => {
@@ -1799,6 +1833,7 @@ async function route() {
     else if (parts[0] === 'shelf') { setTab('shelf'); await renderShelf('shelf'); }
     else if (parts[0] === 'history') { setTab('shelf'); await renderShelf('history'); }
     else if (parts[0] === 'mine') { setTab('mine'); await renderMine(); }
+    else if (parts[0] === 'mybooks') { setTab('mine'); await renderMyBooks(); }
     else if (parts[0] === 'channel') { setTab('home'); await renderHome(decodeURIComponent(parts[1] || '推荐')); }
     else if (parts[0] === 'category') { setTab('home'); await renderCategory(parts[1]); }
     else if (parts[0] === 'search') { setTab('home'); renderSearch(q); }
@@ -1835,6 +1870,259 @@ window.toggleEdit = toggleEdit;
 window.hideBanner = hideBanner;
 window.delShelf = delShelf;
 window.shelfAllOn = shelfAllOn;
+
+
+// ---------- 账号：注册 / 登录 / 我的书库 / 评论 ----------
+const UTOK_KEY = 'user:token';
+function uTok() { try { return localStorage.getItem(UTOK_KEY) || ''; } catch (e) { return ''; } }
+let uInfo = null, uPromise = null;
+const avatarChar = () => ((uInfo && uInfo.user && uInfo.user.nickname) || '番').slice(0, 1);
+const nickText = () => (uInfo && uInfo.user && uInfo.user.nickname) || '书友';
+async function loadUser(force) {
+  if (!uTok()) { uInfo = null; window.myBookCount = 0; return null; }
+  if (uInfo && !force) return uInfo;
+  if (uPromise && !force) return uPromise;
+  uPromise = api('/api/user/me').then(d => {
+    uInfo = d; window.myBookCount = d.books || 0; return d;
+  }).catch(() => {
+    uInfo = null; window.myBookCount = 0;
+    try { localStorage.removeItem(UTOK_KEY); } catch (e) { }
+    return null;
+  }).finally(() => { uPromise = null; });
+  return uPromise;
+}
+
+function openAuth(mode) {
+  const tab = mode === 'reg' ? 'reg' : 'login';
+  const m = openSheet('登录番茄书城',
+    '<div class="set-chips" id="auTabs">'
+    + '<button class="set-chip' + (tab === 'login' ? ' on' : '') + '" data-m="login">登录</button>'
+    + '<button class="set-chip' + (tab === 'reg' ? ' on' : '') + '" data-m="reg">注册</button>'
+    + '</div>'
+    + '<input class="set-in" id="auUser" placeholder="用户名（2-20 位，中文/字母/数字）" autocomplete="username">'
+    + '<input class="set-in" id="auNick" placeholder="昵称（注册用，可留空）" style="display:' + (tab === 'reg' ? '' : 'none') + '">'
+    + '<input class="set-in" id="auPwd" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">'
+    + '<button class="set-btn" id="auGo">' + (tab === 'login' ? '登录' : '注册并登录') + '</button>'
+    + '<div class="set-note">登录后可上架自己的书、发评论；不登录也能看书写评论。</div>');
+  m.querySelectorAll('#auTabs .set-chip').forEach(c => {
+    c.onclick = () => { const mm = c.getAttribute('data-m'); closeSheet(); openAuth(mm); };
+  });
+  document.getElementById('auGo').onclick = () => doAuth(tab);
+}
+
+async function doAuth(mode) {
+  const u = (document.getElementById('auUser').value || '').trim();
+  const p = (document.getElementById('auPwd').value || '').trim();
+  const nk = (document.getElementById('auNick').value || '').trim();
+  if (!u || !p) return toast('用户名和密码都要填');
+  try {
+    const d = await api(mode === 'reg' ? '/api/user/register' : '/api/user/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: u, password: p, nickname: nk })
+    });
+    try { localStorage.setItem(UTOK_KEY, d.token); } catch (e) { }
+    uInfo = null;
+    await loadUser(true);
+    closeSheet();
+    toast(mode === 'reg' ? '注册成功，已登录' : '登录成功');
+    route();
+  } catch (e) {
+    toast(e.message === 'HTTP 400' ? '用户名已被注册或格式不对'
+      : (e.message === 'HTTP 401' ? '用户名或密码不对'
+      : (e.message === 'HTTP 403' ? '站长已关闭注册' : '操作失败，请重试')));
+  }
+}
+
+async function openUserCenter() {
+  const d = await loadUser(true);
+  if (!d) { openAuth('login'); return; }
+  const pub = d.user.public ? 1 : 0;
+  const m = openSheet('我的账号',
+    '<div class="uc-head"><div class="me-avatar">' + esc(avatarChar()) + '</div>'
+    + '<div class="uc-nm"><b>' + esc(nickText()) + '</b><span>@' + esc(d.user.username) + ' · 上架 ' + (d.books || 0) + ' 本 · 评论 ' + (d.comments || 0) + ' 条</span></div></div>'
+    + '<div class="set-list">'
+    + '<button class="set-row" id="ucBooks"><span>我的书库</span><i class="val">上架 / 管理我的书 ›</i></button>'
+    + '<button class="set-row" id="ucPub"><span>整间书库公开</span><i class="val">' + (pub ? '已公开，别人可见 ›' : '仅自己可见 ›') + '</i></button>'
+    + '<button class="set-row" id="ucOut"><span>退出登录</span><i class="val">›</i></button>'
+    + '</div>'
+    + '<div class="set-note">公开后，你上架的书会出现在书城里，其他书友也能看到、评分和评论；不公开则只有你自己能看到。</div>');
+  m.querySelector('#ucBooks').onclick = () => { closeSheet(); go('#/mybooks'); };
+  m.querySelector('#ucPub').onclick = async () => {
+    try {
+      await api('/api/user/public', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: pub ? 0 : 1 }) });
+      closeSheet(); toast(pub ? '已改为仅自己可见' : '已公开'); openUserCenter();
+    } catch (e) { toast('操作失败'); }
+  };
+  m.querySelector('#ucOut').onclick = () => {
+    try { localStorage.removeItem(UTOK_KEY); } catch (e) { }
+    uInfo = null; window.myBookCount = 0; closeSheet(); toast('已退出登录'); route();
+  };
+}
+
+async function renderMyBooks() {
+  if (!uTok()) { openAuth('login'); return; }
+  headerBack('我的书库');
+  window.scrollTo(0, 0);
+  let d = { items: [], public: 0 };
+  try { d = await api('/api/user/books'); } catch (e) { toast('请先登录'); openAuth('login'); return; }
+  const items = d.items || [];
+  view.innerHTML = '<div class="mb-head"><b>我的书库</b><button class="mb-new" id="mbNew">＋ 新建书</button></div>'
+    + '<div class="set-note mb-note">' + (d.public ? '整间书库已公开，别的书友在书城也能看到、能评分评论。' : '现在仅自己可见，可在「我的 → 我的账号」里改成公开。') + '</div>'
+    + (items.length ? '<div class="mb-list">' + items.map(b => '<div class="mb-item">'
+      + '<div class="cover">' + (b.cover ? '<img src="' + esc(b.cover) + '" alt="">' : '<span class="ph">' + esc((b.title || '').slice(0, 4)) + '</span>') + '</div>'
+      + '<div class="meta"><b>' + esc(b.title) + '</b><span>' + (b.chapter_count || 0) + ' 章 · ' + esc(b.status || '连载') + ' · ' + heat(b.views || 0) + ' 阅读</span></div>'
+      + '<div class="acts">'
+      + '<button data-ch="' + b.id + '">章节</button>'
+      + '<button data-ed="' + b.id + '">编辑</button>'
+      + '<button class="danger" data-del="' + b.id + '">删除</button>'
+      + '</div></div>').join('') + '</div>'
+      : '<div class="empty">还没有书，点右上角「＋ 新建书」开始上架</div>')
+    + '<div class="mb-foot"><button class="set-btn ghost" id="mbBack">返回我的</button></div>';
+  document.getElementById('mbNew').onclick = () => openBookForm(0);
+  document.getElementById('mbBack').onclick = () => go('#/mine');
+  view.querySelectorAll('[data-ch]').forEach(b => b.onclick = () => openBookChapters(Number(b.getAttribute('data-ch'))));
+  view.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => openBookForm(Number(b.getAttribute('data-ed'))));
+  view.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    const id = Number(b.getAttribute('data-del'));
+    const m = openSheet('删除确认', '<div class="set-note">删除后这本书和它的章节、评论都会消失，不能恢复。</div>'
+      + '<button class="set-btn" id="mbDelOk" style="background:#e64c3c">确认删除</button>');
+    m.querySelector('#mbDelOk').onclick = async () => {
+      try { await api('/api/user/books/' + id, { method: 'DELETE' }); closeSheet(); toast('已删除'); renderMyBooks(); }
+      catch (e) { toast('删除失败'); }
+    };
+  });
+}
+
+async function openBookForm(bookId) {
+  let b = { title: '', author: '', intro: '', cover: '', status: '连载' };
+  if (bookId) {
+    try { const d = await api('/api/books/' + bookId); b = d.book || b; } catch (e) { toast('读取失败'); return; }
+  }
+  const m = openSheet(bookId ? '编辑书籍' : '新建书籍',
+    '<input class="set-in" id="bfTitle" placeholder="书名" value="' + esc(b.title || '') + '">'
+    + '<input class="set-in" id="bfAuthor" placeholder="作者（默认用你的昵称）" value="' + esc(b.author || '') + '">'
+    + '<input class="set-in" id="bfCover" placeholder="封面图片地址（可留空）" value="' + esc(b.cover || '') + '">'
+    + '<textarea class="set-in" id="bfIntro" placeholder="简介（可留空）" style="min-height:90px">' + esc(b.intro || '') + '</textarea>'
+    + '<button class="set-btn" id="bfSave">' + (bookId ? '保存修改' : '创建') + '</button>'
+    + '<div class="set-note">创建后可在「章节」里一次性粘贴整本书，系统按「第 X 章」自动分章。</div>');
+  m.querySelector('#bfSave').onclick = async () => {
+    const body = {
+      title: (document.getElementById('bfTitle').value || '').trim(),
+      author: (document.getElementById('bfAuthor').value || '').trim(),
+      cover: (document.getElementById('bfCover').value || '').trim(),
+      intro: (document.getElementById('bfIntro').value || '').trim(),
+      category_id: 0, status: '连载'
+    };
+    if (!body.title) return toast('书名不能为空');
+    try {
+      if (bookId) await api('/api/user/books/' + bookId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      else await api('/api/user/books', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      closeSheet(); toast(bookId ? '已保存' : '已创建，去「章节」粘贴正文吧');
+      if (location.hash.indexOf('#/mybooks') >= 0) renderMyBooks();
+    } catch (e) { toast('保存失败，请重试'); }
+  };
+}
+
+async function openBookChapters(bookId) {
+  let chs = [];
+  try { const d = await api('/api/books/' + bookId); chs = d.chapters || []; } catch (e) { toast('读取失败'); return; }
+  const list = chs.length
+    ? chs.map(c => '<div class="bm-bm"><b>' + esc(c.title) + '</b><button class="bm-x" data-dc="' + c.id + '">×</button></div>').join('')
+    : '<div class="set-note">还没有章节，下面粘贴正文即可。</div>';
+  const m = openSheet('章节管理 · ' + chs.length + ' 章',
+    '<textarea class="set-in" id="bcText" placeholder="把整本正文粘贴进来，按「第 X 章」自动分章；没有章节标题就当成一章" style="min-height:150px"></textarea>'
+    + '<button class="set-btn" id="bcAdd">解析并添加</button>'
+    + '<div class="set-hd-sub" style="margin-top:14px">已有章节</div>'
+    + '<div class="bm-bms">' + list + '</div>');
+  m.querySelector('#bcAdd').onclick = async () => {
+    const t = (document.getElementById('bcText').value || '').trim();
+    if (!t) return toast('先粘贴正文');
+    try {
+      const r = await api('/api/user/books/' + bookId + '/chapters/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t }) });
+      closeSheet(); toast('已添加 ' + (r.count || 0) + ' 章'); openBookChapters(bookId);
+    } catch (e) { toast('添加失败'); }
+  };
+  m.querySelectorAll('[data-dc]').forEach(b => b.onclick = async () => {
+    try { await api('/api/user/chapters/' + b.getAttribute('data-dc'), { method: 'DELETE' }); closeSheet(); openBookChapters(bookId); }
+    catch (e) { toast('删除失败'); }
+  });
+}
+
+// ---------- 评论 ----------
+const cmItemHtml = x => '<div class="cm-item">'
+  + '<div class="cm-ava">' + esc((x.nickname || '书友').slice(0, 1)) + '</div>'
+  + '<div class="cm-body"><div class="cm-who"><b>' + esc(x.nickname || '书友') + '</b><span>' + esc((x.created_at || '').slice(5, 16)) + '</span></div>'
+  + '<div class="cm-txt">' + esc(x.content) + '</div>'
+  + '<div class="cm-acts"><button class="cm-like' + (x.liked ? ' on' : '') + '" data-lk="' + x.id + '">♥ ' + (x.likes || 0) + '</button>'
+  + '<button class="cm-rep" data-rp="' + x.id + '">举报</button></div></div></div>';
+
+function bindCm(box) {
+  if (!box) return;
+  box.querySelectorAll('[data-lk]').forEach(b => {
+    b.onclick = async () => {
+      try {
+        const r = await api('/api/comments/' + b.getAttribute('data-lk') + '/like', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: getDevice() }) });
+        b.textContent = '♥ ' + (r.likes || 0);
+        b.classList.toggle('on', !!r.liked);
+      } catch (e) { toast('操作失败'); }
+    };
+  });
+  box.querySelectorAll('[data-rp]').forEach(b => {
+    b.onclick = async () => {
+      try { await api('/api/comments/' + b.getAttribute('data-rp') + '/report', { method: 'POST' }); toast('已举报，站长会处理'); }
+      catch (e) { toast('操作失败'); }
+    };
+  });
+}
+
+async function loadComments(box, book, chapter, limit) {
+  if (!box) return;
+  try {
+    const d = await api('/api/comments?book=' + book + '&chapter=' + (chapter || 0) + '&limit=' + (limit || 20) + '&device=' + encodeURIComponent(getDevice()));
+    const items = d.items || [];
+    box.innerHTML = items.length ? items.map(cmItemHtml).join('')
+      : '<div class="cm-empty">还没有评论，来抢第一条</div>';
+    bindCm(box);
+    const cnt = document.getElementById('cmCount');
+    if (cnt) cnt.textContent = (d.total || 0) + ' 条';
+  } catch (e) { box.innerHTML = '<div class="cm-empty">评论加载失败</div>'; }
+}
+
+async function sendComment(book, chapter, inputEl) {
+  const el = inputEl || document.getElementById('cmInput');
+  const text = (el && el.value || '').trim();
+  if (!text) return toast('说点什么吧');
+  try {
+    await api('/api/comments', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ book: book, chapter: chapter || 0, content: text, device: getDevice() })
+    });
+    el.value = '';
+    toast('评论已发布');
+    const list = document.getElementById('cmList');
+    if (list) loadComments(list, book, 0, 3);
+    else openBookComments(book, chapter);
+  } catch (e) {
+    toast(e.message === 'HTTP 429' ? '发得太快了，等一会儿再发' : '发布失败');
+  }
+}
+
+async function openBookComments(book, chapter) {
+  const m = openSheet('全部评论',
+    '<div class="cm-write" style="margin-top:0">'
+    + '<input id="cmAllInput" class="cm-in" placeholder="说点什么…" maxlength="300">'
+    + '<button class="cm-send" id="cmAllSend">发送</button></div>'
+    + '<div id="cmAllBox" class="cm-list"></div>');
+  loadComments(document.getElementById('cmAllBox'), book, chapter || 0, 30);
+  m.querySelector('#cmAllSend').onclick = () => sendComment(book, chapter || 0, document.getElementById('cmAllInput'));
+}
+
+window.renderMyBooks = renderMyBooks;
+window.openAuth = openAuth;
+window.openUserCenter = openUserCenter;
+window.openBookComments = openBookComments;
+window.openBookForm = openBookForm;
+window.openBookChapters = openBookChapters;
 
 (async function boot() {
   applyTheme();

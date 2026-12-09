@@ -64,6 +64,64 @@ def token_valid(tok):
             return True
     return False
 
+USER_SECRET = b"novel-site-user-v2"
+
+
+def hash_pwd(username, pwd):
+    return hashlib.pbkdf2_hmac("sha256", (pwd or "").encode("utf-8"),
+                              ("u|" + (username or "")).encode("utf-8"), 100000).hex()
+
+
+def user_token(uid, ts=None):
+    ts = int(ts or time.time())
+    sig = hmac.new(USER_SECRET, ("%d|%d" % (uid, ts)).encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    return "u%d.%d.%s" % (uid, ts, sig)
+
+
+def token_user_id(tok):
+    try:
+        parts = (tok or "").split(".")
+        if len(parts) != 3 or not parts[0].startswith("u"):
+            return 0
+        uid, ts = int(parts[0][1:]), int(parts[1])
+        if uid <= 0 or ts > time.time() + 60 or time.time() - ts > 90 * 86400:
+            return 0
+        sig = hmac.new(USER_SECRET, ("%d|%d" % (uid, ts)).encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+        return uid if hmac.compare_digest(parts[2], sig) else 0
+    except Exception:
+        return 0
+
+
+def cur_user(tok=""):
+    uid = token_user_id(tok)
+    if not uid:
+        return None
+    with db() as c:
+        r = c.execute("SELECT * FROM users WHERE id=? AND enabled=1", (uid,)).fetchone()
+    return dict(r) if r else None
+
+
+def user_public(user_id):
+    with db() as c:
+        r = c.execute("SELECT public FROM users WHERE id=?", (user_id,)).fetchone()
+    return bool(r and r["public"])
+
+
+def book_visible(book, tok=""):
+    """站长书库（owner_id=0）永远可见；用户自建书只有本人和「设为公开」时可见。"""
+    if not book:
+        return False
+    owner = int(book.get("owner_id") or 0) if isinstance(book, dict) else int(book["owner_id"] or 0)
+    if owner <= 0:
+        return True
+    u = cur_user(tok)
+    if u and int(u["id"]) == owner:
+        return True
+    return user_public(owner)
+
+
+PUB_BOOKS = "COALESCE(b.owner_id,0)=0 OR COALESCE(b.owner_id,0) IN (SELECT id FROM users WHERE public=1)"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,6 +174,35 @@ CREATE TABLE IF NOT EXISTS user_state(
     UNIQUE(device, book_id)
 );
 CREATE INDEX IF NOT EXISTS ix_state_book ON user_state(book_id);
+CREATE TABLE IF NOT EXISTS users(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    pwd TEXT NOT NULL,
+    nickname TEXT DEFAULT '',
+    created_at TEXT,
+    last_login TEXT,
+    enabled INTEGER DEFAULT 1,
+    public INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS comments(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id INTEGER NOT NULL,
+    chapter_id INTEGER DEFAULT 0,
+    user_id INTEGER DEFAULT 0,
+    device TEXT DEFAULT '',
+    nickname TEXT DEFAULT '',
+    content TEXT NOT NULL,
+    likes INTEGER DEFAULT 0,
+    status INTEGER DEFAULT 1,
+    reports INTEGER DEFAULT 0,
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_com_book ON comments(book_id, status);
+CREATE TABLE IF NOT EXISTS comment_likes(
+    comment_id INTEGER NOT NULL,
+    device TEXT NOT NULL,
+    UNIQUE(comment_id, device)
+);
 """
 
 DEFAULT_SETTINGS = {
@@ -135,6 +222,7 @@ DEFAULT_SETTINGS = {
     "admin_password": "admin",
     "force_update": "0",
     "min_version": "1.0.0",
+    "user_reg": "1",
 }
 
 
@@ -183,6 +271,10 @@ def init_db():
         for k, v in DEFAULT_SETTINGS.items():
             if k not in existing:
                 c.execute("INSERT INTO settings(key, value) VALUES(?,?)", (k, v))
+        # 老库补字段：书籍归属用户（0=站长公共书库）
+        cols = [r[1] for r in c.execute("PRAGMA table_info(books)").fetchall()]
+        if "owner_id" not in cols:
+            c.execute("ALTER TABLE books ADD COLUMN owner_id INTEGER DEFAULT 0")
         # 合并同名分类（历史原因可能重复），书统一指向保留的 id
         fts_init(c)
         dups = c.execute("SELECT name, COUNT(*) AS n, MIN(id) AS keep FROM categories "
@@ -473,10 +565,11 @@ def health():
 def site_info():
     d = settings_dict()
     d["need_pwd_change"] = "1" if admin_password() == "admin" else "0"
+    d.setdefault("user_reg", "1")
     return d
 
 
-APP_VERSION = "1.6.17"
+APP_VERSION = "1.6.18"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -866,9 +959,9 @@ def home():
         cats = rows(c, "SELECT id,name FROM categories ORDER BY sort, id")
         banners = rows(c, "SELECT id,title,image,link FROM ads WHERE position='home_banner' AND enabled=1 ORDER BY sort, id")
         hot = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
-                      "FROM books b ORDER BY b.views DESC, b.id DESC LIMIT 12")
+                      "FROM books b WHERE " + PUB_BOOKS + " ORDER BY b.views DESC, b.id DESC LIMIT 12")
         fresh = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
-                       "FROM books b ORDER BY b.id DESC LIMIT 12")
+                       "FROM books b WHERE " + PUB_BOOKS + " ORDER BY b.id DESC LIMIT 12")
         feed_ads = rows(c, "SELECT id,title,image,link FROM ads WHERE position='feed' AND enabled=1 ORDER BY sort, id")
     return {"banners": banners, "categories": cats, "hot": hot, "fresh": fresh, "feed_ads": feed_ads}
 
@@ -878,7 +971,7 @@ def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
     page = max(1, page)
     size = min(50, max(1, size))
     with db() as c:
-        where = []
+        where = ["(" + PUB_BOOKS + ")"]
         params = []
         if category_id:
             where.append("category_id=?")
@@ -887,7 +980,7 @@ def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
             where.append("(title LIKE ? OR author LIKE ?)")
             params += [f"%{q.strip()}%", f"%{q.strip()}%"]
         w = (" WHERE " + " AND ".join(where)) if where else ""
-        total = c.execute("SELECT COUNT(*) FROM books" + w, params).fetchone()[0]
+        total = c.execute("SELECT COUNT(*) FROM books b" + w, params).fetchone()[0]
         items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
                         "FROM books b" + w + " ORDER BY b.views DESC, b.id DESC LIMIT ? OFFSET ?",
                      params + [size, (page - 1) * size])
@@ -909,7 +1002,8 @@ def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8, dis_i
         w_cat, w_hot, w_new = 3.0, 9.0, 2.0
 
     with db() as c:
-        books = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count FROM books b")
+        books = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                        "FROM books b WHERE " + PUB_BOOKS)
         liked_cats = set()
         if liked_ids:
             liked_cats = {r["category_id"] for r in c.execute(
@@ -983,10 +1077,12 @@ def recommend(page: int = 1, size: int = 8, seed: int = 0, liked: str = "", seen
 
 
 @app.get("/api/books/{book_id}")
-def book_detail(book_id: int):
+def book_detail(book_id: int, x_user_token: str = Header(default="")):
     with db() as c:
         b = c.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
         if not b:
+            raise HTTPException(404, "书籍不存在")
+        if not book_visible(dict(b), x_user_token):
             raise HTTPException(404, "书籍不存在")
         c.execute("UPDATE books SET views=views+1 WHERE id=?", (book_id,))
         ch = rows(c, "SELECT id, idx, title FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,))
@@ -997,11 +1093,14 @@ def book_detail(book_id: int):
                          "WHERE book_id=? AND score>0", (book_id,)).fetchone()
     book["rating"] = round(agg["a"] or 0, 1)
     book["rating_count"] = agg["n"] or 0
+    with db() as c3:
+        cc = c3.execute("SELECT COUNT(*) FROM comments WHERE book_id=? AND status=1", (book_id,)).fetchone()[0]
+    book["comment_count"] = cc or 0
     return {"book": book, "chapters": ch}
 
 
 @app.get("/api/chapters/{chapter_id}")
-def chapter_detail(chapter_id: int):
+def chapter_detail(chapter_id: int, x_user_token: str = Header(default="")):
     with db() as c:
         ch = c.execute("SELECT * FROM chapters WHERE id=?", (chapter_id,)).fetchone()
         if not ch:
@@ -1010,13 +1109,17 @@ def chapter_detail(chapter_id: int):
                          (ch["book_id"], ch["idx"])).fetchone()
         nxt = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx>? ORDER BY idx, id LIMIT 1",
                         (ch["book_id"], ch["idx"])).fetchone()
-        book = c.execute("SELECT id, title, author FROM books WHERE id=?", (ch["book_id"],)).fetchone()
+        book = c.execute("SELECT id, title, author, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
+                         (ch["book_id"],)).fetchone()
+    if book and not book_visible(dict(book), x_user_token):
+        raise HTTPException(404, "章节不存在")
     return {"chapter": dict(ch), "book": dict(book) if book else None,
             "prev_id": prev["id"] if prev else None, "next_id": nxt["id"] if nxt else None}
 
 
 @app.get("/api/books/{book_id}/search")
-def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0):
+def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0,
+                x_user_token: str = Header(default="")):
     """全书搜索：优先走 FTS5 trigram 索引，命中后取章节 + 分页 + 精确字符位置（pos）。"""
     kw = (q or "").strip()
     if not kw:
@@ -1025,6 +1128,10 @@ def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0):
     offset = max(0, offset)
     like = "%" + kw + "%"
     with db() as c:
+        bb = c.execute("SELECT id, title, author, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
+                       (book_id,)).fetchone()
+        if not bb or not book_visible(dict(bb), x_user_token):
+            raise HTTPException(404, "书籍不存在")
         ids = None
         if len(kw) >= 3:   # trigram 分词至少要 3 个字，短词直接扫正文
             try:
@@ -1063,11 +1170,12 @@ def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0):
             "has_more": offset + limit < len(items)}
 
 @app.get("/api/books/{book_id}/full")
-def book_full(book_id: int):
+def book_full(book_id: int, x_user_token: str = Header(default="")):
     """整本下载：返回全部章节正文，客户端可离线缓存。"""
     with db() as c:
-        b = c.execute("SELECT id, title, author FROM books WHERE id=?", (book_id,)).fetchone()
-        if not b:
+        b = c.execute("SELECT id, title, author, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
+                      (book_id,)).fetchone()
+        if not b or not book_visible(dict(b), x_user_token):
             raise HTTPException(404, "书籍不存在")
         chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,)).fetchall()
     return {"book": dict(b), "chapters": [dict(x) for x in chs]}
@@ -1776,6 +1884,411 @@ def admin_import_dirs(x_admin_token: str = Header(default="")):
         except Exception:
             pass
     return {"items": out}
+
+
+# ---------------- 用户账号 + 私有书库 ----------------
+
+class RegIn(BaseModel):
+    username: str = ""
+    password: str = ""
+    nickname: str = ""
+
+
+def _check_name(u):
+    u = (u or "").strip()
+    if not re.fullmatch(r"[\w\u4e00-\u9fa5]{2,20}", u):
+        raise HTTPException(400, "用户名 2-20 位，只能中文、字母、数字、下划线")
+    return u
+
+
+@app.post("/api/user/register")
+def user_register(body: RegIn):
+    if (settings_dict().get("user_reg") or "1") != "1":
+        raise HTTPException(403, "站长已关闭注册")
+    u = _check_name(body.username)
+    p = (body.password or "").strip()
+    if len(p) < 6:
+        raise HTTPException(400, "密码至少 6 位")
+    nick = ((body.nickname or u).strip() or u)[:20]
+    with db() as c:
+        if c.execute("SELECT 1 FROM users WHERE username=?", (u,)).fetchone():
+            raise HTTPException(400, "用户名已被注册")
+        cur = c.execute("INSERT INTO users(username,pwd,nickname,created_at,last_login,enabled,public) "
+                        "VALUES(?,?,?,?,?,1,0)", (u, hash_pwd(u, p), nick, now(), now()))
+        uid = cur.lastrowid
+    return {"ok": True, "token": user_token(uid),
+            "user": {"id": uid, "username": u, "nickname": nick, "public": 0}}
+
+
+@app.post("/api/user/login")
+def user_login(body: RegIn):
+    u = (body.username or "").strip()
+    p = (body.password or "").strip()
+    with db() as c:
+        r = c.execute("SELECT * FROM users WHERE username=?", (u,)).fetchone()
+        if not r or not hmac.compare_digest(r["pwd"], hash_pwd(u, p)):
+            raise HTTPException(401, "用户名或密码不对")
+        if not r["enabled"]:
+            raise HTTPException(403, "账号已被停用")
+        c.execute("UPDATE users SET last_login=? WHERE id=?", (now(), r["id"]))
+    return {"ok": True, "token": user_token(r["id"]),
+            "user": {"id": r["id"], "username": r["username"], "nickname": r["nickname"],
+                     "public": r["public"]}}
+
+
+@app.get("/api/user/me")
+def user_me(x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    with db() as c:
+        nb = c.execute("SELECT COUNT(*) FROM books WHERE owner_id=?", (u["id"],)).fetchone()[0]
+        nc = c.execute("SELECT COUNT(*) FROM comments WHERE user_id=?", (u["id"],)).fetchone()[0]
+    return {"user": {"id": u["id"], "username": u["username"], "nickname": u["nickname"],
+                     "public": u["public"]}, "books": nb, "comments": nc}
+
+
+class UserPwdIn(BaseModel):
+    old: str = ""
+    new: str = ""
+
+
+@app.post("/api/user/pwd")
+def user_pwd(body: UserPwdIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    if not hmac.compare_digest(u["pwd"], hash_pwd(u["username"], body.old or "")):
+        raise HTTPException(401, "原密码不对")
+    if len((body.new or "").strip()) < 6:
+        raise HTTPException(400, "新密码至少 6 位")
+    with db() as c:
+        c.execute("UPDATE users SET pwd=? WHERE id=?",
+                  (hash_pwd(u["username"], body.new.strip()), u["id"]))
+    return {"ok": True}
+
+
+class PublicIn(BaseModel):
+    on: int = 0
+
+
+@app.post("/api/user/public")
+def user_public_set(body: PublicIn, x_user_token: str = Header(default="")):
+    """把自己的整间书库设为公开：公开后别人也能在书城看到我上架的书。"""
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    with db() as c:
+        c.execute("UPDATE users SET public=? WHERE id=?", (1 if body.on else 0, u["id"]))
+    return {"ok": True, "public": 1 if body.on else 0}
+
+
+@app.get("/api/user/books")
+def user_books(x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    with db() as c:
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                        "FROM books b WHERE COALESCE(b.owner_id,0)=? ORDER BY b.id DESC", (u["id"],))
+    return {"total": len(items), "items": items, "public": u["public"], "nickname": u["nickname"]}
+
+
+@app.post("/api/user/books")
+def user_book_create(body: BookIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    title = (body.title or "").strip()
+    if not title:
+        raise HTTPException(400, "书名不能为空")
+    with db() as c:
+        cur = c.execute("INSERT INTO books(title,author,category_id,cover,intro,status,created_at,updated_at,owner_id) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)",
+                        (title, (body.author or "").strip() or u["nickname"], body.category_id,
+                         (body.cover or "").strip(), body.intro, body.status or "连载", now(), now(), u["id"]))
+    return {"id": cur.lastrowid}
+
+
+@app.put("/api/user/books/{book_id}")
+def user_book_update(book_id: int, body: BookIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    with db() as c:
+        r = c.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+        if not r or int(r["owner_id"] or 0) != int(u["id"]):
+            raise HTTPException(404, "书籍不存在")
+        c.execute("UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,updated_at=? WHERE id=?",
+                  (body.title, body.author, body.category_id, (body.cover or "").strip() or (r["cover"] or ""),
+                   body.intro, body.status, now(), book_id))
+    return {"ok": True}
+
+
+@app.delete("/api/user/books/{book_id}")
+def user_book_delete(book_id: int, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    with db() as c:
+        r = c.execute("SELECT owner_id FROM books WHERE id=?", (book_id,)).fetchone()
+        if not r or int(r["owner_id"] or 0) != int(u["id"]):
+            raise HTTPException(404, "书籍不存在")
+        c.execute("DELETE FROM chapters WHERE book_id=?", (book_id,))
+        c.execute("DELETE FROM comments WHERE book_id=?", (book_id,))
+        c.execute("DELETE FROM books WHERE id=?", (book_id,))
+    return {"ok": True}
+
+
+@app.post("/api/user/books/{book_id}/chapters")
+def user_chapter_add(book_id: int, body: ChapterIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    with db() as c:
+        r = c.execute("SELECT owner_id FROM books WHERE id=?", (book_id,)).fetchone()
+        if not r or int(r["owner_id"] or 0) != int(u["id"]):
+            raise HTTPException(404, "书籍不存在")
+        seq = c.execute("SELECT COALESCE(MAX(idx),0)+1 FROM chapters WHERE book_id=?", (book_id,)).fetchone()[0]
+        cur = c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
+                        (book_id, seq, (body.title or "第%d章" % seq).strip(), body.content or "", now()))
+        c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
+    return {"id": cur.lastrowid, "idx": seq}
+
+
+@app.post("/api/user/books/{book_id}/chapters/bulk")
+def user_chapter_bulk(book_id: int, body: BulkIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(400, "正文为空")
+    with db() as c:
+        r = c.execute("SELECT owner_id FROM books WHERE id=?", (book_id,)).fetchone()
+        if not r or int(r["owner_id"] or 0) != int(u["id"]):
+            raise HTTPException(404, "书籍不存在")
+        seq = c.execute("SELECT COALESCE(MAX(idx),0) FROM chapters WHERE book_id=?", (book_id,)).fetchone()[0]
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        heads = [i for i, l in enumerate(lines) if HEAD_RE.match(l) and len(l.strip()) <= 40]
+        parts = []
+        if heads:
+            for n, st in enumerate(heads):
+                en = heads[n + 1] if n + 1 < len(heads) else len(lines)
+                parts.append((lines[st].strip(), "\n".join(lines[st + 1:en]).strip()))
+        else:
+            parts = [("第%d章" % (seq + 1), text)]
+        for i, (t, cc) in enumerate(parts, start=1):
+            c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
+                      (book_id, seq + i, t, cc, now()))
+        c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
+    return {"ok": True, "count": len(parts)}
+
+
+@app.delete("/api/user/chapters/{chapter_id}")
+def user_chapter_delete(chapter_id: int, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    with db() as c:
+        ch = c.execute("SELECT book_id FROM chapters WHERE id=?", (chapter_id,)).fetchone()
+        if not ch:
+            raise HTTPException(404, "章节不存在")
+        ow = c.execute("SELECT owner_id FROM books WHERE id=?", (ch["book_id"],)).fetchone()
+        if not ow or int(ow["owner_id"] or 0) != int(u["id"]):
+            raise HTTPException(404, "章节不存在")
+        c.execute("DELETE FROM chapters WHERE id=?", (chapter_id,))
+    return {"ok": True}
+
+
+# ---------------- 评论 ----------------
+
+class CommentIn(BaseModel):
+    book: int = 0
+    chapter: int = 0
+    content: str = ""
+    device: str = ""
+    nickname: str = ""
+
+
+def _clean_comment(t):
+    t = re.sub(r"<[^>]+>", "", (t or "")).strip()
+    t = re.sub(r"\s{3,}", "  ", t)
+    return t[:300]
+
+
+@app.get("/api/comments")
+def comments_list(book: int = 0, chapter: int = 0, limit: int = 20, offset: int = 0,
+                  device: str = "", x_user_token: str = Header(default="")):
+    limit = min(50, max(1, limit))
+    offset = max(0, offset)
+    u = cur_user(x_user_token)
+    with db() as c:
+        w = "book_id=? AND status=1" + (" AND chapter_id=?" if chapter else "")
+        params = [book] + ([chapter] if chapter else [])
+        total = c.execute("SELECT COUNT(*) FROM comments WHERE " + w, params).fetchone()[0]
+        items = rows(c, "SELECT id, user_id, nickname, content, likes, created_at, chapter_id "
+                        "FROM comments WHERE " + w + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                     params + [limit, offset])
+        if device and items:
+            ids = [x["id"] for x in items]
+            liked = {r[0] for r in c.execute(
+                "SELECT comment_id FROM comment_likes WHERE device=? AND comment_id IN (%s)"
+                % ",".join("?" * len(ids)), [device] + ids).fetchall()}
+        else:
+            liked = set()
+    for x in items:
+        x["mine"] = bool(u and int(x["user_id"] or 0) == int(u["id"]))
+        x["liked"] = x["id"] in liked
+    return {"total": total, "items": items, "has_more": offset + limit < total}
+
+
+@app.post("/api/comments")
+def comment_add(body: CommentIn, x_user_token: str = Header(default="")):
+    content = _clean_comment(body.content)
+    if len(content) < 2:
+        raise HTTPException(400, "评论太短了")
+    if not body.book:
+        raise HTTPException(400, "参数不全")
+    u = cur_user(x_user_token)
+    nick = (u["nickname"] if u else (body.nickname or "").strip())
+    if not nick:
+        nick = "书友" + (body.device or "0000")[-4:]
+    nick = re.sub(r"[<>\r\n]", "", nick)[:12]
+    with db() as c:
+        bk = c.execute("SELECT id, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
+                       (body.book,)).fetchone()
+        if not bk:
+            raise HTTPException(404, "书籍不存在")
+        key = (u["id"] if u else ("d:" + (body.device or "")[:40]))
+        last = c.execute("SELECT created_at, device, user_id FROM comments "
+                         "WHERE book_id=? AND (user_id=? OR device=?) ORDER BY id DESC LIMIT 1",
+                         (body.book, int(u["id"]) if u else 0, body.device or "")).fetchone()
+        if last and last["created_at"]:
+            try:
+                dt = time.time() - time.mktime(time.strptime(last["created_at"][:19], "%Y-%m-%d %H:%M:%S"))
+                if dt < 30:
+                    raise HTTPException(429, "发得太快了，%d 秒后再试" % int(30 - dt))
+            except ValueError:
+                pass
+        cur = c.execute("INSERT INTO comments(book_id,chapter_id,user_id,device,nickname,content,likes,status,created_at) "
+                        "VALUES(?,?,?,?,?,?,0,1,?)",
+                        (body.book, body.chapter or 0, int(u["id"]) if u else 0,
+                         (body.device or "")[:40], nick, content, now()))
+        bid = cur.lastrowid
+    return {"ok": True, "id": bid, "nickname": nick, "content": content}
+
+
+class DevIn(BaseModel):
+    device: str = ""
+
+
+@app.post("/api/comments/{cid}/like")
+def comment_like(cid: int, body: DevIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    dev = (body.device or "").strip() or ("u%d" % u["id"] if u else "")
+    if not dev:
+        raise HTTPException(400, "参数不全")
+    with db() as c:
+        r = c.execute("SELECT id FROM comments WHERE id=? AND status=1", (cid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "评论不存在")
+        had = c.execute("SELECT 1 FROM comment_likes WHERE comment_id=? AND device=?", (cid, dev)).fetchone()
+        if had:
+            c.execute("DELETE FROM comment_likes WHERE comment_id=? AND device=?", (cid, dev))
+            c.execute("UPDATE comments SET likes=MAX(0, likes-1) WHERE id=?", (cid,))
+            on = 0
+        else:
+            c.execute("INSERT OR IGNORE INTO comment_likes(comment_id, device) VALUES(?,?)", (cid, dev))
+            c.execute("UPDATE comments SET likes=likes+1 WHERE id=?", (cid,))
+            on = 1
+        likes = c.execute("SELECT likes FROM comments WHERE id=?", (cid,)).fetchone()[0]
+    return {"ok": True, "liked": on, "likes": likes}
+
+
+@app.post("/api/comments/{cid}/report")
+def comment_report(cid: int, x_user_token: str = Header(default="")):
+    with db() as c:
+        if not c.execute("SELECT 1 FROM comments WHERE id=?", (cid,)).fetchone():
+            raise HTTPException(404, "评论不存在")
+        c.execute("UPDATE comments SET reports=reports+1 WHERE id=?", (cid,))
+    return {"ok": True}
+
+
+# ---------------- 后台：评论 / 用户 ----------------
+
+@app.get("/api/admin/comments")
+def admin_comments(page: int = 1, size: int = 20, q: str = "", book: int = 0,
+                   status: int = -1, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    page = max(1, page)
+    with db() as c:
+        where, params = [], []
+        if q.strip():
+            where.append("c.content LIKE ?")
+            params.append("%" + q.strip() + "%")
+        if book:
+            where.append("c.book_id=?")
+            params.append(book)
+        if status in (0, 1):
+            where.append("c.status=?")
+            params.append(status)
+        w = (" WHERE " + " AND ".join(where)) if where else ""
+        total = c.execute("SELECT COUNT(*) FROM comments c" + w, params).fetchone()[0]
+        items = rows(c, "SELECT c.*, b.title AS book_title FROM comments c "
+                        "LEFT JOIN books b ON b.id=c.book_id" + w + " ORDER BY c.id DESC LIMIT ? OFFSET ?",
+                     params + [size, (page - 1) * size])
+    return {"total": total, "items": items}
+
+
+class StatusIn(BaseModel):
+    status: int = 1
+
+
+@app.post("/api/admin/comments/{cid}/status")
+def admin_comment_status(cid: int, body: StatusIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("UPDATE comments SET status=? WHERE id=?", (1 if body.status else 0, cid))
+    return {"ok": True}
+
+
+@app.delete("/api/admin/comments/{cid}")
+def admin_comment_delete(cid: int, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("DELETE FROM comments WHERE id=?", (cid,))
+        c.execute("DELETE FROM comment_likes WHERE comment_id=?", (cid,))
+    return {"ok": True}
+
+
+@app.get("/api/admin/users")
+def admin_users(page: int = 1, size: int = 20, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    page = max(1, page)
+    with db() as c:
+        total = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        items = rows(c, "SELECT u.id,u.username,u.nickname,u.enabled,u.public,u.created_at,u.last_login,"
+                        "(SELECT COUNT(*) FROM books WHERE owner_id=u.id) AS books,"
+                        "(SELECT COUNT(*) FROM comments WHERE user_id=u.id) AS comments "
+                        "FROM users u ORDER BY u.id DESC LIMIT ? OFFSET ?", [size, (page - 1) * size])
+    return {"total": total, "items": items}
+
+
+@app.post("/api/admin/users/{uid}/public")
+def admin_user_public(uid: int, body: PublicIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("UPDATE users SET public=? WHERE id=?", (1 if body.on else 0, uid))
+    return {"ok": True}
+
+
+@app.post("/api/admin/users/{uid}/enable")
+def admin_user_enable(uid: int, body: PublicIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("UPDATE users SET enabled=? WHERE id=?", (1 if body.on else 0, uid))
+    return {"ok": True}
 
 
 # ---------------- 静态页面 ---------------------------

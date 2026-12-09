@@ -349,11 +349,79 @@ $('testTts').onclick = async () => {
   } catch (e) { $('ttsMsg').textContent = '试听失败：' + e.message; }
 };
 
+// ---------- 评论 / 用户 ----------
+let cmPage = 1, usPage = 1;
+
+async function loadCommentsAdmin(page) {
+  cmPage = page || cmPage;
+  try {
+    const d = await api('/api/admin/comments?page=' + cmPage + '&size=20');
+    $('cmTotal').textContent = '共 ' + d.total + ' 条';
+    $('cmTable').innerHTML = d.items.length ? ('<table><tr><th>书</th><th>昵称</th><th>内容</th><th>赞</th><th>时间</th><th>操作</th></tr>'
+      + d.items.map(c => '<tr><td>' + esc(c.book_title || ('#' + c.book_id)) + '</td><td>' + esc(c.nickname || '')
+        + '</td><td style="max-width:340px">' + esc(c.content) + (c.status ? '' : ' <b style="color:#d4380d">[已隐藏]</b>')
+        + '</td><td>' + (c.likes || 0) + '</td><td>' + esc((c.created_at || '').slice(5, 16)) + '</td>'
+        + '<td><button class="mini" data-h="' + c.id + '">' + (c.status ? '隐藏' : '显示') + '</button> '
+        + '<button class="mini" data-d="' + c.id + '">删除</button></td></tr>').join('') + '</table>')
+      : '<div class="hint">还没有评论</div>';
+    bindCommentsAdmin(d.total);
+  } catch (e) { $('cmTable').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }
+}
+
+function bindCommentsAdmin(total) {
+  document.querySelectorAll('#cmTable [data-h]').forEach(b => {
+    b.onclick = async () => {
+      try {
+        await api('/api/admin/comments/' + b.dataset.h + '/status', json('POST', { status: b.textContent === '隐藏' ? 0 : 1 }));
+        loadCommentsAdmin();
+      } catch (e) { $('cmMsg').textContent = '操作失败：' + e.message; }
+    };
+  });
+  document.querySelectorAll('#cmTable [data-d]').forEach(b => {
+    b.onclick = async () => {
+      if (!confirm('删除这条评论？')) return;
+      try { await api('/api/admin/comments/' + b.dataset.d, { method: 'DELETE' }); loadCommentsAdmin(); }
+      catch (e) { $('cmMsg').textContent = '删除失败：' + e.message; }
+    };
+  });
+}
+
+async function loadUsersAdmin(page) {
+  usPage = page || usPage;
+  try {
+    const d = await api('/api/admin/users?page=' + usPage + '&size=20');
+    $('usTotal').textContent = '共 ' + d.total + ' 个用户';
+    $('usTable').innerHTML = d.items.length ? ('<table><tr><th>用户名</th><th>昵称</th><th>书</th><th>评论</th><th>注册</th><th>书库公开</th><th>账号</th></tr>'
+      + d.items.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.nickname || '') + '</td><td>' + (u.books || 0) + '</td>'
+        + '<td>' + (u.comments || 0) + '</td><td>' + esc((u.created_at || '').slice(0, 10)) + '</td>'
+        + '<td><button class="mini" data-p="' + u.id + '" data-v="' + (u.public ? 0 : 1) + '">' + (u.public ? '已公开·点此关闭' : '仅自己·点此公开') + '</button></td>'
+        + '<td><button class="mini" data-e="' + u.id + '" data-v="' + (u.enabled ? 0 : 1) + '">' + (u.enabled ? '正常·点此停用' : '已停用·点此恢复') + '</button></td></tr>').join('') + '</table>')
+      : '<div class="hint">还没有人注册</div>';
+    document.querySelectorAll('#usTable [data-p]').forEach(b => {
+      b.onclick = async () => {
+        try { await api('/api/admin/users/' + b.dataset.p + '/public', json('POST', { on: Number(b.dataset.v) })); loadUsersAdmin(); }
+        catch (e) { $('usMsg').textContent = '操作失败：' + e.message; }
+      };
+    });
+    document.querySelectorAll('#usTable [data-e]').forEach(b => {
+      b.onclick = async () => {
+        try { await api('/api/admin/users/' + b.dataset.e + '/enable', json('POST', { on: Number(b.dataset.v) })); loadUsersAdmin(); }
+        catch (e) { $('usMsg').textContent = '操作失败：' + e.message; }
+      };
+    });
+  } catch (e) { $('usTable').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const r1 = document.getElementById('cmRefresh'); if (r1) r1.onclick = () => loadCommentsAdmin(1);
+  const r2 = document.getElementById('usRefresh'); if (r2) r2.onclick = () => loadUsersAdmin(1);
+});
+
 async function boot() {
   $('loginPanel').style.display = 'none';
   $('main').style.display = 'block';
   try {
-    await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts()]);
+    await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts(), loadCommentsAdmin(1), loadUsersAdmin(1)]);
     await loadDirs();
   } catch (e) { console.warn(e); }
 }

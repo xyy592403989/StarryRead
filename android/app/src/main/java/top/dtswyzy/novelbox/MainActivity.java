@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
     private static final String PREF = "novelbox";
     private static final String KEY_URL = "server_url";
     private static final String KEY_SKIP_VER = "skip_version";
-    private static final String DEFAULT_URL = "http://192.168.1.99:8090";
+    private static final String DEFAULT_URL = BuildConfig.PUBLIC_URL;
 
     private WebView web;
     private SharedPreferences sp;
