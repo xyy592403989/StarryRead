@@ -598,6 +598,10 @@ function openSheet(title, body) {
 }
 function setStore(k, v) { localStorage.setItem(k, v); if (k === 'novel:ttsEngine') ttsOptsCache = null; }
 
+function clientVer() {
+  try { if (window.AndroidTTS && window.AndroidTTS.appVersion) return String(window.AndroidTTS.appVersion() || '') || ''; } catch (e) { }
+  return '';
+}
 function needPwdChange() { return String(site.need_pwd_change || '') === '1'; }
 
 function openSettings(kind) {
@@ -693,10 +697,14 @@ function openSettings(kind) {
       '<div class="about-box"><div class="about-logo">番</div>'
       + '<div class="about-name">番茄书城</div>'
       + '<div class="about-ver" id="aboutVer">版本 --</div></div>'
-      + '<div class="about-txt">一个自建的中文小说阅读站：书城、书架、分页阅读、逐句听书、后台管理一应俱全，数据都在自己的 NAS 上。</div>');
+      + '<div class="about-txt">一个自建的中文小说阅读站：书城、书架、分页阅读、逐句听书、后台管理一应俱全，数据都在自己的 NAS 上。</div>'
+      + (clientVer() ? '<div class="set-list"><div class="set-row"><span>手机客户端</span><i class="val">' + clientVer() + '</i></div>'
+        + '<div class="set-row" id="ckUpd"><span>检查更新</span><i class="val">›</i></div></div>' : ''));
+    const ck = document.getElementById('ckUpd');
+    if (ck) ck.onclick = () => { try { window.AndroidTTS.checkUpdateNow(); } catch (e) { } };
     api('/api/app/version').then(v => {
       const el = document.getElementById('aboutVer');
-      if (el && v && v.version) el.textContent = '版本 ' + v.version;
+      if (el && v && v.version) el.textContent = '服务端 ' + v.version + (clientVer() ? ' · 客户端 ' + clientVer() : '');
     }).catch(() => { });
     const ver = document.getElementById('aboutVer');
     if (ver) {

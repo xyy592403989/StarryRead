@@ -181,6 +181,7 @@ public class MainActivity extends Activity {
         });
         web.setHapticFeedbackEnabled(false);
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
+        verifyPendingUpdate();
 
         initTts();
         sp.edit().remove(KEY_SKIP_VER).apply();
@@ -349,6 +350,7 @@ public class MainActivity extends Activity {
                         .show();
                 return;
             }
+            sp.edit().putString("pending_ver", ver).apply();
             Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
             Intent it = new Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
@@ -357,6 +359,34 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             toastNative("安装失败：" + e.getMessage());
         }
+    }
+
+    /** 装完回来核对版本：装上了就提示成功，没装上就告诉用户被系统拦了 */
+    private void verifyPendingUpdate() {
+        final String expect = sp.getString("pending_ver", "");
+        if (expect.isEmpty()) return;
+        sp.edit().remove("pending_ver").apply();
+        final String now = BuildConfig.VERSION_NAME;
+        final boolean ok = compareVersion(now, expect) >= 0;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (ok) {
+                toastNative("已更新到 " + now);
+                return;
+            }
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("上次更新没装上")
+                    .setMessage("系统拦住了安装，当前仍是 " + now + "，目标是 " + expect + "。\n"
+                            + "请允许「番茄书城」安装应用后重试；也可以直接用浏览器下载安装包手动装，同签名会直接覆盖，书架和账号都在。")
+                    .setPositiveButton("允许安装应用", (d, w) -> {
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Exception ignored) {
+                        }
+                    })
+                    .setNegativeButton("知道了", null)
+                    .show();
+        }, 1200);
     }
 
     private void toastNative(String msg) {
@@ -560,6 +590,19 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setRate(float rate) {
             MainActivity.this.setTtsRate(rate);
+        }
+
+        /** 客户端已安装的版本号，供「关于应用」显示，方便确认更新到底装上了没 */
+        @JavascriptInterface
+        public String appVersion() {
+            return BuildConfig.VERSION_NAME;
+        }
+
+        /** 网页端点「检查更新」时手动触发一次版本检查 */
+        @JavascriptInterface
+        public void checkUpdateNow() {
+            String base = sp.getString(KEY_URL, DEFAULT_URL);
+            MainActivity.this.runOnUiThread(() -> checkUpdate(base));
         }
 
         /** 供网页端「设置 → 服务器地址」读取当前地址 */

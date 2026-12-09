@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.6.19
+version=1.6.20
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.6.19：段评（每段可评论、互相可见）、目录弹层、外观字号、音色可选、从当前页开始听、榜单/书单/搜索联想/分享海报、注册限频；关于页精简
+changelog=1.6.20：修复应用内更新装不上时无提示；关于页显示服务端/客户端版本，可手动检查更新
