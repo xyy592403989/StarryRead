@@ -10,8 +10,8 @@ android {
         applicationId = "top.dtswyzy.novelbox"
         minSdk = 21
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.6.14"
+        versionCode = 15
+        versionName = "1.6.15"
     }
 
     signingConfigs {

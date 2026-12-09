@@ -422,7 +422,7 @@ def site_info():
     return settings_dict()
 
 
-APP_VERSION = "1.6.14"
+APP_VERSION = "1.6.15"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -932,6 +932,51 @@ def chapter_detail(chapter_id: int):
         book = c.execute("SELECT id, title, author FROM books WHERE id=?", (ch["book_id"],)).fetchone()
     return {"chapter": dict(ch), "book": dict(book) if book else None,
             "prev_id": prev["id"] if prev else None, "next_id": nxt["id"] if nxt else None}
+
+
+@app.get("/api/books/{book_id}/search")
+def book_search(book_id: int, q: str = "", limit: int = 40):
+    """全书搜索：章节标题 + 正文句子，可用于搜句子、章节、角色名。"""
+    kw = (q or "").strip()
+    if len(kw) < 1:
+        return {"q": kw, "total": 0, "items": []}
+    limit = min(50, max(1, limit))
+    like = "%" + kw + "%"
+    items = []
+    with db() as c:
+        chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,)).fetchall()
+    total = 0
+    for ch in chs:
+        text = ch["content"] or ""
+        title = ch["title"] or ""
+        hits = []
+        pos = text.find(kw)
+        while pos >= 0 and len(hits) < 3:
+            hits.append(text[max(0, pos - 18): pos + len(kw) + 22].replace("\n", " "))
+            pos = text.find(kw, pos + len(kw))
+        if kw in title:
+            hits.insert(0, "【标题】" + title)
+        if not hits:
+            continue
+        total += 1
+        for snip in hits:
+            if len(items) >= limit:
+                break
+            items.append({"chapter_id": ch["id"], "idx": ch["idx"], "title": title, "snippet": snip.strip()})
+        if len(items) >= limit:
+            break
+    return {"q": kw, "total": total, "items": items}
+
+
+@app.get("/api/books/{book_id}/full")
+def book_full(book_id: int):
+    """整本下载：返回全部章节正文，客户端可离线缓存。"""
+    with db() as c:
+        b = c.execute("SELECT id, title, author FROM books WHERE id=?", (book_id,)).fetchone()
+        if not b:
+            raise HTTPException(404, "书籍不存在")
+        chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,)).fetchall()
+    return {"book": dict(b), "chapters": [dict(x) for x in chs]}
 
 
 @app.get("/api/ads")

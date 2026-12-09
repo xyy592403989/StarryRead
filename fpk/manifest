@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.6.14
+version=1.6.15
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.6.14：书架里长按书籍可直接删除（弹窗确认）；「关于应用」去掉作者与服务端信息，只保留应用简介和客户端
+changelog=1.6.15：阅读页改版——点正文中间出现顶栏（返回/加入书架/下载/全书搜索/更多），底部为上一章-进度条-下一章和目录/夜间/设置/听书；更多菜单含封面、评分、书籍详情、添加书签、不感兴趣；新增整本离线下载与全书搜索接口

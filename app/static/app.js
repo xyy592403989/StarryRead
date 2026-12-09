@@ -132,6 +132,7 @@ const catBtn = () => `<a class="cat-btn" href="#/category">${SV.grid}分类</a>`
 const CHANNELS = ['推荐', '小说', '听书', '经典', '新书'];
 
 function headerHome(ch) {
+  header.style.display = "";
   header.innerHTML = `
     <div class="hd-row">${searchPill()}${catBtn()}</div>
     <nav class="channels">
@@ -140,6 +141,7 @@ function headerHome(ch) {
 }
 
 function headerShelf(tab) {
+  header.style.display = "";
   header.innerHTML = `
     <div class="sh-top">
       <div class="sh-tabs">
@@ -157,6 +159,7 @@ function headerShelf(tab) {
 }
 
 function headerMine() {
+  header.style.display = "";
   header.innerHTML = `
     <div class="me-top">
       <button class="hd-icon" onclick="toast('扫码功能暂未开放')">${SV.scan}</button>
@@ -167,6 +170,7 @@ function headerMine() {
 }
 
 function headerBack(title) {
+  header.style.display = "";
   header.innerHTML = `<div class="hd-row">
       <button class="hd-back" onclick="history.back()">‹</button>
       <div class="hd-title">${esc(title)}</div>
@@ -213,7 +217,7 @@ async function renderHome(ch) {
   }
   if (ch === '小说') {
     const d = await api('/api/books?size=40');
-    view.innerHTML = `<div class="feed">${(d.items || []).map(feedCard).join('') ||
+    view.innerHTML = `<div class="feed">${(d.items || []).filter(b => !isDisliked(b.id)).map(feedCard).join('') ||
       '<div class="empty"><b>书城还没上新</b>先在后台加几本书</div>'}</div>`;
     bindLongPress(view);
     return;
@@ -240,7 +244,7 @@ async function loadFeed() {
     // 期间发生过下拉刷新/切页 → 这一批结果作废，避免同一屏出现两批内容
     if (gen !== feedGen) return;
     feed.total = d.total || 0;
-    const list = d.items || [];
+    const list = (d.items || []).filter(b => !isDisliked(b.id));
     if (!list.length) {
       feed.done = true;
       if (more) more.textContent = '';
@@ -780,6 +784,12 @@ function setPlayUI() {
   if (b) b.textContent = tts.playing ? '⏹ 停止听书' : '▶ 听书';
   const fp = document.getElementById('rdFloatPlay');
   if (fp) fp.textContent = tts.playing ? '停' : '听';
+  const tbBtn = document.getElementById('rdTtsBtn');
+  if (tbBtn) {
+    const i = tbBtn.querySelector('i');
+    if (i) i.textContent = tts.playing ? '⏸' : '▶';
+    tbBtn.classList.toggle('on', !!tts.playing);
+  }
   const bar2 = document.getElementById('rdBar2');
   if (bar2) {
     const solo = tts.playing && !tts.follow;
@@ -1099,9 +1109,13 @@ function rdRenderPage() {
   if (info) info.textContent = (rd.page + 1) + ' / ' + rd.pages;
   const pno = document.getElementById('rdPageNo');
   if (pno) pno.textContent = (rd.page + 1) + ' / ' + rd.pages;
-  const prev = document.getElementById('rdPrev'), next = document.getElementById('rdNext');
-  if (prev) prev.style.opacity = (rd.page === 0 && !rd.prev) ? '.35' : '1';
-  if (next) next.style.opacity = (rd.page === rd.pages - 1 && !rd.next) ? '.35' : '1';
+  const slider = document.getElementById('rdSlider');
+  if (slider) { slider.max = String(Math.max(1, rd.pages - 1)); slider.value = String(rd.page); }
+  const pc = document.getElementById('rdPrevCh'), nc = document.getElementById('rdNextCh');
+  if (pc) pc.style.opacity = rd.prev ? '1' : '.35';
+  if (nc) nc.style.opacity = rd.next ? '1' : '.35';
+  const ttsBtn = document.getElementById('rdTtsBtn');
+  if (ttsBtn) ttsBtn.classList.toggle('on', !!tts.playing);
   if (rd.page === tts.page && tts.playing) rdHighlight(tts.idx); else rdHighlight(-1);
   setPlayUI();
 }
@@ -1121,10 +1135,22 @@ function rdTurn(delta) {
 function rdBind() {
   const wrap = document.getElementById('rdWrap');
   if (!wrap) return;
-  const prev = document.getElementById('rdPrev'), next = document.getElementById('rdNext'), play = document.getElementById('rdPlay');
-  if (prev) prev.onclick = () => rdTurn(-1);
-  if (next) next.onclick = () => rdTurn(1);
-  if (play) play.onclick = () => { if (tts.playing) stopTts(); else startTts(); };
+  const prevCh = document.getElementById('rdPrevCh'), nextCh = document.getElementById('rdNextCh');
+  if (prevCh) prevCh.onclick = () => { if (rd.prev) { const keep = tts.playing; stopTts(); rdAutoPlayNext = keep; rdPendingLast = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
+  if (nextCh) nextCh.onclick = () => { if (rd.next) { const keep = tts.playing; stopTts(); rdAutoPlayNext = keep; location.hash = '#/read/' + rd.next; } else toast('已是最后一章'); };
+  const ttsBtn = document.getElementById('rdTtsBtn');
+  if (ttsBtn) ttsBtn.onclick = () => { if (tts.playing) stopTts(); else startTts(); };
+  const slider = document.getElementById('rdSlider');
+  if (slider) slider.oninput = () => { rd.page = Math.min(rd.pages - 1, Math.max(0, Number(slider.value) || 0)); if (tts.playing) tts.follow = false; rdRenderPage(); };
+  const shelfBtn = document.getElementById('rdShelfBtn');
+  if (shelfBtn) shelfBtn.onclick = () => toggleReaderShelf();
+  const dlBtn = document.getElementById('rdDlBtn');
+  if (dlBtn) dlBtn.onclick = () => downloadBook(rd.book.id);
+  const searchBtn = document.getElementById('rdSearchBtn');
+  if (searchBtn) searchBtn.onclick = () => openBookSearch(rd.book.id);
+  const moreBtn = document.getElementById('rdMoreBtn');
+  if (moreBtn) moreBtn.onclick = () => openBookMore();
+  syncReaderShelf();
   const fromHere = document.getElementById('rdFromHere');
   if (fromHere) fromHere.onclick = listenFromHere;
   const fp = document.getElementById('rdFloatPlay');
@@ -1190,8 +1216,15 @@ async function startBattery() {
 async function renderRead(cid) {
   stopTts();
   headerBack('阅读');
+  header.style.display = 'none';
+  document.body.classList.add('reading');
   window.scrollTo(0, 0);
-  const d = await api('/api/chapters/' + cid);
+  let d;
+  try { d = await api('/api/chapters/' + cid); }
+  catch (e) {
+    d = offlineChapter(cid);
+    if (!d) { toast('网络不可用，且这本书还没有离线缓存'); history.back(); return; }
+  }
   const ch = d.chapter, b = d.book || {};
   setProgress(ch.book_id, ch.id);
   pushHistory(b, ch.title, ch.id);
@@ -1199,41 +1232,187 @@ async function renderRead(cid) {
     prev: d.prev_id || 0, next: d.next_id || 0, page: 0, pages: 1, sent: [], bookId: ch.book_id,
     paras: (ch.content || '').split(/\n+/).map(s => s.trim()).filter(Boolean)
   };
+  rd.book = { id: ch.book_id, title: b.title || '', author: b.author || '', cover: b.cover || '' };
+  rd.cid = ch.id; rd.ctitle = ch.title || '';
   tts.page = 0; tts.idx = 0; tts.follow = true;
   view.innerHTML = `
     <div class="reader2">
+      <div class="rd-top" id="rdTop">
+        <button class="rd-tb" onclick="history.back()" aria-label="返回">‹</button>
+        <button class="rd-tb rd-shelf" id="rdShelfBtn">加入书架</button>
+        <button class="rd-tb" id="rdDlBtn" aria-label="下载">⤓</button>
+        <button class="rd-tb" id="rdSearchBtn" aria-label="全书搜索">🔍</button>
+        <span class="rd-sp"></span>
+        <button class="rd-tb" id="rdMoreBtn" aria-label="更多">⋮</button>
+      </div>
       <h2>${esc(ch.title)}</h2>
       <div class="meta">${esc(b.title || '')}${b.author ? ' · ' + esc(b.author) : ''}</div>
       <div class="rd-wrap" id="rdWrap">
         <div class="rd-body" id="rdBody" style="font-size:${getFont()}px"></div>
         <div class="rd-float" id="rdFloat"><button id="rdFloatPlay">听</button><button id="rdFloatVoice">音色</button></div>
       </div>
-      <div class="rd-bar">
-        <button class="rd-nav" id="rdPrev">‹ 上一页</button>
-        <button class="rd-play" id="rdPlay">▶ 听书</button>
-        <button class="rd-nav" id="rdNext">下一页 ›</button>
+      <div class="rd-bottom" id="rdBottom">
+        <div class="rd-chap">
+          <button class="rd-ch" id="rdPrevCh">上一章</button>
+          <input class="rd-slider" id="rdSlider" type="range" min="0" max="0" value="0" step="1">
+          <button class="rd-ch" id="rdNextCh">下一章</button>
+        </div>
+        <div class="rd-acts">
+          <button onclick="go('#/book/${ch.book_id}')"><i>☰</i><span>目录</span></button>
+          <button onclick="toggleNight()"><i>☾</i><span>夜间</span></button>
+          <button onclick="openSettings('look')"><i>⚙</i><span>设置</span></button>
+          <button id="rdTtsBtn"><i>▶</i><span>听书</span></button>
+        </div>
       </div>
-      <div class="rd-bar2" id="rdBar2">
-        <span class="rd-prog" id="rdProg">原进度 1/1</span>
-        <button class="rd-mini" id="rdFromHere">从本页听</button>
-      </div>
-      <div class="reader-tools">
-        <button onclick="setFont(getFont()+1)">A⁺</button>
-        <button onclick="setFont(getFont()-1)">A⁻</button>
-        <button onclick="toggleNight()">🌙</button>
-        <button onclick="openVoiceSheet()">音色</button>
-      </div>
-      <div class="nav-btns">
-        ${rd.prev ? `<a class="btn ghost" href="#/read/${rd.prev}">上一章</a>` : '<span class="btn ghost" style="opacity:.4">上一章</span>'}
-        ${rd.next ? `<a class="btn" href="#/read/${rd.next}">下一章</a>` : '<span class="btn" style="opacity:.4">已是最后一章</span>'}
-      </div>
-      <div class="rd-back"><a href="#/book/${ch.book_id}">返回目录</a></div>
       <div class="rd-status"><span id="rdPageNo" class="pg">1 / 1</span><span id="rdBatt" class="bt">--</span></div>
     </div>`;
   rdLayout(false);
   rdBind();
   startBattery();
+  api('/api/books/' + ch.book_id).then(bd => {
+    const bk = bd.book || {};
+    rd.book.cover = bk.cover || rd.book.cover || '';
+    rd.book.author = rd.book.author || bk.author || '';
+    rd.chapterCount = bk.chapter_count || 0;
+    rd.bookStatus = bk.status || '连载';
+    syncReaderShelf();
+  }).catch(() => { });
   if (rdAutoPlayNext) { rdAutoPlayNext = false; setTimeout(() => startTts(0), 350); }
+}
+
+// ---------- 阅读页工具：书架 / 下载 / 全书搜索 / 更多 ----------
+function syncReaderShelf() {
+  const el = document.getElementById('rdShelfBtn');
+  if (!el || !rd.book) return;
+  el.textContent = inShelf(rd.book.id) ? '已在书架' : '加入书架';
+}
+function toggleReaderShelf() {
+  if (!rd.book) return;
+  const id = rd.book.id;
+  if (inShelf(id)) { removeShelf(id); toast('已移出书架'); }
+  else {
+    addShelf({ id: Number(id), title: rd.book.title || '', author: rd.book.author || '佚名', cover: rd.book.cover || '',
+      chapter_count: Number(rd.chapterCount || 0), status: rd.bookStatus || '连载' });
+    toast('已加入书架');
+  }
+  syncReaderShelf();
+}
+
+function offlineChapter(cid) {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || k.indexOf('novel:dl:') !== 0) continue;
+      let d;
+      try { d = JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { continue; }
+      const chs = d.chapters || [];
+      const idx = chs.findIndex(x => Number(x.id) === Number(cid));
+      if (idx < 0) continue;
+      const ch = chs[idx];
+      return {
+        chapter: { id: ch.id, idx: idx, title: ch.title, content: ch.content, book_id: d.bookId },
+        book: { id: d.bookId, title: d.title || '', author: d.author || '' },
+        prev_id: idx > 0 ? chs[idx - 1].id : null,
+        next_id: idx < chs.length - 1 ? chs[idx + 1].id : null
+      };
+    }
+  } catch (e) { }
+  return null;
+}
+
+async function downloadBook(bookId) {
+  if (!bookId) return;
+  toast('正在下载…');
+  try {
+    const d = await api('/api/books/' + bookId + '/full');
+    const data = {
+      t: Date.now(), bookId: Number(bookId), title: (d.book && d.book.title) || '',
+      author: (d.book && d.book.author) || '',
+      chapters: (d.chapters || []).map(x => ({ id: x.id, title: x.title, content: x.content }))
+    };
+    try { localStorage.setItem('novel:dl:' + bookId, JSON.stringify(data)); }
+    catch (err) { toast('本地空间不够，先删几本已下载的书'); return; }
+    toast('已下载，可离线阅读');
+  } catch (e) { toast('下载失败，检查网络'); }
+}
+
+function openBookSearch(bookId) {
+  const m = openSheet('全书搜索',
+    '<input class="set-in" id="bsQ" placeholder="搜句子、章节名、角色名">'
+    + '<button class="set-btn" id="bsGo">搜索</button>'
+    + '<div class="bs-res" id="bsRes"></div>');
+  const input = m.querySelector('#bsQ');
+  const box = m.querySelector('#bsRes');
+  const run = async () => {
+    const kw = input.value.trim();
+    if (!kw) { box.innerHTML = '<div class="set-note">输入关键词，比如一句话、章节名或人物名</div>'; return; }
+    box.innerHTML = '<div class="set-note">搜索中…</div>';
+    try {
+      const d = await api('/api/books/' + bookId + '/search?q=' + encodeURIComponent(kw));
+      const items = d.items || [];
+      if (!items.length) { box.innerHTML = '<div class="set-note">没有找到「' + esc(kw) + '」</div>'; return; }
+      box.innerHTML = '<div class="set-note">共 ' + (d.total || 0) + ' 章匹配</div>'
+        + items.map(it => '<button class="bs-item" data-cid="' + it.chapter_id + '"><b>' + esc(it.title || '')
+          + '</b><span>' + esc(it.snippet || '').replace(new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), '<em>' + esc(kw) + '</em>') + '</span></button>').join('');
+      box.querySelectorAll('.bs-item').forEach(btn => {
+        btn.onclick = () => { closeSheet(); location.hash = '#/read/' + btn.getAttribute('data-cid'); };
+      });
+    } catch (e) { box.innerHTML = '<div class="set-note">搜索失败，稍后再试</div>'; }
+  };
+  m.querySelector('#bsGo').onclick = run;
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
+  run();
+}
+
+function getRate(id) { return Number(localStorage.getItem('novel:rate:' + id) || 0); }
+function setRate(id, v) { localStorage.setItem('novel:rate:' + id, String(v)); }
+
+function addBookmark() {
+  if (!rd.book) return;
+  const key = 'novel:bm:' + rd.book.id;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { list = []; }
+  list = list.filter(x => Number(x.cid) !== Number(rd.cid));
+  list.unshift({ cid: rd.cid, title: rd.ctitle, page: rd.page, t: Date.now() });
+  localStorage.setItem(key, JSON.stringify(list.slice(0, 50)));
+  toast('已添加书签');
+}
+
+function dislikeBook(id) {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('novel:dislike') || '[]'); } catch (e) { list = []; }
+  if (!list.includes(Number(id))) list.push(Number(id));
+  localStorage.setItem('novel:dislike', JSON.stringify(list.slice(-200)));
+}
+function isDisliked(id) {
+  try { return JSON.parse(localStorage.getItem('novel:dislike') || '[]').includes(Number(id)); } catch (e) { return false; }
+}
+
+function openBookMore() {
+  if (!rd.book) return;
+  const b = rd.book, id = b.id;
+  const rate = getRate(id);
+  const stars = [1, 2, 3, 4, 5].map(n => '<button class="star' + (n <= rate ? ' on' : '') + '" data-r="' + n + '">★</button>').join('');
+  const m = openSheet('书籍信息',
+    '<div class="bm-head"><div class="bm-cover">' + (b.cover ? '<img src="' + esc(b.cover) + '" alt="">' : '<span class="ph">' + esc((b.title || '').slice(0, 4)) + '</span>')
+    + '</div><div class="bm-meta"><b>' + esc(b.title || '') + '</b><span>' + esc(b.author || '佚名') + '</span>'
+    + '<div class="bm-stars" id="bmStars">' + stars + '</div></div></div>'
+    + '<div class="set-list">'
+    + '<button class="set-row" id="bmDetail"><span>书籍详情</span><i class="val">›</i></button>'
+    + '<button class="set-row" id="bmMark"><span>添加书签</span><i class="val">›</i></button>'
+    + '<button class="set-row" id="bmDislike"><span>不感兴趣</span><i class="val">›</i></button>'
+    + '</div>');
+  m.querySelectorAll('.star').forEach(st => {
+    st.onclick = () => {
+      const v = Number(st.getAttribute('data-r'));
+      setRate(id, v);
+      m.querySelectorAll('.star').forEach(x => x.classList.toggle('on', Number(x.getAttribute('data-r')) <= v));
+      toast('已评分 ' + v + ' 星');
+    };
+  });
+  m.querySelector('#bmDetail').onclick = () => { closeSheet(); location.hash = '#/book/' + id; };
+  m.querySelector('#bmMark').onclick = () => { addBookmark(); closeSheet(); };
+  m.querySelector('#bmDislike').onclick = () => { dislikeBook(id); closeSheet(); toast('已减少此类推荐'); location.hash = '#/'; };
 }
 
 async function openBookLast(bookId) {
@@ -1303,6 +1482,7 @@ async function route() {
   const path = hash.replace(/^#\//, '');
   const parts = path.split('?')[0].split('/');
   const q = new URLSearchParams(path.split('?')[1] || '').get('q') || '';
+  document.body.classList.remove('reading');
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.remove('active'));
   view.innerHTML = '';
   try {
