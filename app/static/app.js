@@ -683,6 +683,8 @@ function applyRate(rate) {
 
 
 function ttsMode() {
+  const cfg0 = ttsCfg();
+  if (cfg0.engine === 'edge' || cfg0.engine === 'local' || cfg0.engine === 'baidu') return 'server';
   try {
     if (window.AndroidTTS) {
       if (window.AndroidTTS.available && window.AndroidTTS.available()) return 'android';
@@ -860,7 +862,7 @@ function listenFromHere() {
   speakCurrent();
 }
 
-function openVoiceSheet() {
+async function openVoiceSheet() {
   let sheet = document.getElementById('rdSheet');
   if (!sheet) {
     sheet = document.createElement('div');
@@ -872,20 +874,62 @@ function openVoiceSheet() {
     document.body.appendChild(sheet);
     document.getElementById('rdSheetClose').onclick = () => { sheet.classList.remove('on'); };
   }
+
+  const opt = await ttsOptions();
+  const cfg = ttsCfg();
+  const edgeVoices = (opt.edge && opt.edge.voices) || [];
+  const models = (opt.local && opt.local.models) || [];
+  const curEdge = cfg.voice || (edgeVoices[0] && edgeVoices[0].id) || '';
+  const rows = [];
+
+  if (edgeVoices.length) {
+    rows.push('<div class="vh">在线音色 · Edge<small>' + (opt.edge.available ? '音质自然，需联网' : '服务器未装 edge-tts，将自动回落到在线合成') + '</small></div>');
+    edgeVoices.forEach(v => {
+      const on = cfg.engine === 'edge' && v.id === curEdge;
+      rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="edge" data-v="' + esc(v.id) + '"><b>' + esc(v.name) + '</b><span>在线合成</span></button>');
+    });
+  }
+  if (models.length) {
+    rows.push('<div class="vh">本地离线模型<small>不占网络，读得更快</small></div>');
+    models.forEach(n => {
+      const on = cfg.engine === 'local' && cfg.model === n;
+      rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="local" data-v="' + esc(n) + '"><b>' + esc(n.replace(/\.onnx$/i, '')) + '</b><span>本地模型</span></button>');
+    });
+  }
+  const sys = ttsMode() === 'android' ? voiceList() : [];
+  if (sys.length) {
+    rows.push('<div class="vh">系统音色<small>手机自带的离线语音</small></div>');
+    sys.forEach(v => {
+      const on = cfg.engine === 'auto' && v.n === tts.voice;
+      rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="android" data-v="' + esc(v.n) + '"><b>' + esc(v.n) + '</b><span>' + esc(v.l || '') + '</span></button>');
+    });
+  }
   const list = document.getElementById('rdVoiceList');
-  const vs = voiceList();
-  list.innerHTML = vs.length
-    ? vs.map(v => `<button class="vrow${v.n === tts.voice ? ' sel' : ''}" data-n="${esc(v.n)}"><b>${esc(v.n)}</b><span>${esc(v.l || '')}</span></button>`).join('')
-    : '<div class="empty">没找到中文音色，请先在系统设置里安装中文语音包</div>';
+  list.innerHTML = rows.length ? rows.join('') : '<div class="empty">没找到可用音色，请先用手机系统安装中文语音包</div>';
   list.querySelectorAll('.vrow').forEach(b => {
     b.onclick = () => {
-      tts.voice = b.getAttribute('data-n');
-      if (tts.mode === 'android' && window.AndroidTTS && window.AndroidTTS.setVoice) {
-        try { window.AndroidTTS.setVoice(tts.voice); } catch (e) { }
+      const kind = b.getAttribute('data-kind'), val = b.getAttribute('data-v');
+      if (kind === 'edge') {
+        setStore('novel:ttsEdgeVoice', val);
+        setStore('novel:ttsEngine', 'edge');
+      } else if (kind === 'local') {
+        setStore('novel:ttsModel', val);
+        setStore('novel:ttsEngine', 'local');
+      } else {
+        tts.voice = val;
+        setStore('novel:ttsEngine', 'auto');
+        if (window.AndroidTTS && window.AndroidTTS.setVoice) {
+          try { window.AndroidTTS.setVoice(val); } catch (e) { }
+        }
       }
       list.querySelectorAll('.vrow').forEach(x => x.classList.remove('sel'));
       b.classList.add('sel');
       toast('已切换音色');
+      if (tts.playing) {
+        tts.mode = ttsMode();
+        if (tts.mode === 'server' && ttsAudio) { try { ttsAudio.pause(); } catch (e) { } }
+        speakCurrent();
+      }
     };
   });
 
@@ -1010,9 +1054,10 @@ function rdBind() {
   if (fv) fv.onclick = e => { e.stopPropagation(); openVoiceSheet(); };
 
   const toggleFloat = () => {
+    const page = document.querySelector('.reader2');
     const box = document.getElementById('rdFloat');
-    if (!box) return;
-    box.style.display = box.style.display === 'flex' ? 'none' : 'flex';
+    const on = page ? page.classList.toggle('imm') : false;
+    if (box) box.style.display = on ? 'flex' : 'none';
     setPlayUI();
   };
 

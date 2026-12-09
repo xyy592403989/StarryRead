@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.6.12
+version=1.6.13
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.6.12：手机端新增「外观」（跟随系统/浅色/深色/水墨屏）、「用户管理」修改登录密码、「语音配置」（本地离线引擎可选模型库 / EDGE 在线语音）、「关于应用」（简介+作者）；设置里可直接修改服务器地址（外网反代 https 可用）；听书语速 0.5×–3× 保留
+changelog=1.6.13：阅读页点击正文中间可隐藏底部听书/工具栏（沉浸阅读）；音色面板新增 Edge 在线音色（9 种中文男女声）与本地模型库，语音引擎/音色可在听书面板直接切换
