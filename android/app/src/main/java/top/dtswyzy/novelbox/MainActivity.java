@@ -191,13 +191,14 @@ public class MainActivity extends Activity {
         initTts();
         sp.edit().remove(KEY_SKIP_VER).apply();
 
-        String url = sp.getString(KEY_URL, null);
+        // 首次安装直接用 APK 里写死的默认地址，不再让用户确认；想换地址可在「设置 → 服务器地址」改
+        String url = sp.getString(KEY_URL, "");
         if (url == null || url.isEmpty()) {
-            showServerDialog();
-        } else {
-            web.loadUrl(url);
-            checkUpdate(url);
+            url = DEFAULT_URL;
+            sp.edit().putString(KEY_URL, url).apply();
         }
+        web.loadUrl(url);
+        checkUpdate(url);
     }
 
     // ---------- 版本检查 ----------
