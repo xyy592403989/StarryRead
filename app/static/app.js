@@ -194,7 +194,7 @@ const coverBlock = (b, cls) => b.cover
   : `<span class="${cls || 'ph'}">${esc((b.title || '').slice(0, 6))}</span>`;
 
 const feedCard = b => `
-  <a class="fc" href="#/book/${b.id}">
+  <a class="fc" href="#/book/${b.id}" data-bid="${b.id}" data-bt="${esc(b.title)}" data-ba="${esc(b.author || '')}" data-bc="${esc(b.cover || '')}" data-bcc="${b.chapter_count || 0}" data-bs="${esc(b.status || '')}">
     <div class="fc-cover">${coverBlock(b)}<span class="fc-score">${score(b)}分</span></div>
     <div class="fc-body">
       <div class="fc-title">${esc(b.title)}</div>
@@ -215,6 +215,7 @@ async function renderHome(ch) {
     const d = await api('/api/books?size=40');
     view.innerHTML = `<div class="feed">${(d.items || []).map(feedCard).join('') ||
       '<div class="empty"><b>书城还没上新</b>先在后台加几本书</div>'}</div>`;
+    bindLongPress(view);
     return;
   }
   resetFeed();
@@ -250,7 +251,7 @@ async function loadFeed() {
       return;
     }
     const box = document.getElementById('feed');
-    if (box && box.isConnected) box.insertAdjacentHTML('beforeend', list.map(feedCard).join(''));
+    if (box && box.isConnected) { box.insertAdjacentHTML('beforeend', list.map(feedCard).join('')); bindLongPress(box); }
     feed.shown = feed.shown.concat(list.map(b => b.id));
     if (hotText === '搜书名、作者或关键词') {
       hotText = '搜《' + String(list[0].title || '').slice(0, 12) + '》';
@@ -381,13 +382,54 @@ async function loadBigCards() {
     const items = d.items || [];
     if (!items.length) return;
     box.innerHTML = `<div class="expand"><span class="ln"></span><b>为你推荐</b><span class="ln"></span></div>
-      <div class="big-grid">${items.map(b => `<a class="big-card" href="#/book/${b.id}">
+      <div class="big-grid">${items.map(b => `<a class="big-card" href="#/book/${b.id}" data-bid="${b.id}" data-bt="${esc(b.title)}" data-ba="${esc(b.author || '')}" data-bc="${esc(b.cover || '')}" data-bcc="${b.chapter_count || 0}" data-bs="${esc(b.status || '')}">
         <div class="cv">${b.cover ? `<img src="${esc(b.cover)}" alt="">` : `<span class="ph">${esc((b.title || '').slice(0, 6))}</span>`}<span class="hot">爆款</span></div>
         <div class="t">${esc(b.title)}</div>
         <div class="d">${esc(b.intro || '暂无简介')}</div>
       </a>`).join('')}</div>`;
+    bindLongPress(box);
   } catch (e) { }
 }
+
+// 长按书籍卡片 → 加入书架
+let lpUntil = 0;
+function longPressAdd(el) {
+  const d = el.dataset || {};
+  if (!d.bid) return;
+  addShelf({ id: Number(d.bid), title: d.bt || '', author: d.ba || '佚名', cover: d.bc || '',
+    chapter_count: Number(d.bcc || 0), status: d.bs || '连载' });
+  lpUntil = Date.now() + 900;
+  try { if (navigator.vibrate) navigator.vibrate(35); } catch (e) { }
+  toast('已加入书架');
+}
+function bindLongPress(root) {
+  const scope = root || document;
+  if (!scope.querySelectorAll) return;
+  scope.querySelectorAll('.big-card, .fc').forEach(el => {
+    if (el.dataset.lpBound) return;
+    el.dataset.lpBound = '1';
+    let tm = 0;
+    const on = () => { tm = setTimeout(() => { tm = 0; longPressAdd(el); }, 480); };
+    const off = () => { if (tm) { clearTimeout(tm); tm = 0; } };
+    el.addEventListener('touchstart', on, { passive: true });
+    el.addEventListener('touchmove', off, { passive: true });
+    el.addEventListener('touchend', off);
+    el.addEventListener('touchcancel', off);
+    el.addEventListener('mousedown', on);
+    el.addEventListener('mouseup', off);
+    el.addEventListener('mouseleave', off);
+    el.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      if (Date.now() > lpUntil) longPressAdd(el);
+    });
+  });
+}
+document.addEventListener('click', e => {
+  if (Date.now() < lpUntil) {
+    const hit = e.target && e.target.closest ? e.target.closest('.big-card, .fc') : null;
+    if (hit) { e.preventDefault(); e.stopPropagation(); }
+  }
+}, true);
 
 // ---------- 设置面板：外观 / 用户管理 / 语音配置 / 关于应用 ----------
 const isAndroid = () => { try { return !!window.AndroidTTS; } catch (e) { return false; } };
@@ -602,7 +644,7 @@ async function renderMine() {
   try {
     const d = await api('/api/recommend?size=8&seed=' + rnd());
     const box = document.getElementById('mineFeed');
-    if (box) box.innerHTML = (d.items || []).map(feedCard).join('');
+    if (box) { box.innerHTML = (d.items || []).map(feedCard).join(''); bindLongPress(box); }
   } catch (e) { }
 }
 

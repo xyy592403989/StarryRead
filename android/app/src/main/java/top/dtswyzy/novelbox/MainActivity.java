@@ -167,15 +167,11 @@ public class MainActivity extends Activity {
             }
         });
 
+        web.setLongClickable(false);
+        web.setHapticFeedbackEnabled(false);
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
 
         initTts();
-
-        // 长按 WebView 弹出服务器地址设置
-        web.setOnLongClickListener(v -> {
-            showServerDialog();
-            return true;
-        });
 
         String url = sp.getString(KEY_URL, null);
         if (url == null || url.isEmpty()) {
