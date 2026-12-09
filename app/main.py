@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -679,28 +679,34 @@ def notes_text():
 
 @app.get("/api/app/version")
 def app_version():
-    """手机 APK 启动时查版本：apk_url 站内直下，notes 为本次更新说明。"""
-    apk, apk_ver = latest_apk()
+    """手机 APK 启动时查版本：永远给「当前版本对应」的安装包，绝不返回旧包。"""
     cfg = settings_dict()
+    name = f"FanQieShuCheng-{APP_VERSION}-release.apk"
+    local = APK_DIR / name
+    has_local = local.exists() and local.stat().st_size > 10000
     return {"version": APP_VERSION, "apk_page": APK_PAGE,
             "min_supported": cfg.get("min_version") or "1.0.0",
-            "apk_version": apk_ver or APP_VERSION,
-            "apk_url": ("/api/app/apk/" + apk.name) if apk else (APK_DL % (APP_VERSION, APP_VERSION)),
-            "apk_size": apk.stat().st_size if apk else 0,
+            "apk_version": APP_VERSION,
+            "apk_url": "/api/app/apk/" + name,
+            "apk_size": local.stat().st_size if has_local else 0,
             "notes": notes_text()[:600],
             "force": 1 if cfg.get("force_update") == "1" else 0}
 
 
 @app.get("/api/app/apk/{name}")
 def app_apk(name: str):
-    """站内直出 APK，手机应用内下载后直接拉起安装器。"""
+    """站内直出 APK；本地没有这个版本时重定向到 GitHub Release 的同名包，避免下到旧版。"""
     if not re.match(r"^FanQieShuCheng-[0-9.]+-release\.apk$", name):
         raise HTTPException(404, "文件不存在")
     p = APK_DIR / name
-    if not p.exists():
-        raise HTTPException(404, "文件不存在")
-    return FileResponse(str(p), media_type="application/vnd.android.package-archive",
-                        filename=name, headers={"Cache-Control": "no-store"})
+    if p.exists() and p.stat().st_size > 10000:
+        return FileResponse(str(p), media_type="application/vnd.android.package-archive",
+                            filename=name, headers={"Cache-Control": "no-store"})
+    m = re.search(r"FanQieShuCheng-([0-9.]+)-release\.apk$", name)
+    ver = m.group(1) if m else APP_VERSION
+    mirror = (settings_dict().get("apk_mirror") or "").strip()
+    target = mirror or (APK_DL % (ver, ver))
+    return RedirectResponse(target, status_code=302)
 
 
 TTS_DIR = UPLOAD_DIR / "_tts"

@@ -340,6 +340,20 @@ public class MainActivity extends Activity {
             String a = mine.signatures != null && mine.signatures.length > 0 ? mine.signatures[0].toCharsString() : "";
             String b = other != null && other.signatures != null && other.signatures.length > 0
                     ? other.signatures[0].toCharsString() : "";
+            String otherVer = other == null ? "" : String.valueOf(other.versionName);
+            if (!otherVer.isEmpty() && compareVersion(otherVer, ver) < 0) {
+                new AlertDialog.Builder(this)
+                        .setTitle("安装包版本不对")
+                        .setMessage("下载到的安装包是 " + otherVer + "，比要更新的 " + ver + " 旧，没有继续安装。\n"
+                                + "点「重新下载」再试一次；还是不对就用浏览器打开发布页手动装。")
+                        .setPositiveButton("重新下载", (d, w) -> {
+                            String base = sp.getString(KEY_URL, DEFAULT_URL);
+                            checkUpdate(base);
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+                return;
+            }
             if (b.isEmpty() || !a.equals(b)) {
                 new AlertDialog.Builder(this)
                         .setTitle("手机里是旧签名版本，需卸载一次")
