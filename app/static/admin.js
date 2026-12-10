@@ -352,11 +352,15 @@ async function loadBooks() {
       <td>${esc(b.title)}</td><td>${esc(b.author || '-')}</td>
       <td>${esc(catName(b.category_id))}</td><td>${b.chapter_count}</td>
       <td>
-        <button class="mini" onclick='editBook(${JSON.stringify(JSON.stringify(b))})'>编辑</button>
+        <button class="mini" data-ed="${b.id}">编辑</button>
         <button class="mini" data-st="${b.id}">数据</button>
         <button class="mini" onclick="delBook(${b.id})">删除</button>
       </td></tr>`).join('')}</table>` : '<div class="hint">还没有书</div>';
   document.querySelectorAll('#booksTable [data-st]').forEach(b => b.onclick = () => showBookStats(Number(b.dataset.st)));
+  document.querySelectorAll('#booksTable [data-ed]').forEach(btn => btn.onclick = () => {
+    const b = d.items.find(x => Number(x.id) === Number(btn.dataset.ed));
+    if (b) editBook(b);
+  });
   const pick = () => [...document.querySelectorAll('.bkck:checked')].map(x => Number(x.value));
   const bst = async (body) => {
     try { const r = await api('/api/admin/books/batch-status', json('POST', body)); alert('已处理 ' + r.count + ' 本'); loadBooks(); }
@@ -389,13 +393,6 @@ async function loadBooks() {
   };
 }
 
-async function showBookStats(id) {
-  try {
-    const d = await api('/api/admin/books/' + id + '/stats');
-    alert('《' + d.book.title + '》\n章节：' + d.chapters + '\n在读人数：' + d.readers +
-      '\n评论：' + d.comments + '\n累计阅读：' + d.read_minutes + ' 分钟\n读完率：' + d.finish_rate + '%');
-  } catch (e) { alert('查询失败：' + e.message); }
-}
 
 function editBook(raw) {
   const b = typeof raw === 'string' ? JSON.parse(raw) : raw;

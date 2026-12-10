@@ -212,6 +212,8 @@ CREATE TABLE IF NOT EXISTS chapter_reads(
     day TEXT DEFAULT '',
     PRIMARY KEY(chapter_id, device)
 );
+CREATE INDEX IF NOT EXISTS ix_chreads_book ON chapter_reads(book_id);
+CREATE INDEX IF NOT EXISTS ix_chreads_ch ON chapter_reads(chapter_id);
 CREATE TABLE IF NOT EXISTS settings(
     key TEXT PRIMARY KEY,
     value TEXT DEFAULT ''
@@ -295,6 +297,8 @@ CREATE TABLE IF NOT EXISTS read_time(
     seconds INTEGER DEFAULT 0,
     UNIQUE(device, book_id, day)
 );
+CREATE INDEX IF NOT EXISTS ix_time_book_day ON read_time(book_id, day);
+CREATE INDEX IF NOT EXISTS ix_time_day ON read_time(day);
 CREATE TABLE IF NOT EXISTS chapter_notes(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     device TEXT DEFAULT '',
@@ -863,7 +867,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.13.0"
+APP_VERSION = "1.13.1"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
