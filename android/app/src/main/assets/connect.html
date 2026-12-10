@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#050506">
-<title>星空书城 · 连接飞牛</title>
+<title>星空书城 · 连接</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;background:#050506;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
@@ -42,8 +42,8 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
 <div class="card">
   <img class="logo" src="icon.png" alt="">
   <h1 class="name">星空书城</h1>
-  <p class="sub">填 IP / 域名 / FN ID，不用写 https://</p>
-  <input class="input" id="server" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="IP / 域名 / FN ID / FN Connect 地址">
+  <p class="sub">局域网直连，或反向代理域名</p>
+  <input class="input" id="server" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="例如 192.168.1.99:8090 或 https://books.你的域名">
   <button class="btn" id="go">连接进入</button>
   <button class="scan-link" id="scan">发现局域网内服务器</button>
   <div class="found" id="found"></div>
@@ -60,11 +60,7 @@ function candidateBases(v){
   if (/^http:\/\//i.test(v)) return [v];
   const host = v.split('/')[0].split(':')[0];
   if (isLocalHost(host)) return ['http://' + v];
-  // 只填 FN ID（如 xiaoxin-nas）时，飞牛会自动补 .fnos.net / .5ddd.com 域名
-  if (host.indexOf('.') < 0 && v.indexOf(':') < 0) {
-    return ['https://' + v + '.fnos.net', 'https://' + v + '.5ddd.com', 'https://' + v];
-  }
-  // 域名/反代先试 https，再试 http；不用用户自己判断
+  // 反向代理域名先试 https，再试 http；不用用户自己判断
   return ['https://' + v, 'http://' + v];
 }
 function probeBase(base){

@@ -1130,7 +1130,7 @@ public class MainActivity extends Activity {
         sb.append("1. 不在同一局域网时，192.168.x.x 这类地址外网访问不到；\n");
         sb.append("2. 反向代理域名/端口没通，或域名解析失败；\n");
         sb.append("3. NAS 上的「星空书城」应用没启动；\n");
-        sb.append("4. 飞牛 FN Connect 隧道没开，或地址只填了 FN ID、没填完整 https:// 地址。\n\n");
+        sb.append("4. 反向代理的目标没指向书城的 8090 端口。\n\n");
         sb.append("可以点「修改服务器地址」重填，或点「进入离线书库」先看已下载的书。");
         errText.setText(sb.toString());
         errText.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);

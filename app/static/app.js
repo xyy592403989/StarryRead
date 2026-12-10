@@ -3063,153 +3063,6 @@ window.shelfAllOn = shelfAllOn;
 
 // ---------- 账号：注册 / 登录 / 我的书库 / 评论 ----------
 const UTOK_KEY = 'user:token';
-const FN_SKIP_KEY = 'novel:guest';
-
-function nativeBridge() {
-  const a = window.UiNative, b = window.UiNative2;
-  if (a && typeof a.connect === 'function') return a;
-  if (b && typeof b.connect === 'function') return b;
-  return a || b || null;
-}
-function nativeHas(name) {
-  return [window.UiNative, window.UiNative2].some(x => x && typeof x[name] === 'function');
-}
-function nativeCall(name, ...args) {
-  const list = [window.UiNative, window.UiNative2].filter(x => x && typeof x[name] === 'function');
-  if (!list.length) return false;
-  list[0][name](...args);
-  return true;
-}
-
-function fnServerName() {
-  try { if (nativeHas('getServer')) { const v = nativeCall ? [window.UiNative, window.UiNative2].filter(x => x && typeof x.getServer === 'function')[0].getServer() : ''; return (v || '').replace(/^https?:\/\//, ''); } } catch (e) { }
-  return location.host;
-}
-
-function fnCloseGate() {
-  const el = document.getElementById('fnGate');
-  if (el) el.remove();
-}
-
-function fnGateError(msg) {
-  const el = document.getElementById('fnErr');
-  if (el) { el.style.color = '#ff7b8d'; el.textContent = msg || ''; el.style.display = msg ? 'block' : 'none'; }
-}
-function fnGateInfo(msg) {
-  const el = document.getElementById('fnErr');
-  if (el) { el.style.color = '#7bd88f'; el.textContent = msg || ''; el.style.display = msg ? 'block' : 'none'; }
-}
-
-function openFnosLogin(prefillUser) {
-  if (document.getElementById('fnGate')) return;
-  const mask = document.createElement('div');
-  mask.id = 'fnGate';
-  mask.className = 'fn-mask';
-  mask.innerHTML = '<div class="fn-card">'
-    + '<button class="fn-close" id="fnClose" aria-label="关闭">×</button>'
-    + '<div class="fn-logo">星</div>'
-    + '<div class="fn-name">星空书城</div>'
-    + '<div class="fn-sub">用飞牛账号登录</div>'
-    + '<div class="fn-server"><span>服务器</span><input id="fnSrv" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(fnServerName()) + '">'
-    + '<button id="fnSwitch">切换</button></div>'
-    + '<input class="fn-input" id="fnUser" placeholder="飞牛账号 / 用户名" autocomplete="username" value="' + esc(prefillUser || '') + '">'
-    + '<input class="fn-input" id="fnPwd" type="password" placeholder="飞牛密码" autocomplete="current-password">'
-    + '<button class="fn-btn" id="fnGo">登录</button>'
-    + '<button class="fn-discover" id="fnDiscover">发现局域网内服务器</button>'
-    + '<div class="fn-found" id="fnFound"></div>'
-    + '<div class="fn-err" id="fnErr"></div>'
-    + '</div>';
-  document.body.appendChild(mask);
-  const sw = document.getElementById('fnSwitch');
-  const srv = document.getElementById('fnSrv');
-  const changeServer = () => {
-    let raw = (srv.value || '').trim().replace(/\/+$/, '');
-    if (!raw) return fnGateError('请填写服务器地址');
-    if (!/^https?:\/\//i.test(raw)) raw = (location.protocol === 'https:' ? 'https://' : 'http://') + raw;
-    try {
-      if (nativeHas('connect')) { nativeCall('connect', raw, '', '', false); return; }
-    } catch (e) { }
-    location.href = raw;
-  };
-  if (sw) sw.onclick = changeServer;
-  if (srv) srv.addEventListener('keydown', e => { if (e.key === 'Enter') changeServer(); });
-
-  const disc = document.getElementById('fnDiscover');
-  const found = document.getElementById('fnFound');
-  if (disc && !nativeHas('discoverServers')) disc.style.display = 'none';
-  let discDone = false;
-  const stopDisc = () => { discDone = true; if (disc) { disc.disabled = false; disc.textContent = '发现局域网内服务器'; } };
-  window.__onDiscovery = list => {
-    stopDisc();
-    if (!found) return;
-    list = Array.isArray(list) ? list : [];
-    if (!list.length) {
-      found.style.display = 'block';
-      found.innerHTML = '<div class="fn-found-tip">没搜到。确认手机和 NAS 在同一 Wi-Fi，且星空书城已启用；也可以手动填地址。</div>';
-      return;
-    }
-    found.style.display = 'block';
-    found.innerHTML = list.map(x => '<button data-dh="' + esc(x.host || '') + '" data-dp="' + esc(String(x.port || 8090)) + '">'
-      + '<b>' + esc(x.name || '星空书城') + '</b><span>' + esc((x.host || '') + ':' + (x.port || 8090)) + '</span></button>').join('');
-    found.querySelectorAll('[data-dh]').forEach(b => b.onclick = () => {
-      if (srv) srv.value = b.getAttribute('data-dh') + ':' + b.getAttribute('data-dp');
-    });
-  };
-  if (disc) disc.onclick = () => {
-    if (!nativeHas('discoverServers')) {
-      return;
-    }
-    discDone = false; fnGateError('');
-    disc.disabled = true; disc.textContent = '正在搜索…';
-    if (found) { found.style.display = 'none'; found.innerHTML = ''; }
-    try { window.UiNative.discoverServers(); } catch (e) { stopDisc(); fnGateError('搜索失败：' + e); }
-    setTimeout(() => { if (!discDone) { stopDisc(); if (found) { found.style.display='block'; found.innerHTML='<div class="fn-found-tip">搜索超时，请手动填地址。</div>'; } } }, 5000);
-  };
-  document.getElementById('fnGo').onclick = async () => {
-    const u = (document.getElementById('fnUser').value || '').trim();
-    const p = (document.getElementById('fnPwd').value || '');
-    if (!u || !p) return fnGateError('飞牛账号和密码都要填');
-    const btn = document.getElementById('fnGo');
-    btn.disabled = true; btn.textContent = '正在连接飞牛…'; fnGateError('');
-    try {
-      const d = await fnosLoginSubmit(u, p);
-      fnCloseGate();
-      try { localStorage.removeItem(FN_SKIP_KEY); } catch (e) { }
-      toast(d && d.admin ? '飞牛管理员登录成功，已获得站长权限' : '飞牛账号登录成功');
-      route();
-    } catch (e) {
-      fnGateError(e.message || '登录失败');
-    } finally {
-      btn.disabled = false; btn.textContent = '登录';
-    }
-  };
-  document.getElementById('fnPwd').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('fnGo').click(); });
-  document.getElementById('fnClose').onclick = () => { try { localStorage.setItem(FN_SKIP_KEY, '1'); } catch (e) { } fnCloseGate(); };
-}
-
-async function fnosLoginSubmit(u, p) {
-  const r = await fetch('/api/fnos/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device': getDevice() },
-    body: JSON.stringify({ username: u, password: p })
-  });
-  let d = {};
-  try { d = await r.json(); } catch (e) { }
-  if (!r.ok) throw new Error(d.detail || (r.status === 401 ? '飞牛账号或密码不对' : '飞牛登录失败'));
-  try { localStorage.setItem(UTOK_KEY, d.token); } catch (e) { }
-  try {
-    if (d.admin_token) {
-      localStorage.setItem('novel:admin', d.admin_token);
-      localStorage.setItem('novel:adminRole', 'owner');
-    } else {
-      localStorage.removeItem('novel:admin');
-      localStorage.removeItem('novel:adminRole');
-    }
-  } catch (e) { }
-  uInfo = null;
-  await loadUser(true);
-  try { shelfCloudPull(true); } catch (e) { }
-  return d;
-}
 function uTok() { try { return localStorage.getItem(UTOK_KEY) || ''; } catch (e) { return ''; } }
 let uInfo = null, uPromise = null;
 const avatarChar = () => ((uInfo && uInfo.user && uInfo.user.nickname) || '星').slice(0, 1);
@@ -3243,7 +3096,6 @@ function openAuth(mode, regRole) {
       + '<button class="set-chip' + (rr === 'reader' ? ' on' : '') + '" data-r="reader">读者注册</button>'
       + '<button class="set-chip' + (rr === 'author' ? ' on' : '') + '" data-r="author">作者注册</button>'
       + '</div>' : '')
-    + (!isReg && site.fnos_login !== '0' ? '<button class="fn-entry" id="auFn">用飞牛 fnOS 账号登录</button>' : '')
     + '<input class="set-in" id="auUser" placeholder="用户名（2-20 位，中文/字母/数字）" autocomplete="username">'
     + '<input class="set-in" id="auNick" placeholder="昵称（注册用，可留空）" style="display:' + (isReg ? '' : 'none') + '">'
     + '<input class="set-in" id="auPwd" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">'
@@ -3256,8 +3108,6 @@ function openAuth(mode, regRole) {
     c.onclick = () => { const r2 = c.getAttribute('data-r'); closeSheet(); openAuth('reg', r2); };
   });
   document.getElementById('auGo').onclick = () => doAuth(tab, rr);
-  const fnEntry = document.getElementById('auFn');
-  if (fnEntry) fnEntry.onclick = () => { closeSheet(); openFnosLogin(); };
 }
 
 async function doAuth(mode, role) {
@@ -3831,7 +3681,6 @@ function renderOfflineShelf() {
 
 window.renderMyBooks = renderMyBooks;
 window.openAuth = openAuth;
-window.openFnosLogin = openFnosLogin;
 window.openUserCenter = openUserCenter;
 window.openBookComments = openBookComments;
 window.openBookForm = openBookForm;
@@ -3860,19 +3709,6 @@ window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
   setInterval(() => { if (localStorage.getItem('novel:nightAuto') === '1') applyTheme(); }, 60000);
   try { site = await api('/api/site'); } catch (e) { }
   if (site.site_name) document.title = site.site_name;
-
-  // APK 连接页传过来的飞牛账号（只在内存里交接一次，不写 localStorage）
-  let fnTicket = null;
-  try {
-    if (nativeHas('takeLoginTicket')) {
-      const raw = nativeCall ? [window.UiNative, window.UiNative2].filter(x => x && typeof x.takeLoginTicket === 'function')[0].takeLoginTicket() : '';
-      if (raw) fnTicket = JSON.parse(raw);
-    }
-  } catch (e) { }
-  if (fnTicket && fnTicket.user && fnTicket.password) {
-    try { await fnosLoginSubmit(fnTicket.user, fnTicket.password); }
-    catch (e) { openFnosLogin(fnTicket.user); fnGateError(e.message || '飞牛账号登录失败'); }
-  }
 
   window.addEventListener('hashchange', route);
   await route();

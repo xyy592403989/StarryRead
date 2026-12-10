@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.6
+version=1.19.7
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.6：地址栏不用写 https://；只填 IP、域名、FN ID 都行，自动补 FN 域名并探测 http/https。
+changelog=1.19.7：手机连接只保留局域网 IP / 反向代理域名；移除 FN Connect、FN ID 和飞牛账号登录；应用中心图标直接打开书城前台。

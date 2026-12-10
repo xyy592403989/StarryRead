@@ -7,13 +7,13 @@
 | 形态 | 产物 | 怎么用 |
 |---|---|---|
 | Docker | `Dockerfile` + `docker-compose.yml` | 飞牛 Docker 项目 / 命令行 `docker compose up -d` |
-| 飞牛应用 | `dist/novelsite-1.19.2.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
+| 飞牛应用 | `dist/novelsite-1.19.7.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
 | 安卓 | `android/` 工程 → APK | GitHub Actions 自动出包，或 Android Studio 打开直接编译 |
 
 ## 一、功能
 
 - 阅读端：首页轮播广告、分类、热门/最近更新、书籍详情、目录、阅读页（字号调节、夜间模式、阅读进度记忆）、搜索、整本下载/我的下载
-- 连接：手机 App 可自动搜索局域网内的星空书城，也可手填飞牛 FN Connect 或反向代理域名
+- 连接：手机 App 可自动搜索局域网内的星空书城，也可手填局域网 IP 或反向代理域名
 - 后台 `/admin`：书籍 CRUD、章节单章添加、整本粘贴按「第X章」自动切分导入、分类管理、封面/广告图片上传、广告位管理、站点名称与公告
 - 广告位：`home_banner` 首页轮播、`feed` 首页信息流、`reader_bottom` 阅读页底部
 - 数据：SQLite + 上传图片都在 `/data`（Docker 是命名卷 `novelsite-data`，FPK 同样挂在容器 `/data`）
@@ -32,18 +32,18 @@ docker compose up -d --build
 ## 三、飞牛 FPK 安装
 
 ```bash
-python scripts/build_fpk.py     # 生成 dist/novelsite-1.19.2.fpk
+python scripts/build_fpk.py     # 生成 dist/novelsite-1.19.7.fpk
 ```
 
 本机没有官方 `fnpack` 时，脚本按 FPK 目录规范打 tar.gz 并命名 `.fpk`，用于结构自检；正式安装包建议在 Linux 上装 fnpack 后重新打包。
 
-安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-1.19.2.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。
+安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-1.19.7.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。
 
 FPK 使用飞牛原生 Python 运行，安装 `python312` 依赖，不依赖 Docker。
 
 ## 四、安卓 APK
 
-`android/` 是一个 WebView 壳：首次启动进入「连接飞牛」页，自己填局域网 IP 或反代域名（不再内置固定地址）；可以同时填飞牛账号，进站后自动用 fnOS 账号登录。
+`android/` 是一个 WebView 壳：首次启动进入「连接」页，自己填局域网 IP 或反向代理域名（不再内置固定地址），不要求飞牛账号密码；书架/收藏到「我的」注册登录。
 
 - GitHub Actions：推送后自动编译，产物在 Actions 的 `novelbox-apk` artifact；打 `v*` tag 会自动发 Release
 - 本地编译：Android Studio 打开 `android/` 目录，或 `cd android && gradle assembleRelease`
