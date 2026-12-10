@@ -1,5 +1,5 @@
 """番茄风格小说站 · 单容器后端
-FastAPI + SQLite，自带后台管理（书籍/章节/分类/广告/图片上传/站点设置）
+FastAPI + SQLite，自带后台管理（书籍/章节/分类/图片上传/站点设置）
 """
 import asyncio
 import base64
