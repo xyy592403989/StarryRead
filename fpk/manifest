@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.16.9
+version=1.17.0
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.16.9：视频广告播完不自动关闭，必须手动点右上角关闭；关闭后提示观看进度/免广告30分钟；后台无广告素材时阅读页底部仍显示免广告入口。
+changelog=1.17.0：视频广告看完手动关闭；看3个免30分钟、看10个免至次日6点；多个广告按权重随机播放；无广告素材时隐藏底部免广告入口。

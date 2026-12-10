@@ -1764,15 +1764,43 @@ function rdShowAd(ad, cfg) {
     }
   });
 }
+function rdNext6(hour) {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(Math.min(23, Math.max(0, Number(hour) || 0)), 0, 0, 0);
+  return d.getTime();
+}
+function rdPickAd(items, avoidId) {
+  let list = (items || []).filter(x => x && x.image);
+  if (list.length > 1 && avoidId != null) list = list.filter(x => String(x.id) !== String(avoidId));
+  if (!list.length) return null;
+  let total = 0;
+  list.forEach(x => { total += Math.max(1, Number(x.weight) || 1); });
+  let r = Math.random() * total;
+  for (const x of list) {
+    r -= Math.max(1, Number(x.weight) || 1);
+    if (r < 0) return x;
+  }
+  return list[list.length - 1];
+}
 function rdAdDone(cfg) {
   const s = rdAdSt();
   s.watches = Number(s.watches || 0) + 1;
+  s.longWatches = Number(s.longWatches || 0) + 1;
   const need = Math.max(1, Number(cfg.free_after) || 3);
-  if (s.watches >= need) {
+  const longNeed = Math.max(2, Number(cfg.long_after) || 10);
+  const longHour = Math.min(23, Math.max(0, Number(cfg.long_hour) || 0));
+  if (s.longWatches >= longNeed) {
+    s.freeUntil = rdNext6(longHour);
+    s.watches = 0;
+    s.longWatches = 0;
+    rdAdSt(s);
+    toast('已免广告至明天早上 ' + longHour + ':00');
+  } else if (s.watches >= need) {
     s.freeUntil = Date.now() + Math.max(1, Number(cfg.free_minutes) || 30) * 60000;
     s.watches = 0;
     rdAdSt(s);
-    toast('已免广告 ' + (cfg.free_minutes || 30) + ' 分钟');
+    toast('已免广告 ' + (cfg.free_minutes || 30) + ' 分钟；累计 ' + s.longWatches + '/' + longNeed + ' 个，可免至明天早上 ' + longHour + ':00');
   } else {
     rdAdSt(s);
     toast('已看完 ' + s.watches + '/' + need + ' 个视频，再看 ' + (need - s.watches) + ' 个可免 ' + (cfg.free_minutes || 30) + ' 分钟广告');
@@ -1787,8 +1815,9 @@ function rdAdBeforeTurn(done) {
   st.turns = Number(st.turns || 0) + 1;
   if (st.turns < cfg.every) { rdAdSt(st); return done(); }
   st.turns = 0;
-  const ad = cfg.items[(Number(st.idx || 0)) % cfg.items.length];
-  st.idx = Number(st.idx || 0) + 1;
+  const ad = rdPickAd(cfg.items, st.lastAd);
+  if (!ad) return done();
+  st.lastAd = ad.id;
   rdAdSt(st);
   rdAdBusy = true;
   rdShowAd(ad, cfg).then(() => {
@@ -1800,29 +1829,27 @@ function initReaderAdEntry() {
   const btn = document.getElementById('rdAdFree');
   if (!btn) return;
   rdAdLoad().then(cfg => {
-    if (!cfg.enabled) { btn.style.display = 'none'; return; }
     const items = cfg.items || [];
+    if (!cfg.enabled || !items.length) { btn.style.display = 'none'; return; }
     const st = rdAdSt(), left = Math.ceil((Number(st.freeUntil || 0) - Date.now()) / 60000);
     const need = Math.max(1, Number(cfg.free_after) || 3);
+    const longNeed = Math.max(2, Number(cfg.long_after) || 10);
     btn.style.display = 'block';
     const watched = Number(st.watches || 0);
-    btn.textContent = left > 0 ? ('广告已免 ' + left + ' 分钟 ›')
-      : (items.length ? ('看视频免' + (cfg.free_minutes || 30) + '分钟广告' + (watched ? '（' + watched + '/' + need + '）' : '') + ' ›')
-        : ('免广告' + (cfg.free_minutes || 30) + '分钟 ›'));
+    const longWatched = Number(st.longWatches || 0);
+    btn.textContent = left > 0 ? (left > 90 ? ('广告已免至明天早上 ' + (cfg.long_hour || 0) + ':00 ›') : ('广告已免 ' + left + ' 分钟 ›'))
+      : ('看视频免' + (cfg.free_minutes || 30) + '分钟广告' + (watched ? '（' + watched + '/' + need + '）' : '') + ' ›');
+    btn.title = '累计看 ' + longNeed + ' 个广告可免至明天早上 ' + (cfg.long_hour || 0) + ':00，当前 ' + longWatched + '/' + longNeed;
     btn.onclick = async () => {
       if (rdAdBusy) return;
-      if (!items.length) {
-        const s = rdAdSt();
-        s.freeUntil = Date.now() + (Number(cfg.free_minutes) || 30) * 60000;
-        s.watches = 0;
-        rdAdSt(s);
-        toast('当前没有广告素材，已为你免广告 ' + (cfg.free_minutes || 30) + ' 分钟');
-        initReaderAdEntry();
-        return;
-      }
       rdAdBusy = true;
       try {
-        const ad = items.find(x => rdAdIsVideo(x)) || items[0];
+        const videos = items.filter(x => rdAdIsVideo(x));
+        const st = rdAdSt();
+        const ad = rdPickAd(videos.length ? videos : items, st.lastAd);
+        if (!ad) return;
+        st.lastAd = ad.id;
+        rdAdSt(st);
         await rdShowAd(ad, cfg);
         rdAdDone(cfg);
       } finally { rdAdBusy = false; }

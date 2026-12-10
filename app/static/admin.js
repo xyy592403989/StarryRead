@@ -1147,7 +1147,7 @@ function adFormReset() {
   $('adPos').value = 'reader_interstitial';
   $('adKind').value = 'image';
   $('adTitle').value = ''; $('adUrl').value = ''; $('adLink').value = '';
-  $('adSec').value = '5'; $('adSkip').value = '5'; $('adSort').value = '0';
+  $('adSec').value = '5'; $('adSkip').value = '5'; $('adSort').value = '0'; $('adWeight').value = '1';
   $('adOn').checked = true;
   $('adAdd').textContent = '添加广告';
   $('adCancel').style.display = 'none';
@@ -1163,6 +1163,7 @@ function adFormEdit(ad) {
   $('adSec').value = String(ad.seconds || 5);
   $('adSkip').value = String(ad.skip_after || 5);
   $('adSort').value = String(ad.sort || 0);
+  $('adWeight').value = String(ad.weight || 1);
   $('adOn').checked = Number(ad.enabled) ? true : false;
   $('adAdd').textContent = '保存修改';
   $('adCancel').style.display = 'inline-block';
@@ -1180,6 +1181,8 @@ function initAds() {
           ad_inter_every: String(Math.max(1, Number($('adEvery').value) || 6)),
           ad_free_after: String(Math.max(1, Number($('adFreeAfter').value) || 3)),
           ad_free_minutes: String(Math.max(1, Number($('adFreeMinutes').value) || 30)),
+          ad_long_after: String(Math.max(2, Number($('adLongAfter').value) || 10)),
+          ad_long_hour: String(Math.min(23, Math.max(0, Number($('adLongHour').value) || 0))),
         } }));
         $('adCfgMsg').textContent = '已保存';
       } catch (e) { $('adCfgMsg').textContent = '保存失败：' + e.message; }
@@ -1211,6 +1214,7 @@ function initAds() {
         seconds: Math.max(1, Number($('adSec').value) || 5),
         skip_after: Math.max(0, Number($('adSkip').value) || 0),
         sort: Number($('adSort').value) || 0,
+        weight: Math.max(1, Number($('adWeight').value) || 1),
         enabled: $('adOn').checked ? 1 : 0,
       };
       try {
@@ -1249,7 +1253,7 @@ function initAds() {
           await api('/api/admin/ads/' + id, json('PUT', {
             position: ad.position || 'reader_interstitial', title: ad.title || '', image: ad.image || '',
             link: ad.link || '', sort: Number(ad.sort || 0), enabled: ad.enabled ? 0 : 1,
-            media_type: ad.media_type || 'image', seconds: Number(ad.seconds || 5), skip_after: Number(ad.skip_after || 5),
+            media_type: ad.media_type || 'image', seconds: Number(ad.seconds || 5), skip_after: Number(ad.skip_after || 5), weight: Math.max(1, Number(ad.weight || 1)),
           }));
           loadAdList();
         } catch (err) { alert(err.message); }
@@ -1267,6 +1271,8 @@ async function loadAdCfg() {
     $('adEvery').value = v.ad_inter_every || 6;
     $('adFreeAfter').value = v.ad_free_after || 3;
     $('adFreeMinutes').value = v.ad_free_minutes || 30;
+    $('adLongAfter').value = v.ad_long_after || 10;
+    $('adLongHour').value = v.ad_long_hour != null ? v.ad_long_hour : 6;
   } catch (e) { }
 }
 async function loadAdList() {
@@ -1275,13 +1281,14 @@ async function loadAdList() {
     if (!__ads.length) { $('adList').innerHTML = '<div class="hint">还没有广告素材</div>'; return; }
     const posName = { reader_interstitial: '阅读页插屏', home_banner: '首页 banner', feed: '列表流', reader_bottom: '阅读页底部' };
     $('adList').innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:13px">'
-      + '<thead><tr style="text-align:left;color:#888"><th style="padding:6px">位置</th><th>类型</th><th>标题</th><th>素材</th><th>秒数/跳过</th><th>状态</th><th>操作</th></tr></thead><tbody>'
+      + '<thead><tr style="text-align:left;color:#888"><th style="padding:6px">位置</th><th>类型</th><th>标题</th><th>素材</th><th>秒数/跳过</th><th>权重</th><th>状态</th><th>操作</th></tr></thead><tbody>'
       + __ads.map(ad => '<tr style="border-top:1px solid #eee">'
         + '<td style="padding:7px">' + esc(posName[ad.position] || ad.position) + '</td>'
         + '<td>' + ((ad.media_type || 'image') === 'video' ? '视频' : '图片') + '</td>'
         + '<td>' + esc(ad.title || '') + '</td>'
         + '<td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(ad.image || '') + '</td>'
         + '<td>' + Number(ad.seconds || 5) + 's / ' + Number(ad.skip_after || 0) + 's</td>'
+        + '<td>' + Math.max(1, Number(ad.weight || 1)) + '</td>'
         + '<td>' + (Number(ad.enabled) ? '<span style="color:#12a150">启用</span>' : '<span style="color:#999">停用</span>') + '</td>'
         + '<td><button class="mini" data-ad-act="edit" data-ad-id="' + ad.id + '">编辑</button> '
         + '<button class="mini" data-ad-act="toggle" data-ad-id="' + ad.id + '">' + (Number(ad.enabled) ? '停用' : '启用') + '</button> '

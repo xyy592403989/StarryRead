@@ -357,6 +357,8 @@ DEFAULT_SETTINGS = {
     "ad_inter_every": "6",
     "ad_free_after": "3",
     "ad_free_minutes": "30",
+    "ad_long_after": "10",
+    "ad_long_hour": "6",
 }
 
 
@@ -914,7 +916,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.16.9"
+APP_VERSION = "1.17.0"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -1751,13 +1753,15 @@ def ads_interstitial():
     """阅读页插屏广告配置：图片/视频、倒计时、看几次免多久。"""
     cfg = settings_dict()
     with db() as c:
-        items = rows(c, "SELECT id,title,image,link,media_type,seconds,skip_after FROM ads "
+        items = rows(c, "SELECT id,title,image,link,media_type,seconds,skip_after,weight FROM ads "
                         "WHERE position='reader_interstitial' AND enabled=1 ORDER BY sort, id")
     return {
         "enabled": cfg.get("ad_inter_enabled", "0") == "1",
         "every": max(1, int(cfg.get("ad_inter_every", "6") or 6)),
         "free_after": max(1, int(cfg.get("ad_free_after", "3") or 3)),
         "free_minutes": max(1, int(cfg.get("ad_free_minutes", "30") or 30)),
+        "long_after": max(2, int(cfg.get("ad_long_after", "10") or 10)),
+        "long_hour": min(23, max(0, int(cfg.get("ad_long_hour", "6") or 6))),
         "items": items,
     }
 
@@ -2025,6 +2029,7 @@ class AdIn(BaseModel):
     media_type: str = "image"
     seconds: int = 5
     skip_after: int = 5
+    weight: int = 1
 
 
 @app.get("/api/admin/ads")
@@ -2038,9 +2043,9 @@ def admin_ads(x_admin_token: str = Header(default="")):
 def admin_ad_add(body: AdIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     with db() as c:
-        cur = c.execute("INSERT INTO ads(position,title,image,link,sort,enabled,media_type,seconds,skip_after) VALUES(?,?,?,?,?,?,?,?,?)",
+        cur = c.execute("INSERT INTO ads(position,title,image,link,sort,enabled,media_type,seconds,skip_after,weight) VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (body.position, body.title, body.image, body.link, body.sort, body.enabled,
-                         body.media_type, body.seconds, body.skip_after))
+                         body.media_type, body.seconds, body.skip_after, body.weight))
     return {"id": cur.lastrowid}
 
 
@@ -2048,9 +2053,9 @@ def admin_ad_add(body: AdIn, x_admin_token: str = Header(default="")):
 def admin_ad_update(ad_id: int, body: AdIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     with db() as c:
-        c.execute("UPDATE ads SET position=?,title=?,image=?,link=?,sort=?,enabled=?,media_type=?,seconds=?,skip_after=? WHERE id=?",
+        c.execute("UPDATE ads SET position=?,title=?,image=?,link=?,sort=?,enabled=?,media_type=?,seconds=?,skip_after=?,weight=? WHERE id=?",
                   (body.position, body.title, body.image, body.link, body.sort, body.enabled,
-                   body.media_type, body.seconds, body.skip_after, ad_id))
+                   body.media_type, body.seconds, body.skip_after, body.weight, ad_id))
     return {"ok": True}
 
 
