@@ -42,8 +42,8 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
 <div class="card">
   <img class="logo" src="icon.png" alt="">
   <h1 class="name">星空书城</h1>
-  <p class="sub">连接你的飞牛 NAS</p>
-  <input class="input" id="server" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="局域网 IP / 反向代理域名 / FN Connect 地址">
+  <p class="sub">填 IP / 域名 / FN ID，不用写 https://</p>
+  <input class="input" id="server" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="IP / 域名 / FN ID / FN Connect 地址">
   <button class="btn" id="go">连接进入</button>
   <button class="scan-link" id="scan">发现局域网内服务器</button>
   <div class="found" id="found"></div>
@@ -51,14 +51,38 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
 </div>
 <script>
 const $ = id => document.getElementById(id);
-function normalizeServer(v){
+function isLocalHost(host){
+  return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /^\d+(?:\.\d+){3}$/.test(host);
+}
+function candidateBases(v){
   v = (v || '').trim().replace(/\/+$/,'');
-  if (/^https:\/\//i.test(v)) return v;
-  if (/^http:\/\//i.test(v)) return v;
-  // 局域网 IP 默认 http；域名/FN Connect 默认 https
+  if (/^https:\/\//i.test(v)) return [v];
+  if (/^http:\/\//i.test(v)) return [v];
   const host = v.split('/')[0].split(':')[0];
-  const local = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /^\d+(\.\d+){3}$/.test(host);
-  return (local ? 'http://' : 'https://') + v;
+  if (isLocalHost(host)) return ['http://' + v];
+  // 只填 FN ID（如 xiaoxin-nas）时，飞牛会自动补 .fnos.net / .5ddd.com 域名
+  if (host.indexOf('.') < 0 && v.indexOf(':') < 0) {
+    return ['https://' + v + '.fnos.net', 'https://' + v + '.5ddd.com', 'https://' + v];
+  }
+  // 域名/反代先试 https，再试 http；不用用户自己判断
+  return ['https://' + v, 'http://' + v];
+}
+function probeBase(base){
+  return new Promise(resolve => {
+    let done = false;
+    const ctrl = window.AbortController ? new AbortController() : null;
+    const timer = setTimeout(() => { if (done) return; done = true; try { ctrl && ctrl.abort(); } catch(e){} resolve(false); }, 2200);
+    const opt = { mode: 'no-cors', cache: 'no-store' };
+    if (ctrl) opt.signal = ctrl.signal;
+    fetch(base + '/api/site', opt).then(() => { if (done) return; done = true; clearTimeout(timer); resolve(true); })
+      .catch(() => { if (done) return; done = true; clearTimeout(timer); resolve(false); });
+  });
+}
+async function resolveBase(v){
+  const list = candidateBases(v);
+  if (list.length === 1) return list[0];
+  for (const b of list) { if (await probeBase(b)) return b; }
+  return list[0];
 }
 function showErr(msg){ const e=$('err'); e.style.color='#ff7b8d'; e.textContent=msg||''; e.style.display=msg?'block':'none'; }
 function bridge(){
@@ -115,16 +139,17 @@ if ($('scan')) $('scan').addEventListener('click', () => {
   try { bridgeCall('discoverServers'); } catch(e) { scanDone=true; btn.disabled=false; btn.textContent='发现局域网内服务器'; showErr('搜索失败：'+e); }
   setTimeout(() => { if (!scanDone) { scanDone=true; btn.disabled=false; btn.textContent='发现局域网内服务器'; const box=$('found'); box.style.display='block'; box.innerHTML='<div class="tip">搜索超时，请手动填地址。</div>'; } }, 5000);
 });
-$('go').addEventListener('click', () => {
+$('go').addEventListener('click', async () => {
   const host = ($('server').value || '').trim();
   if (!host) return showErr('请填写服务器地址');
-  const base = normalizeServer(host);
-  if (!/^https?:\/\/[^\s\/]+(?::\d+)?$/i.test(base)) return showErr('地址格式不对，例如 192.168.1.99:8090 或 https://你的域名');
+  const btn = $('go');
+  btn.disabled = true; btn.textContent = '连接中…';
+  const base = await resolveBase(host);
+  if (!/^https?:\/\/[^\s\/]+(?::\d+)?$/i.test(base)) { btn.disabled=false; btn.textContent='连接进入'; return showErr('地址格式不对，例如 192.168.1.99:8090 或 你的域名'); }
   showErr('');
   try {
     if (bridgeHas('connect')) {
       bridgeCall('connect', base, '', '', false);
-      // 给原生 800ms；如果页面还停在这里，说明原生没接住，直接走网页加载
       setTimeout(() => { if (document.visibilityState === 'visible' && location.href.indexOf('connect.html') >= 0) location.href = base; }, 800);
       return;
     }
