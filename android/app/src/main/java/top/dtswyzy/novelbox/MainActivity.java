@@ -116,6 +116,16 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private boolean isSameOrigin(String url) {
+        String base = sp == null ? "" : sp.getString(KEY_URL, "");
+        if (url == null || base == null || base.isEmpty()) return false;
+        try {
+            Uri a = Uri.parse(url), b = Uri.parse(base);
+            return a.getHost() != null && a.getHost().equalsIgnoreCase(b.getHost())
+                    && a.getPort() == b.getPort();
+        } catch (Exception ignored) { return false; }
+    }
+
     private boolean isAllowedWebUrl(String url) {
         if (url == null || url.isEmpty()) return false;
         String u = url.trim();
@@ -301,9 +311,10 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 try {
                     String url = request == null || request.getUrl() == null ? "" : request.getUrl().toString();
-                    if (url.startsWith("http://") && !isPrivateHost(Uri.parse(url).getHost())) {
+                    if (url.startsWith("http://") && !isPrivateHost(Uri.parse(url).getHost())
+                            && !isSameOrigin(url)) {
                         return new WebResourceResponse("text/plain", "utf-8",
-                                new ByteArrayInputStream("只允许局域网 HTTP，公网请使用 HTTPS".getBytes("UTF-8")));
+                                new ByteArrayInputStream("只允许局域网 HTTP 或用户配置的服务器地址；公网资源请使用 HTTPS".getBytes("UTF-8")));
                     }
                 } catch (Exception ignored) { }
                 return null;
