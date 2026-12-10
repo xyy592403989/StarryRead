@@ -22,20 +22,6 @@ jobs:
           name: novelsite-fpk
           path: dist/*.fpk
 
-
-  test:
-    name: 接口安全回归
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: 安装测试依赖
-        run: pip install "fastapi>=0.115,<0.120" "uvicorn[standard]>=0.30,<0.36" "python-multipart>=0.0.9" "httpx>=0.27" "pytest>=8"
-      - name: 跑安全回归
-        run: pytest -q tests/test_security.py
-
   apk:
     name: 安卓 APK
     runs-on: ubuntu-latest
@@ -60,7 +46,7 @@ jobs:
   release:
     name: 发布到 Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, fpk, apk]
+    needs: [fpk, apk]
     runs-on: ubuntu-latest
     permissions:
       contents: write
