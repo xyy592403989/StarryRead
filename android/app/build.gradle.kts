@@ -2,6 +2,12 @@ plugins {
     id("com.android.application")
 }
 
+val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: ""
+val keystoreFile = if (keystorePath.isNotBlank()) file(keystorePath) else file("release.p12")
+val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+val keystoreAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "starryread"
+val keystoreKeyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: keystorePassword
+
 android {
     namespace = "top.dtswyzy.novelbox"
     compileSdk = 34
@@ -10,8 +16,8 @@ android {
         applicationId = "top.dtswyzy.novelbox"
         minSdk = 21
         targetSdk = 34
-        versionCode = 118
-        versionName = "1.19.9"
+        versionCode = 119
+        versionName = "1.19.10"
         // 首次安装不再内置服务器地址，由用户在连接页填写
         val publicUrl = (project.findProperty("PUBLIC_URL") as String?) ?: ""
         buildConfigField("String", "PUBLIC_URL", "\"$publicUrl\"")
@@ -19,12 +25,13 @@ android {
 
     signingConfigs {
         create("official") {
-            // 固定签名证书（随仓库一起提交），保证每次构建签名一致，可直接覆盖升级
-            storeFile = file("starryread.p12")
-            storeType = "PKCS12"
-            storePassword = "Fanqie2026Store"
-            keyAlias = "fanqie"
-            keyPassword = "Fanqie2026Store"
+            if (keystoreFile.exists()) {
+                storeFile = keystoreFile
+                storeType = "PKCS12"
+                storePassword = keystorePassword
+                keyAlias = keystoreAlias
+                keyPassword = keystoreKeyPassword
+            }
         }
     }
 
@@ -35,7 +42,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("official")
+            // CI 注入了正式证书就用 official；当前仓库不再提交私钥，未注入时退回 debug 签名保证能出包
+            signingConfig = if (keystoreFile.exists() && keystorePassword.isNotBlank())
+                signingConfigs.getByName("official") else signingConfigs.getByName("debug")
         }
     }
 

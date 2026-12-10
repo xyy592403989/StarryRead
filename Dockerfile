@@ -4,6 +4,11 @@ WORKDIR /app
 
 COPY app/ /app/
 
+# 备份加密/恢复依赖 openssl CLI；slim 基础镜像不保证自带
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN pip install --no-cache-dir \
     "fastapi>=0.115,<0.120" \
     "uvicorn[standard]>=0.30,<0.36" \

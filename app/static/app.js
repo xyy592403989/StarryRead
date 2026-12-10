@@ -842,21 +842,21 @@ function openSettings(kind) {
     const m = openSheet('用户管理',
       '<div class="set-hd-sub">修改登录密码</div>'
       + '<input class="set-in" id="pwOld" type="password" placeholder="原密码（默认 admin）">'
-      + '<input class="set-in" id="pwNew" type="password" placeholder="新密码（至少 4 位）">'
+      + '<input class="set-in" id="pwNew" type="password" placeholder="新密码（至少 8 位）">'
       + '<input class="set-in" id="pwNew2" type="password" placeholder="再输一次新密码">'
       + '<button class="set-btn" id="pwSave">保存新密码</button>'
       + '<div class="set-note">密码用于网页端和手机端登录后台（/admin）。'
-      + (needPwdChange() ? '<b class="set-warn">当前还是默认密码 admin，客户拿到域名就能进后台，请先改掉。</b>' : '') + '</div>');
+      + (needPwdChange() ? '<b class="set-warn">当前后台密码过弱或仍是默认密码，客户拿到域名就能进后台，请先改掉。</b>' : '') + '</div>');
     document.getElementById('pwSave').onclick = async () => {
       const o = document.getElementById('pwOld').value.trim();
       const n1 = document.getElementById('pwNew').value.trim();
       const n2 = document.getElementById('pwNew2').value.trim();
       if (!o || !n1) return toast('请填写原密码和新密码');
-      if (n1.length < 4) return toast('新密码至少 4 位');
+      if (n1.length < 8) return toast('新密码至少 8 位');
       if (n1 !== n2) return toast('两次输入的新密码不一致');
       try {
-        const r = await api('/api/password', { method: 'POST', body: JSON.stringify({ old: o, new: n1 }) });
-        if (r.token) { try { localStorage.setItem('admin:token', r.token); } catch (e) { } }
+        const r = await api('/api/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old: o, new: n1 }) });
+        if (r.token) { try { localStorage.setItem('novel:admin', r.token); } catch (e) { } }
         closeSheet();
         toast('密码已修改，下次用新密码登录');
       } catch (e) { toast(e.detail || e.message || '修改失败，请检查原密码'); }
@@ -2918,7 +2918,7 @@ function openAuth(mode, regRole) {
       + '</div>' : '')
     + '<input class="set-in" id="auUser" placeholder="用户名（2-20 位，中文/字母/数字）" autocomplete="username">'
     + '<input class="set-in" id="auNick" placeholder="昵称（注册用，可留空）" style="display:' + (isReg ? '' : 'none') + '">'
-    + '<input class="set-in" id="auPwd" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">'
+    + '<input class="set-in" id="auPwd" type="password" placeholder="密码（至少 8 位）" autocomplete="current-password">'
     + '<button class="set-btn" id="auGo">' + (isReg ? (rr === 'author' ? '注册作者账号' : '注册读者账号') : '登录') + '</button>'
     + '<div class="set-note">' + (isReg ? (rr === 'author' ? '作者账号登录后会多出「我的书库」，可以上传书籍和章节；书籍需站长审核后才会公开。' : '读者账号只能看书、评论，不显示上传入口。') : '登录入口共用；登录后按账号身份显示功能，作者才会出现「我的书库」。') + '</div>');
   m.querySelectorAll('#auTabs .set-chip').forEach(c => {

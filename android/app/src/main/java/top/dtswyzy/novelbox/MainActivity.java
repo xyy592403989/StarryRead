@@ -25,6 +25,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebView;
@@ -42,6 +43,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -71,6 +73,9 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private UiBridge uiBridge;
+    private TtsBridge ttsBridge;
+    private OfflineBridge offlineBridge;
+    private boolean bridgesAttached = false;
     private SharedPreferences sp;
 
     // 连不上服务器时的兜底界面，避免外网打开白屏
@@ -93,6 +98,62 @@ public class MainActivity extends Activity {
     private android.media.session.MediaSession mediaSession = null;
 
     /** 锁屏 / 通知栏：朗读时挂一个常驻通知 + MediaSession，息屏也能暂停继续 */
+    private boolean isLocalAsset(String url) {
+        return url != null && url.startsWith("file:///android_asset/");
+    }
+
+    private boolean isPrivateHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        if (h.equals("localhost") || h.equals("127.0.0.1") || h.equals("::1")) return true;
+        if (h.startsWith("10.") || h.startsWith("192.168.")) return true;
+        if (h.startsWith("172.")) {
+            try {
+                int n = Integer.parseInt(h.split("\\.")[1]);
+                return n >= 16 && n <= 31;
+            } catch (Exception ignored) { return false; }
+        }
+        return false;
+    }
+
+    private boolean isAllowedWebUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String u = url.trim();
+        if (u.equals("about:blank") || u.startsWith("file:///android_asset/")) return true;
+        if (!(u.startsWith("http://") || u.startsWith("https://"))) return false;
+        String base = sp == null ? "" : sp.getString(KEY_URL, "");
+        if (base == null || base.isEmpty()) return true; // 首次从连接页进入服务器
+        try {
+            Uri a = Uri.parse(u), b = Uri.parse(base);
+            String h1 = a.getHost(), h2 = b.getHost();
+            int p1 = a.getPort(), p2 = b.getPort();
+            return h1 != null && h2 != null && h1.equalsIgnoreCase(h2) && p1 == p2;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private void attachBridges() {
+        if (bridgesAttached) return;
+        try {
+            if (ttsBridge == null) ttsBridge = new TtsBridge();
+            if (offlineBridge == null) offlineBridge = new OfflineBridge();
+            if (uiBridge == null) uiBridge = new UiBridge();
+            web.addJavascriptInterface(ttsBridge, "AndroidTTS");
+            web.addJavascriptInterface(offlineBridge, "AndroidStore");
+            web.addJavascriptInterface(uiBridge, "UiNative");
+            bridgesAttached = true;
+        } catch (Exception ignored) { }
+    }
+
+    private void detachBridges() {
+        if (!bridgesAttached) return;
+        try {
+            web.removeJavascriptInterface("AndroidTTS");
+            web.removeJavascriptInterface("AndroidStore");
+            web.removeJavascriptInterface("UiNative");
+        } catch (Exception ignored) { }
+        bridgesAttached = false;
+    }
+
     private void initMediaSession() {
         try {
             if (Build.VERSION.SDK_INT >= 26) {
@@ -210,7 +271,9 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         // 听书在线朗读是连续播放，必须允许无需手势自动播放
         s.setMediaPlaybackRequiresUserGesture(false);
@@ -221,15 +284,39 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return false;
+                String url = request == null || request.getUrl() == null ? "" : request.getUrl().toString();
+                if (isAllowedWebUrl(url)) return false;
+                openUrl(url);
+                return true;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (isAllowedWebUrl(url)) return false;
+                openUrl(url);
+                return true;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                try {
+                    String url = request == null || request.getUrl() == null ? "" : request.getUrl().toString();
+                    if (url.startsWith("http://") && !isPrivateHost(Uri.parse(url).getHost())) {
+                        return new WebResourceResponse("text/plain", "utf-8",
+                                new ByteArrayInputStream("只允许局域网 HTTP，公网请使用 HTTPS".getBytes("UTF-8")));
+                    }
+                } catch (Exception ignored) { }
+                return null;
             }
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 hideError();
-                // 原生桥不可用时，连接页会直接加载服务器 URL；这里补存地址，保证下次启动不再回连接页
+                boolean allowed = isAllowedWebUrl(url);
+                if (allowed) attachBridges(); else detachBridges();
+                // 首次从连接页进入服务器时补存地址；外链不会进入这里
                 try {
-                    if (url != null && (url.startsWith("http://") || url.startsWith("https://")) && !url.startsWith("file://")) {
+                    if (allowed && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
                         String old = sp.getString(KEY_URL, "");
                         if (old == null || old.isEmpty()) sp.edit().putString(KEY_URL, url).apply();
                     }
@@ -256,8 +343,10 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                // 自签名证书的反向代理也要能打开
-                handler.proceed();
+                // 不再无条件 proceed：证书错误一律中止，避免中间人读取登录密码/token
+                handler.cancel();
+                runOnUiThread(() -> android.widget.Toast.makeText(MainActivity.this,
+                        "服务器证书校验失败，请检查 HTTPS 配置或安装受信任证书", android.widget.Toast.LENGTH_LONG).show());
             }
         });
 
@@ -281,10 +370,7 @@ public class MainActivity extends Activity {
             return true;
         });
         web.setHapticFeedbackEnabled(false);
-        web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
-        web.addJavascriptInterface(new OfflineBridge(), "AndroidStore");
         uiBridge = new UiBridge();
-        web.addJavascriptInterface(uiBridge, "UiNative");
         verifyPendingUpdate();
 
         initMediaSession();
@@ -292,6 +378,7 @@ public class MainActivity extends Activity {
         sp.edit().remove(KEY_SKIP_VER).apply();
 
         // 首次安装不写死地址：先让用户填局域网 IP 或自己的反代域名
+        attachBridges();
         String url = sp.getString(KEY_URL, "");
         if (url == null || url.isEmpty()) {
             web.loadUrl(CONNECT_PAGE);

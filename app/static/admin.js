@@ -45,7 +45,7 @@ $('loginBtn').onclick = async () => {
       : await api('/api/admin/login', json('POST', { password: pwd }));
     if (uname && !d.token) throw new Error(d.detail || '账号或密码错误');
     if (!uname && d.need_change) {
-      const np = window.prompt('当前是默认密码 admin，请先设置新后台密码（至少 4 位）');
+      const np = window.prompt('当前后台密码过弱或仍是默认密码，请先设置新后台密码（至少 8 位）');
       if (!np) throw new Error('请先修改默认密码');
       const cp = await fetch('/api/password', json('POST', { old: pwd, new: np })).then(x => x.json());
       if (!cp.token) throw new Error(cp.detail || '修改默认密码失败');
@@ -149,7 +149,7 @@ function bindTools() {
   const saAdd = $('saAdd');
   if (saAdd) saAdd.onclick = async () => {
     const name = $('saName').value.trim(), pwd = $('saPwd').value;
-    if (name.length < 2 || pwd.length < 6) return alert('账号至少 2 位、密码至少 6 位');
+    if (name.length < 2 || pwd.length < 8) return alert('账号至少 2 位、密码至少 8 位');
     try {
       await api('/api/admin/admins', json('POST', { name, password: pwd, role: $('saRole').value }));
       $('saName').value = ''; $('saPwd').value = '';
@@ -835,7 +835,7 @@ async function loadUsersAdmin(page) {
         + '<td>' + (u.comments || 0) + '</td><td>' + esc((u.created_at || '').slice(0, 10)) + '</td>'
         + '<td><button class="mini" data-p="' + u.id + '" data-v="' + (u.public ? 0 : 1) + '">' + (u.public ? '已公开·点此关闭' : '仅自己·点此公开') + '</button></td>'
         + '<td><button class="mini" data-e="' + u.id + '" data-v="' + (u.enabled ? 0 : 1) + '">' + (u.enabled ? '正常·点此停用' : '已停用·点此恢复') + '</button> '
-        + '<button class="mini" data-pw="' + u.id + '">重置密码</button></td></tr>').join('') + '</table>')
+        + ((localStorage.getItem('novel:adminRole') || 'owner') === 'owner' ? '<button class="mini" data-pw="' + u.id + '">重置密码</button>' : '') + '</td></tr>').join('') + '</table>')
       : '<div class="hint">还没有人注册</div>';
     document.querySelectorAll('#usTable [data-p]').forEach(b => {
       b.onclick = async () => {
@@ -884,7 +884,7 @@ async function boot() {
   // 站长只做审核：隐藏书籍/章节的编辑入口；作者在手机端上传
   document.querySelectorAll('.tabs button').forEach(b => {
     if (role === 'owner' && (b.dataset.tab === 'books' || b.dataset.tab === 'chapters')) b.style.display = 'none';
-    if (role !== 'owner' && b.dataset.tab === 'review') b.style.display = 'none';
+    if (role !== 'owner' && (b.dataset.tab === 'review' || b.dataset.tab === 'tools' || b.dataset.tab === 'tts')) b.style.display = 'none';
   });
   if (role === 'owner') {
     const tb = $('tab-books'), tr = $('tab-review');

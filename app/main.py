@@ -67,6 +67,17 @@ def admin_password():
 TOKEN_DAYS = 7
 
 
+def weak_password_value(p):
+    return len((p or "").strip()) < 8 or (p or "").strip().lower() in {
+        "admin", "tomato123", "123456", "password", "admin123", "12345678", "qwerty123"
+    }
+
+
+def admin_password_weak():
+    """默认/常见弱密码或不足 8 位时，登录后强制改密。"""
+    return weak_password_value(admin_password())
+
+
 def admin_token(pwd=None, day=None):
     """token 按天滚动，只保留最近 7 天有效，泄露了也不会长期可用。"""
     pwd = pwd or admin_password()
@@ -247,30 +258,41 @@ def user_public(user_id):
 
 
 def book_visible(book, tok=""):
-    """站长书库（owner_id=0）永远可见；用户自建书只有本人和「设为公开」时可见。"""
+    """书籍可见性统一入口。
+
+    所有调用方必须把 public/review_status/publish_at 一起查出来；缺字段时按不可见处理，
+    避免只查 id/title/owner_id 的接口把隐藏、待审、定时书当成公开书。
+    """
     if not book:
         return False
-    owner = int(book.get("owner_id") or 0) if isinstance(book, dict) else int(book["owner_id"] or 0)
-    rv = (book.get("review_status") if isinstance(book, dict) else book["review_status"]) or "approved"
-    pv = book.get("public") if isinstance(book, dict) else book["public"]
-    inst = 1 if pv is None else int(pv)
-    if inst <= 0:
-        u0 = cur_user(tok)
-        if not (u0 and int(u0["id"]) == owner):
-            return False
-    if owner <= 0:
-        return True
-    if rv != "approved":
-        u0 = cur_user(tok)
-        return bool(u0 and int(u0["id"]) == owner)
+
+    def g(key, default=None):
+        if isinstance(book, dict):
+            return book.get(key, default)
+        try:
+            return book[key] if key in book.keys() else default
+        except Exception:
+            return default
+
+    owner = int(g("owner_id", 0) or 0)
+    pv = g("public")
+    if pv is None:
+        return False
+    inst = int(pv)
+    rv = (g("review_status") or "approved")
+    pa = (g("publish_at") or "").strip()
     u = cur_user(tok)
-    if u and int(u["id"]) == owner:
-        return True
-    # 作者的书审核通过并 public=1 后即可公开，不再要求整间书库公开
+    is_owner = bool(u and int(u["id"]) == owner)
+    if inst <= 0 and not is_owner:
+        return False
+    if rv != "approved" and not is_owner:
+        return False
+    if pa and pa > time.strftime("%Y-%m-%d %H:%M:%S") and not is_owner:
+        return False
     return True
 
 
-PUB_BOOKS = ("COALESCE(b.public,1)=1 AND COALESCE(b.review_status,'approved')='approved' AND (COALESCE(b.publish_at,'')='' OR b.publish_at<=datetime('now','localtime'))")
+PUB_BOOKS = ("b.public=1 AND b.review_status='approved' AND (COALESCE(b.publish_at,'')='' OR b.publish_at<=datetime('now','localtime'))")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories(
@@ -289,7 +311,11 @@ CREATE TABLE IF NOT EXISTS books(
     tags TEXT DEFAULT '',
     views INTEGER DEFAULT 0,
     created_at TEXT,
-    updated_at TEXT
+    updated_at TEXT,
+    owner_id INTEGER DEFAULT 0,
+    publish_at TEXT DEFAULT '',
+    public INTEGER DEFAULT 1,
+    review_status TEXT DEFAULT 'approved'
 );
 CREATE TABLE IF NOT EXISTS chapters(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -537,6 +563,8 @@ def init_db():
             c.execute("ALTER TABLE search_log ADD COLUMN hits INTEGER DEFAULT -1")
         if "public" not in bcols:
             c.execute("ALTER TABLE books ADD COLUMN public INTEGER DEFAULT 1")
+        if "review_status" not in bcols:
+            c.execute("ALTER TABLE books ADD COLUMN review_status TEXT DEFAULT 'approved'")
         chcols = [r[1] for r in c.execute("PRAGMA table_info(chapters)").fetchall()]
         if "status" not in chcols:
             c.execute("ALTER TABLE chapters ADD COLUMN status INTEGER DEFAULT 1")
@@ -655,8 +683,8 @@ def require_admin(x_admin_token: str = Header(default=""), need: str = "editor")
     role = admin_role(x_admin_token)
     if not role:
         raise HTTPException(status_code=401, detail="未授权，请先登录后台")
-    if admin_password() == "admin":
-        raise HTTPException(status_code=403, detail="当前仍是默认密码 admin，请先修改后台密码")
+    if admin_password_weak():
+        raise HTTPException(status_code=403, detail="当前后台密码过弱或仍是默认密码，请先修改后台密码")
     if need == "owner" and role != "owner":
         raise HTTPException(status_code=403, detail="该操作仅站长账号可执行")
     return role
@@ -708,6 +736,11 @@ def cache_get(key):
 
 def cache_set(key, val, ttl=60):
     _CACHE[key] = (val, time.time() + ttl)
+
+
+def invalidate_book_cache():
+    """书籍/章节写操作后统一失效书城、推荐、详情相关缓存。"""
+    _CACHE.clear()
 
 
 # ---------------- 自动找封面 ----------------
@@ -948,6 +981,7 @@ def auto_cover(title, author=""):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    migrate_internal_tts_dirs()
     try: start_backup_thread()
     except Exception: pass
     try:
@@ -1042,12 +1076,12 @@ def site_info():
     # 后台密码、TTS 本地 token/地址绝不能出现在公开接口里
     for k in ("admin_password", "admin_password_enc", "admin_pwd_hash", "tts_local_token", "tts_local_url"):
         d.pop(k, None)
-    d["need_pwd_change"] = "1" if admin_password() == "admin" else "0"
+    d["need_pwd_change"] = "1" if admin_password_weak() else "0"
     d.setdefault("user_reg", "1")
     return d
 
 
-APP_VERSION = "1.19.9"
+APP_VERSION = "1.19.10"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1211,7 +1245,29 @@ def app_apk(name: str):
     return RedirectResponse(target, status_code=302)
 
 
-TTS_DIR = UPLOAD_DIR / "_tts"
+TTS_DIR = DATA_DIR / "_tts"
+
+
+def migrate_internal_tts_dirs():
+    """1.19.10：TTS 缓存/引擎从公开 /uploads 迁到 DATA_DIR，避免脚本和模型被直接下载。"""
+    for old, new in ((UPLOAD_DIR / "_tts", TTS_DIR), (UPLOAD_DIR / "_tts_engine", TTS_ENGINE_DIR)):
+        try:
+            if not old.exists():
+                continue
+            new.parent.mkdir(parents=True, exist_ok=True)
+            if not new.exists():
+                shutil.move(str(old), str(new))
+                continue
+            # 新目录已存在时合并旧目录，合并后删除旧目录，避免旧 /uploads 仍可被直接下载
+            if old.is_dir():
+                for item in old.iterdir():
+                    target = new / item.name
+                    if not target.exists():
+                        shutil.move(str(item), str(target))
+                shutil.rmtree(str(old), ignore_errors=True)
+        except Exception:
+            pass
+
 
 EDGE_VOICES = [
     ("zh-CN-XiaoxiaoNeural", "晓晓 · 女声（标准）"),
@@ -1303,7 +1359,7 @@ def _local_tts(text, spd):
         return None
 
 
-TTS_ENGINE_DIR = UPLOAD_DIR / "_tts_engine"
+TTS_ENGINE_DIR = DATA_DIR / "_tts_engine"
 
 
 def _engine_runner():
@@ -1425,7 +1481,7 @@ def _store_engine_zip(data):
 async def admin_tts_engine_upload(file: UploadFile = File(...),
                                   x_admin_token: str = Header(default="")):
     """上传本地离线引擎模型包（ZIP）：内含 tts.sh / tts.py / piper 二进制 + onnx 模型。"""
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     data = await file.read()
     if len(data) > 300 * 1024 * 1024:
         raise HTTPException(413, "模型包超过 300MB")
@@ -1439,13 +1495,13 @@ async def admin_tts_engine_upload(file: UploadFile = File(...),
 
 @app.get("/api/admin/tts/engine")
 def admin_tts_engine_info(x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     return tts_engine_status()
 
 
 @app.delete("/api/admin/tts/engine")
 def admin_tts_engine_remove(x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     shutil.rmtree(str(TTS_ENGINE_DIR), ignore_errors=True)
     return tts_engine_status()
 
@@ -1707,8 +1763,7 @@ def book_toc(book_id: int, offset: int = 0, limit: int = 80, x_user_token: str =
     limit = min(200, max(10, limit))
     offset = max(0, offset)
     with db() as c:
-        b = c.execute("SELECT id, title, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
-                      (book_id,)).fetchone()
+        b = c.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
         if not b or not book_visible(dict(b), x_user_token):
             raise HTTPException(404, "书籍不存在")
         total = c.execute("SELECT COUNT(*) FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN, (book_id,)).fetchone()[0]
@@ -1720,15 +1775,16 @@ def book_toc(book_id: int, offset: int = 0, limit: int = 80, x_user_token: str =
 @app.get("/api/chapters/{chapter_id}")
 def chapter_detail(chapter_id: int, request: Request, x_user_token: str = Header(default="")):
     with db() as c:
-        ch = c.execute("SELECT * FROM chapters WHERE id=?", (chapter_id,)).fetchone()
+        ch = c.execute("SELECT * FROM chapters WHERE id=? AND " + CH_PUB_PLAIN, (chapter_id,)).fetchone()
         if not ch:
             raise HTTPException(404, "章节不存在")
         prev = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx<? AND " + CH_PUB_PLAIN +
                          " ORDER BY idx DESC, id DESC LIMIT 1", (ch["book_id"], ch["idx"])).fetchone()
         nxt = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx>? AND " + CH_PUB_PLAIN +
                         " ORDER BY idx, id LIMIT 1", (ch["book_id"], ch["idx"])).fetchone()
-        book = c.execute("SELECT id, title, author, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
-                         (ch["book_id"],)).fetchone()
+        book = c.execute("SELECT * FROM books WHERE id=?", (ch["book_id"],)).fetchone()
+        if not book or not book_visible(dict(book), x_user_token):
+            raise HTTPException(404, "章节不存在")
         dev = (request.headers.get("x-device") or "")[:60] or "anon"
         if dev != "anon":
             c.execute("INSERT OR IGNORE INTO chapter_reads(chapter_id,book_id,device,day) VALUES(?,?,?,?)",
@@ -1750,8 +1806,7 @@ def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0,
     offset = max(0, offset)
     like = "%" + kw + "%"
     with db() as c:
-        bb = c.execute("SELECT id, title, author, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
-                       (book_id,)).fetchone()
+        bb = c.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
         if not bb or not book_visible(dict(bb), x_user_token):
             raise HTTPException(404, "书籍不存在")
         ids = None
@@ -1759,7 +1814,7 @@ def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0,
             try:
                 ids = [r[0] for r in c.execute(
                     "SELECT f.rowid FROM chapter_fts f JOIN chapters ch ON ch.id=f.rowid "
-                    "WHERE ch.book_id=? AND chapter_fts MATCH ? ORDER BY f.rowid",
+                    "WHERE ch.book_id=? AND " + CH_PUB + " AND chapter_fts MATCH ? ORDER BY f.rowid",
                     (book_id, '"' + kw.replace('"', '""') + '"')).fetchall()]
             except Exception:
                 ids = None
@@ -1795,8 +1850,7 @@ def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0,
 def book_full(book_id: int, x_user_token: str = Header(default="")):
     """整本下载：返回全部章节正文，客户端可离线缓存。"""
     with db() as c:
-        b = c.execute("SELECT id, title, author, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
-                      (book_id,)).fetchone()
+        b = c.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
         if not b or not book_visible(dict(b), x_user_token):
             raise HTTPException(404, "书籍不存在")
         chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN + " ORDER BY idx, id", (book_id,)).fetchall()
@@ -1905,9 +1959,10 @@ def admin_login(body: LoginIn, request: Request):
         if not verify_admin_password(body.password):
             c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (ip, time.time()))
             c.execute("DELETE FROM login_fail WHERE ts<?", (time.time() - 86400 * 7,))
+            c.commit()
             raise HTTPException(401, "密码错误")
         c.execute("DELETE FROM login_fail WHERE ip=?", (ip,))
-    return {"token": admin_token(), "need_change": admin_password() == "admin",
+    return {"token": admin_token(), "need_change": admin_password_weak(),
             "expires_in_days": TOKEN_DAYS}
 
 
@@ -1917,13 +1972,22 @@ class PasswordIn(BaseModel):
 
 
 @app.post("/api/password")
-def change_password(body: PasswordIn):
+def change_password(body: PasswordIn, request: Request):
     """手机端「用户管理」改登录密码：用原密码校验，改完返回新 token。"""
-    if not verify_admin_password(body.old or ""):
-        raise HTTPException(401, "原密码不正确")
-    nw = (body.new or "").strip()
-    if len(nw) < 4:
-        raise HTTPException(400, "新密码至少 4 位")
+    ip = client_ip(request) or (request.client.host if request.client else "?") or "?"
+    key = "pwd:" + ip
+    with db() as c:
+        n = c.execute("SELECT COUNT(*) FROM login_fail WHERE ip=? AND ts>?", (key, time.time() - 600)).fetchone()[0]
+        if n >= 5:
+            raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")
+        if not verify_admin_password(body.old or ""):
+            c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (key, time.time()))
+            c.commit()
+            raise HTTPException(401, "原密码不正确")
+        nw = (body.new or "").strip()
+        if weak_password_value(nw):
+            raise HTTPException(400, "新密码至少 8 位，且不能是常见弱密码")
+        c.execute("DELETE FROM login_fail WHERE ip=?", (key,))
     set_admin_password(nw)
     return {"ok": True, "token": admin_token(nw)}
 
@@ -2007,7 +2071,9 @@ def admin_book_create(body: BookIn, x_admin_token: str = Header(default="")):
                         "VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (body.title, body.author, body.category_id, cover, body.intro, body.status,
                          norm_tags(body.tags), (body.publish_at or "").strip()[:19], now(), now()))
-        return {"id": cur.lastrowid, "cover": cover}
+        bid = cur.lastrowid
+    invalidate_book_cache()
+    return {"id": bid, "cover": cover}
 
 
 @app.put("/api/admin/books/{book_id}")
@@ -2021,6 +2087,7 @@ def admin_book_update(book_id: int, body: BookIn, x_admin_token: str = Header(de
         c.execute("UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,tags=?,publish_at=?,updated_at=? WHERE id=?",
                   (body.title, body.author, body.category_id, cover, body.intro, body.status,
                    norm_tags(body.tags), (body.publish_at or "").strip()[:19], now(), book_id))
+    invalidate_book_cache()
     return {"ok": True, "cover": cover}
 
 
@@ -2066,6 +2133,7 @@ def admin_chapter_add(book_id: int, body: ChapterIn, x_admin_token: str = Header
                         (book_id, seq, body.title, body.content, now(),
                          1 if body.status else 0, (body.publish_at or "").strip()[:19]))
         c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
+    invalidate_book_cache()
     return {"id": cur.lastrowid, "idx": seq}
 
 
@@ -2097,9 +2165,11 @@ def admin_chapter_bulk(book_id: int, body: BulkIn, x_admin_token: str = Header(d
     with db() as c:
         seq = c.execute("SELECT COALESCE(MAX(idx),0) FROM chapters WHERE book_id=?", (book_id,)).fetchone()[0]
         for i, (title, content) in enumerate(parts, start=1):
-            c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
-                      (book_id, seq + i, title, content, now()))
+            c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at,status,publish_at) VALUES(?,?,?,?,?,?,?)",
+                      (book_id, seq + i, title, content, now(),
+                       1 if body.status else 0, (body.publish_at or "").strip()[:19]))
         c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
+    invalidate_book_cache()
     return {"ok": True, "count": len(parts)}
 
 
@@ -2111,6 +2181,7 @@ def admin_chapter_update(chapter_id: int, body: ChapterIn, x_admin_token: str = 
             raise HTTPException(404, "章节不存在")
         c.execute("UPDATE chapters SET title=?, content=?, status=?, publish_at=? WHERE id=?",
                   (body.title, body.content, 1 if body.status else 0, (body.publish_at or "").strip()[:19], chapter_id))
+    invalidate_book_cache()
     return {"ok": True}
 
 
@@ -2130,6 +2201,7 @@ def admin_chapter_delete(chapter_id: int, x_admin_token: str = Header(default=""
     require_admin(x_admin_token)
     with db() as c:
         c.execute("DELETE FROM chapters WHERE id=?", (chapter_id,))
+    invalidate_book_cache()
     return {"ok": True}
 
 
@@ -2179,26 +2251,41 @@ class SettingsIn(BaseModel):
     values: dict
 
 
+# 这些配置会让服务端访问本机文件/内网、修改更新策略或开放注册，只允许站长改
+_OWNER_ONLY_SETTINGS = {
+    "tts_local_url", "tts_local_method", "tts_local_token", "tts_engine", "tts_edge_voice",
+    "force_update", "min_version", "splash_enabled", "user_reg", "author_reg",
+}
+
+
 @app.get("/api/admin/settings")
 def admin_settings_get(x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+    role = require_admin(x_admin_token)
     d = settings_dict()
     for k in ("admin_password", "admin_password_enc", "admin_pwd_hash"):
         d.pop(k, None)
     # 广告模块已移除，老库里的 ad_* 配置不再对后台暴露
     for k in [k for k in d if k.startswith("ad_")]:
         d.pop(k, None)
+    if role != "owner":
+        for k in _OWNER_ONLY_SETTINGS:
+            d.pop(k, None)
     return {"values": d}
 
 
 @app.put("/api/admin/settings")
-def admin_settings(body: SettingsIn, x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+def admin_settings(body: SettingsIn, request: Request, x_admin_token: str = Header(default="")):
+    role = require_admin(x_admin_token)
+    if role != "owner":
+        bad = [k for k in body.values if k in _OWNER_ONLY_SETTINGS]
+        if bad:
+            raise HTTPException(403, "该配置仅站长账号可修改")
     with db() as c:
         for k, v in body.values.items():
             if k in DEFAULT_SETTINGS:
                 c.execute("INSERT INTO settings(key,value) VALUES(?,?) "
                           "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, str(v)))
+    audit(request, "修改站点设置", ",".join(sorted(body.values.keys()))[:120])
     return {"ok": True}
 
 
@@ -2257,7 +2344,7 @@ ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 def admin_cover_search(title: str = "", author: str = "", pick: str = "",
                        x_admin_token: str = Header(default="")):
     """按书名去网上找封面，下载成功后返回本地 /uploads 地址。pick 时只下载指定那张。"""
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     urls = find_cover_urls(title, author)
     if pick:
         if not pick.startswith(("http://", "https://")):
@@ -2316,7 +2403,7 @@ def admin_stats(x_admin_token: str = Header(default="")):
 @app.get("/api/admin/backup")
 def admin_backup(x_admin_token: str = Header(default="")):
     """导出数据包：数据库 + 上传的封面/图片，zip 下载。"""
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         if DB_PATH.exists():
@@ -2334,8 +2421,12 @@ def admin_backup(x_admin_token: str = Header(default="")):
 @app.post("/api/admin/restore")
 async def admin_restore(file: UploadFile = File(...), x_admin_token: str = Header(default="")):
     """上传备份包恢复数据库与封面。恢复前会把当前库另存一份。"""
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
+    if getattr(file, "size", None) and file.size > 600 * 1024 * 1024:
+        raise HTTPException(413, "备份包不能超过 600MB")
     raw = await file.read()
+    if len(raw) > 600 * 1024 * 1024:
+        raise HTTPException(413, "备份包不能超过 600MB")
     if len(raw) < 1000:
         raise HTTPException(400, "备份包有问题")
     if raw[:16].startswith(b"Salted__") or (file.filename or "").endswith(".enc"):
@@ -2348,6 +2439,13 @@ async def admin_restore(file: UploadFile = File(...), x_admin_token: str = Heade
     except Exception:
         raise HTTPException(400, "不是有效的备份 zip")
     if "app.db" not in z.namelist():
+        raise HTTPException(400, "备份包里没有 app.db")
+    try:
+        if sum(i.file_size for i in z.infolist()) > 2 * 1024 * 1024 * 1024:
+            raise HTTPException(413, "备份包解压后超过 2GB")
+        if z.getinfo("app.db").file_size > 600 * 1024 * 1024:
+            raise HTTPException(413, "备份数据库超过 600MB")
+    except KeyError:
         raise HTTPException(400, "备份包里没有 app.db")
     global _RESTORING
     _RESTORING = True
@@ -2600,11 +2698,19 @@ async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: in
     """上传 txt / epub：大文件丢后台线程解析，前端拿 job id 轮询，不再卡住请求。"""
     require_admin(x_admin_token)
     payload = []
+    total_bytes = 0
     for f in files:
         name = _fix_name(f.filename or "未命名.txt")
         if not name.lower().endswith((".txt", ".epub")):
             continue
+        if getattr(f, "size", None) and f.size > 100 * 1024 * 1024:
+            raise HTTPException(413, "单个文件不能超过 100MB：" + name)
         raw = await f.read()
+        if len(raw) > 100 * 1024 * 1024:
+            raise HTTPException(413, "单个文件不能超过 100MB：" + name)
+        total_bytes += len(raw)
+        if total_bytes > 500 * 1024 * 1024:
+            raise HTTPException(413, "一次上传总大小不能超过 500MB")
         if raw:
             payload.append((name, raw))
     if not payload:
@@ -2625,7 +2731,7 @@ class ScanIn(BaseModel):
 @app.post("/api/admin/import/scan")
 def admin_import_scan(body: ScanIn, overwrite: int = 0, x_admin_token: str = Header(default="")):
     """扫描 NAS 上已授权的书籍文件夹，自动导入里面的 txt / epub。"""
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     root = (body.dir or "").strip()
     if not root:
         raise HTTPException(400, "请填写文件夹路径")
@@ -2669,7 +2775,7 @@ def admin_import_scan(body: ScanIn, overwrite: int = 0, x_admin_token: str = Hea
 @app.get("/api/admin/import/dirs")
 def admin_import_dirs(x_admin_token: str = Header(default="")):
     """给后台一个可选文件夹列表（存储空间根目录 + 一级子文件夹）。"""
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     out = []
     for root in ("/vol1", "/vol2", "/vol3", str(DATA_DIR)):
         if not os.path.isdir(root):
@@ -2712,8 +2818,8 @@ def client_ip(request):
 def _do_register(body: RegIn, request: Request, role: str):
     u = _check_name(body.username)
     p = (body.password or "").strip()
-    if len(p) < 6:
-        raise HTTPException(400, "密码至少 6 位")
+    if len(p) < 8:
+        raise HTTPException(400, "密码至少 8 位")
     nick = ((body.nickname or u).strip() or u)[:20]
     ip = client_ip(request)[:40]
     with db() as c:
@@ -2752,15 +2858,24 @@ def author_register(body: RegIn, request: Request):
 
 
 @app.post("/api/user/login")
-def user_login(body: RegIn):
+def user_login(body: RegIn, request: Request):
     u = (body.username or "").strip()
     p = (body.password or "").strip()
+    ip = client_ip(request) or (request.client.host if request.client else "?") or "?"
+    key = "user:%s|%s" % (u[:40], ip)
     with db() as c:
+        n = c.execute("SELECT COUNT(*) FROM login_fail WHERE ip=? AND ts>?", (key, time.time() - 600)).fetchone()[0]
+        if n >= 5:
+            raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")
         r = c.execute("SELECT * FROM users WHERE username=?", (u,)).fetchone()
         if not r or not hmac.compare_digest(r["pwd"], hash_pwd(u, p)):
+            c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (key, time.time()))
+            c.execute("DELETE FROM login_fail WHERE ts<?", (time.time() - 86400 * 7,))
+            c.commit()
             raise HTTPException(401, "用户名或密码不对")
         if not r["enabled"]:
             raise HTTPException(403, "账号已被停用")
+        c.execute("DELETE FROM login_fail WHERE ip=?", (key,))
         c.execute("UPDATE users SET last_login=? WHERE id=?", (now(), r["id"]))
     return {"ok": True, "token": user_token(r["id"], ver=int(r["token_ver"] or 1)),
             "user": {"id": r["id"], "username": r["username"], "nickname": r["nickname"],
@@ -2791,8 +2906,8 @@ def user_pwd(body: UserPwdIn, x_user_token: str = Header(default="")):
         raise HTTPException(401, "未登录")
     if not hmac.compare_digest(u["pwd"], hash_pwd(u["username"], body.old or "")):
         raise HTTPException(401, "原密码不对")
-    if len((body.new or "").strip()) < 6:
-        raise HTTPException(400, "新密码至少 6 位")
+    if len((body.new or "").strip()) < 8:
+        raise HTTPException(400, "新密码至少 8 位")
     with db() as c:
         c.execute("UPDATE users SET pwd=?, token_ver=COALESCE(token_ver,1)+1 WHERE id=?",
                   (hash_pwd(u["username"], body.new.strip()), u["id"]))
@@ -2832,7 +2947,9 @@ def user_book_create(body: BookIn, x_user_token: str = Header(default="")):
                         "VALUES(?,?,?,?,?,?,?,?,?,0,'pending')",
                         (title, (body.author or "").strip() or u["nickname"], body.category_id,
                          (body.cover or "").strip(), body.intro, body.status or "连载", now(), now(), u["id"]))
-    return {"id": cur.lastrowid}
+        bid = cur.lastrowid
+    invalidate_book_cache()
+    return {"id": bid}
 
 
 @app.put("/api/user/books/{book_id}")
@@ -2875,6 +2992,7 @@ def user_chapter_add(book_id: int, body: ChapterIn, x_user_token: str = Header(d
                         (book_id, seq, (body.title or "第%d章" % seq).strip(), body.content or "", now(),
                          body.status, (body.publish_at or "").strip()[:19]))
         c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
+    invalidate_book_cache()
     return {"id": cur.lastrowid, "idx": seq}
 
 
@@ -2902,6 +3020,7 @@ def user_chapter_bulk(book_id: int, body: BulkIn, x_user_token: str = Header(def
             c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at,status,publish_at) VALUES(?,?,?,?,?,?,?)",
                       (book_id, seq + i, t, cc, now(), body.status, (body.publish_at or "").strip()[:19]))
         c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
+    invalidate_book_cache()
     return {"ok": True, "count": len(parts)}
 
 
@@ -2916,6 +3035,7 @@ def user_chapter_delete(chapter_id: int, x_user_token: str = Header(default=""))
         if not ow or int(ow["owner_id"] or 0) != int(u["id"]):
             raise HTTPException(404, "章节不存在")
         c.execute("DELETE FROM chapters WHERE id=?", (chapter_id,))
+    invalidate_book_cache()
     return {"ok": True}
 
 
@@ -3342,7 +3462,7 @@ def cover_thumb(u: str = "", w: int = 300, fmt: str = "jpg"):
 @app.post("/api/admin/users/{uid}/pwd")
 def admin_user_pwd(uid: int, x_admin_token: str = Header(default="")):
     """给忘记密码的用户发一个临时密码；对方可用它登录后自己再改。"""
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     with db() as c:
         u = c.execute("SELECT username FROM users WHERE id=?", (uid,)).fetchone()
         if not u:
@@ -3735,9 +3855,11 @@ def admin_sub_login(body: LoginIn, request: Request):
         pwd = (body.password or "")
         if not r or not r["pwd_hash"]:
             c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (ip, time.time()))
+            c.commit()
             raise HTTPException(401, "账号或密码错误")
         if not hmac.compare_digest(hash_pwd(r["name"], pwd), r["pwd_hash"]):
             c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (ip, time.time()))
+            c.commit()
             raise HTTPException(401, "账号或密码错误")
         c.execute("DELETE FROM login_fail WHERE ip=?", (ip,))
         sig = hmac.new(OWNER_SECRET, ("sub|%d|%s" % (r["id"], hashlib.sha1((r["pwd_hash"] + r["role"]).encode()).hexdigest())).encode(), hashlib.sha256).hexdigest()
@@ -3761,8 +3883,8 @@ class SubAdminIn(BaseModel):
 def admin_sub_add(body: SubAdminIn, request: Request, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
     name = (body.name or "").strip()[:20]
-    if len(name) < 2 or len(body.password or "") < 6:
-        raise HTTPException(400, "账号至少 2 位、密码至少 6 位")
+    if len(name) < 2 or len(body.password or "") < 8:
+        raise HTTPException(400, "账号至少 2 位、密码至少 8 位")
     role = "owner" if body.role == "owner" else "editor"
     with db() as c:
         try:
@@ -3863,6 +3985,7 @@ def admin_chapters_batch_del(body: dict, request: Request, x_admin_token: str = 
         raise HTTPException(400, "没选章节")
     with db() as c:
         c.executemany("DELETE FROM chapters WHERE id=?", [(i,) for i in ids])
+    invalidate_book_cache()
     audit(request, "批量删章节", str(len(ids)))
     return {"ok": True, "count": len(ids)}
 
@@ -3875,7 +3998,7 @@ def _csv_response(header, lines, name):
 
 @app.get("/api/admin/export/comments.csv")
 def export_comments(x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     with db() as c:
         items = rows(c, "SELECT c.id, b.title, c.chapter_id, c.nickname, c.content, c.likes, c.status, c.created_at "
                         "FROM comments c LEFT JOIN books b ON b.id=c.book_id ORDER BY c.id DESC LIMIT 5000")
@@ -3887,7 +4010,7 @@ def export_comments(x_admin_token: str = Header(default="")):
 
 @app.get("/api/admin/export/readtime.csv")
 def export_readtime(x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     with db() as c:
         items = rows(c, "SELECT t.day, b.title, t.device, t.seconds FROM read_time t "
                         "LEFT JOIN books b ON b.id=t.book_id ORDER BY t.day DESC, t.seconds DESC LIMIT 5000")
@@ -4039,7 +4162,7 @@ def admin_backup_now(request: Request, encrypt: bool = True, x_admin_token: str 
 
 @app.get("/api/admin/backups")
 def admin_backups(x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     items = []
     for p in sorted(list(BACKUP_DIR.glob("backup-*.zip*")) + list(BACKUP_DIR.glob("backup-*.db")) + list(BACKUP_DIR.glob("delta-*.sql")),
                     key=lambda x: x.stat().st_mtime, reverse=True):
@@ -4053,7 +4176,7 @@ def admin_backups(x_admin_token: str = Header(default="")):
 
 @app.get("/api/admin/backups/{name}")
 def admin_backup_download(name: str, x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+    require_admin(x_admin_token, "owner")
     p = BACKUP_DIR / Path(name).name
     if not p.exists():
         raise HTTPException(404, "备份不存在")
@@ -4141,7 +4264,7 @@ def _daily_backup_loop():
         try:
             today = time.strftime("%Y%m%d")
             got = any(p.name.startswith("backup-" + today)
-                      for p in list(BACKUP_DIR.glob("backup-*.zip")) + list(BACKUP_DIR.glob("backup-*.db")))
+                      for p in list(BACKUP_DIR.glob("backup-*.zip*")) + list(BACKUP_DIR.glob("backup-*.db")))
             if not got:
                 make_backup("daily")
             cleanup_old_data()

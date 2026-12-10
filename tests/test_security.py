@@ -3,6 +3,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,3 +74,86 @@ def test_change_password_invalidates_old_token():
     new = r.json()["token"]
     assert client.get("/api/admin/settings", headers={"X-Admin-Token": old}).status_code == 401
     assert client.get("/api/admin/settings", headers={"X-Admin-Token": new}).status_code == 200
+
+
+def _admin_headers():
+    return {"X-Admin-Token": main.admin_token()}
+
+
+def _create_book(**kwargs):
+    payload = {"title": "可见性测试书", "author": "测试", **kwargs}
+    r = client.post("/api/admin/books", json=payload, headers=_admin_headers())
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_hidden_book_and_draft_chapter_are_not_directly_readable():
+    book_id = _create_book()
+    r = client.post("/api/admin/books/%d/chapters" % book_id,
+                    json={"title": "草稿章", "content": "草稿正文", "status": 0},
+                    headers=_admin_headers())
+    assert r.status_code == 200, r.text
+    chapter_id = r.json()["id"]
+    # 草稿章节必须 404
+    assert client.get("/api/chapters/%d" % chapter_id).status_code == 404
+    # 再补一个已发布章节，下架书籍后章节直链也必须 404
+    r = client.post("/api/admin/books/%d/chapters" % book_id,
+                    json={"title": "已发布章", "content": "正文", "status": 1},
+                    headers=_admin_headers())
+    assert r.status_code == 200, r.text
+    published_chapter = r.json()["id"]
+    # 下架后目录、整本、搜索、详情都必须 404
+    assert client.post("/api/admin/books/batch-public", json={"ids": [book_id], "public": 0},
+                       headers=_admin_headers()).status_code == 200
+    for path in ("/api/books/%d" % book_id, "/api/books/%d/toc" % book_id,
+                 "/api/books/%d/full" % book_id, "/api/books/%d/search?q=草稿" % book_id):
+        assert client.get(path).status_code == 404, path
+    assert client.get("/api/chapters/%d" % published_chapter).status_code == 404
+
+
+def test_scheduled_book_is_not_visible_early():
+    book_id = _create_book(publish_at="2099-01-01 00:00")
+    assert client.get("/api/books/%d" % book_id).status_code == 404
+    assert client.get("/api/books/%d/toc" % book_id).status_code == 404
+
+
+def test_editor_cannot_touch_backup_restore_or_tts_engine():
+    name = "editor_%d" % int(time.time() * 1000)
+    pwd = "editor12345"
+    assert client.post("/api/admin/admins", json={"name": name, "password": pwd, "role": "editor"},
+                       headers=_admin_headers()).status_code == 200
+    sub = client.post("/api/admin/sub-login", json={"username": name, "password": pwd})
+    assert sub.status_code == 200, sub.text
+    tok = {"X-Admin-Token": sub.json()["token"]}
+    for method, path in (("get", "/api/admin/backups"), ("get", "/api/admin/backup"),
+                         ("get", "/api/admin/tts/engine")):
+        r = getattr(client, method)(path, headers=tok)
+        assert r.status_code == 403, (path, r.status_code)
+    r = client.post("/api/admin/restore", files={"file": ("x.zip", b"x", "application/zip")}, headers=tok)
+    assert r.status_code == 403, r.text
+    # 编辑仍可改评论词表
+    r = client.put("/api/admin/settings", json={"values": {"comment_badwords": "加微信"}}, headers=tok)
+    assert r.status_code == 200, r.text
+    # 但不能改 TTS 本地地址
+    r = client.put("/api/admin/settings", json={"values": {"tts_local_url": "file:///data/app.db"}}, headers=tok)
+    assert r.status_code == 403, r.text
+
+
+def test_book_cache_is_invalidated_after_create():
+    main._CACHE.clear()
+    title = "缓存测试书_%d" % int(time.time() * 1000)
+    book_id = _create_book(title=title)
+    r = client.get("/api/books", params={"size": 100, "page": 1})
+    assert r.status_code == 200
+    assert any(x["id"] == book_id for x in r.json()["items"]), "新增书籍后书城仍返回旧缓存"
+
+
+def test_change_password_rejects_weak_and_limits_attempts():
+    old = main.admin_password()
+    # 常见弱密码必须被拒绝
+    assert client.post("/api/password", json={"old": old, "new": "12345678"}).status_code == 400
+    # 连续失败 5 次后锁定（使用独立 IP 键由 TestClient 默认 testclient）
+    for _ in range(5):
+        client.post("/api/password", json={"old": "wrong", "new": "newpass12345"})
+    r = client.post("/api/password", json={"old": "wrong", "new": "newpass12345"})
+    assert r.status_code == 429

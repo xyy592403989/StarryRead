@@ -16,3 +16,7 @@ scripts/fnpack
 packaging/certs/
 *.key
 *.crt
+
+# APK 签名材料只放 CI Secrets / 本地，不进仓库
+android/app/*.p12
+android/app/release.p12

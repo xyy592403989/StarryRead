@@ -100,6 +100,10 @@ const api = async (path, opt) => {
   const tk = (() => { try { return localStorage.getItem('user:token') || ''; } catch (e) { return ''; } })();
   if (tk) opt.headers = Object.assign({}, opt.headers || {}, { 'X-User-Token': tk });
   opt.headers = Object.assign({}, opt.headers || {}, { 'X-Device': getDevice() });
+  // JSON 字符串 body 自动补 Content-Type；FormData 等不要乱设，否则浏览器会丢 boundary
+  if (typeof opt.body === 'string' && !opt.headers['Content-Type'] && !opt.headers['content-type']) {
+    opt.headers['Content-Type'] = 'application/json';
+  }
   const ctrl = window.AbortController ? new AbortController() : null;
   let timer = 0;
   if (ctrl && !opt.signal) {
@@ -108,7 +112,14 @@ const api = async (path, opt) => {
   }
   try {
     const r = await fetch(path, opt);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) {
+      let data = {};
+      try { data = await r.json(); } catch (e) { }
+      const err = new Error(data.detail || data.error || ('HTTP ' + r.status));
+      err.status = r.status;
+      err.detail = data.detail || data.error || err.message;
+      throw err;
+    }
     return await r.json();
   } catch (e) {
     if (e && e.name === 'AbortError') throw new Error('网络超时，请重试');
