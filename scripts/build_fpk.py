@@ -33,7 +33,7 @@ def sync_sources():
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(ROOT / "app", target)
-    ui_src = FPK / "_ui"
+    ui_src = ROOT / "packaging" / "ui"
     if ui_src.is_dir():
         shutil.copytree(ui_src, target / "ui")
     # 把 manifest 的 changelog 写进 app/notes.txt，供 /api/app/version 返回更新说明
@@ -76,7 +76,15 @@ def build_with_fnpack():
     if fnpack is None:
         return None
     print(f"[2/3] 使用 fnpack 打包：{fnpack}")
-    subprocess.run([fnpack, "build", "--nosign", "--directory", str(FPK)], cwd=FPK, check=True)
+    key = ROOT / "packaging" / "certs" / "developer.key"
+    crt = ROOT / "packaging" / "certs" / "developer.crt"
+    if key.is_file() and crt.is_file():
+        print("[2/3] 检测到开发者证书，生成签名包")
+        cmd = [fnpack, "build", "--key", str(key), "--cert", str(crt), "--directory", str(FPK)]
+    else:
+        print("[2/3] 未配置开发者证书，生成本地调试用 --nosign 包")
+        cmd = [fnpack, "build", "--nosign", "--directory", str(FPK)]
+    subprocess.run(cmd, cwd=FPK, check=True)
     for item in FPK.glob("*.fpk"):
         DIST.mkdir(exist_ok=True)
         out = DIST / f"novelsite-{VERSION}.fpk"
