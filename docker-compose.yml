@@ -5,6 +5,7 @@ services:
     restart: unless-stopped
     ports:
       - "8090:8090"
+      - "8099:8099/udp"
     environment:
       ADMIN_PASSWORD: "tomato123"      # 改这里就是后台密码
       DATA_DIR: "/data"
