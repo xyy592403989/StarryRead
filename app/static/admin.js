@@ -52,6 +52,20 @@ async function loadStats() {
       + '<div style="font-size:22px;font-weight:700;color:#ff5a2c">' + (v || 0) + '</div>'
       + '<div class="hint" style="margin:4px 0 0">' + k + '</div></div>').join('');
     $('stDays').innerHTML = (d.days || []).map(x => x.d + '　评论 ' + x.comments + '　在读 ' + x.reads).join('<br>') || '暂无数据';
+    try {
+      const rt = await api('/api/admin/readstats');
+      const rows = rt.items || [];
+      const max = Math.max(1, ...rows.map(r => r.seconds || 0));
+      $('stDays').innerHTML += '<div class="hint" style="margin-top:12px">今日阅读 ' + Math.round((rt.today_seconds || 0) / 60) + ' 分钟</div>'
+        + rows.map(r => {
+          const m = Math.round((r.seconds || 0) / 60);
+          const w = Math.round(((r.seconds || 0) / max) * 100);
+          return '<div style="display:flex;align-items:center;gap:8px;margin:6px 0"><span style="width:46px;color:#8a8f99">' + r.day.slice(5) + '</span>'
+            + '<i style="flex:1;height:8px;background:#f0f0f3;border-radius:4px;overflow:hidden"><b style="display:block;height:100%;width:' + w + '%;background:#ff5a2c"></b></i>'
+            + '<span style="width:56px;text-align:right">' + m + ' 分钟</span></div>';
+        }).join('');
+    } catch (e) { }
+
     const hot = (d.hot || []);
     $('stHot').innerHTML = hot.length
       ? hot.map((x, i) => '<div style="display:flex;padding:6px 0;border-bottom:1px solid #f2f2f4"><span style="width:24px;color:#999">' + (i + 1) + '</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title) + '</span><b style="color:#ff5a2c">' + x.n + ' 人</b></div>').join('')
@@ -73,12 +87,28 @@ function bindTools() {
     try {
       const ow = $('tlOver') && $('tlOver').checked ? '?overwrite=1' : '';
       const r = await fetch('/api/admin/import/upload' + ow, { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd }).then(x => x.json());
-      const ok = (r.items || []).filter(x => x.ok);
-      const skipped = (r.items || []).filter(x => !x.ok);
-      $('tlMsg').innerHTML = '成功导入 ' + ok.length + ' 本：' + ok.map(x => esc(x.title) + '(' + x.chapters + '章)').join('、')
-        + (skipped.length ? '<br>跳过：' + skipped.map(x => esc(x.title || x.file || '') + ' ' + esc(x.reason || '')).join('；')
-          + (skipped.some(x => x.dup) ? '<br><b>其中同名书已勾选「同名覆盖」可整本替换</b>' : '') : '');
-      files.value = '';
+      if (!r.job) { $('tlMsg').textContent = '没有可导入的文件'; files.value = ''; return; }
+      $('tlMsg').textContent = '后台解析中：0/' + r.total;
+      const jobId = r.job;
+      let tries = 0;
+      const poll = async () => {
+        tries++;
+        try {
+          const j = await api('/api/admin/import/job?job=' + jobId);
+          $('tlMsg').textContent = '后台解析中：' + j.done + '/' + j.total + (j.added ? '（已入库 ' + j.added + ' 本）' : '');
+          if (j.state === 'done' || tries > 600) {
+            const ok = (j.items || []).filter(x => x.ok);
+            const skipped = (j.items || []).filter(x => !x.ok);
+            $('tlMsg').innerHTML = '成功导入 ' + ok.length + ' 本：' + ok.map(x => esc(x.title) + '(' + x.chapters + '章)').join('、')
+              + (skipped.length ? '<br>跳过：' + skipped.map(x => esc(x.title || x.file || '') + ' ' + esc(x.reason || '')).join('；')
+                + (skipped.some(x => x.dup) ? '<br><b>同名书已勾选「同名覆盖」可整本替换</b>' : '') : '');
+            files.value = '';
+            return;
+          }
+          setTimeout(poll, 1000);
+        } catch (e) { $('tlMsg').textContent = '查询进度失败：' + (e.message || ''); }
+      };
+      poll();
     } catch (e) { $('tlMsg').textContent = '导入失败：' + (e.message || ''); }
   };
   $('tlBackup').onclick = async () => {
@@ -530,6 +560,7 @@ async function loadCommentsAdmin(page) {
         + '</td><td style="max-width:340px">' + esc(c.content) + (c.status ? '' : ' <b style="color:#d4380d">[已隐藏]</b>')
         + '</td><td>' + (c.likes || 0) + '</td><td>' + esc((c.created_at || '').slice(5, 16)) + '</td>'
         + '<td><button class="mini" data-h="' + c.id + '">' + (c.status ? '隐藏' : '显示') + '</button> '
+        + '<button class="mini" data-p="' + c.id + '">' + (c.pinned ? '取消置顶' : '置顶') + '</button> '
         + '<button class="mini" data-d="' + c.id + '">删除</button></td></tr>').join('') + '</table>')
       : '<div class="hint">还没有评论</div>';
     bindCommentsAdmin(d.total);
@@ -541,6 +572,14 @@ function bindCommentsAdmin(total) {
     b.onclick = async () => {
       try {
         await api('/api/admin/comments/' + b.dataset.h + '/status', json('POST', { status: b.textContent === '隐藏' ? 0 : 1 }));
+        loadCommentsAdmin();
+      } catch (e) { $('cmMsg').textContent = '操作失败：' + e.message; }
+    };
+  });
+  document.querySelectorAll('#cmTable [data-p]').forEach(b => {
+    b.onclick = async () => {
+      try {
+        await api('/api/admin/comments/' + b.dataset.p + '/pin', json('POST', { pinned: b.textContent === '置顶' ? 1 : 0 }));
         loadCommentsAdmin();
       } catch (e) { $('cmMsg').textContent = '操作失败：' + e.message; }
     };

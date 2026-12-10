@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import urllib.parse
 import urllib.request
 import uuid
@@ -27,6 +28,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -247,6 +249,34 @@ CREATE TABLE IF NOT EXISTS comment_likes(
     device TEXT NOT NULL,
     UNIQUE(comment_id, device)
 );
+CREATE INDEX IF NOT EXISTS ix_com_para ON comments(book_id, chapter_id, para, status);
+CREATE INDEX IF NOT EXISTS ix_com_parent ON comments(parent_id, status);
+CREATE TABLE IF NOT EXISTS read_time(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device TEXT DEFAULT '',
+    user_id INTEGER DEFAULT 0,
+    book_id INTEGER DEFAULT 0,
+    day TEXT DEFAULT '',
+    seconds INTEGER DEFAULT 0,
+    UNIQUE(device, book_id, day)
+);
+CREATE TABLE IF NOT EXISTS chapter_notes(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device TEXT DEFAULT '',
+    user_id INTEGER DEFAULT 0,
+    book_id INTEGER DEFAULT 0,
+    chapter_id INTEGER DEFAULT 0,
+    para INTEGER DEFAULT 0,
+    text TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    color TEXT DEFAULT 'yellow',
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS login_fail(
+    ip TEXT DEFAULT '',
+    ts REAL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_login_fail ON login_fail(ip, ts);
 """
 
 DEFAULT_SETTINGS = {
@@ -329,6 +359,8 @@ def init_db():
             c.execute("ALTER TABLE comments ADD COLUMN parent_id INTEGER DEFAULT 0")
         if "para" not in ccols:
             c.execute("ALTER TABLE comments ADD COLUMN para INTEGER DEFAULT 0")
+        if "pinned" not in ccols:
+            c.execute("ALTER TABLE comments ADD COLUMN pinned INTEGER DEFAULT 0")
         ucols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
         if "token_ver" not in ucols:
             c.execute("ALTER TABLE users ADD COLUMN token_ver INTEGER DEFAULT 1")
@@ -339,7 +371,11 @@ def init_db():
             mark = DATA_DIR / "app.db.bak.date"
             old_day = mark.read_text(encoding="utf-8").strip() if mark.exists() else ""
             if old_day != stamp and DB_PATH.exists():
-                bak.write_bytes(DB_PATH.read_bytes())
+                src = sqlite3.connect(str(DB_PATH))
+                dst = sqlite3.connect(str(bak))
+                with dst:
+                    src.backup(dst)
+                dst.close(); src.close()
                 mark.write_text(stamp, encoding="utf-8")
         except Exception as e:
             print("备份失败：", e)
@@ -367,6 +403,20 @@ def settings_dict():
 
 def rows(c, sql, params=()):
     return [dict(r) for r in c.execute(sql, params)]
+
+
+_CACHE = {}
+
+
+def cache_get(key):
+    v = _CACHE.get(key)
+    if v and v[1] > time.time():
+        return v[0]
+    return None
+
+
+def cache_set(key, val, ttl=60):
+    _CACHE[key] = (val, time.time() + ttl)
 
 
 # ---------------- 自动找封面 ----------------
@@ -611,6 +661,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Novel Site", docs_url=None, redoc_url=None, lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=600)
 
 
 @app.middleware("http")
@@ -637,7 +688,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.8.3"
+APP_VERSION = "1.9.0"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -739,7 +790,7 @@ def _fetch_releases(limit=15):
 
 
 @app.get("/api/about")
-def api_about():
+def api_about(request: Request, response: Response):
     """「关于番茄书城」页数据：项目信息 + 版本信息 + 更新日志。"""
     rels = _fetch_releases()
     latest = rels[0]["tag"] if rels else APP_VERSION
@@ -748,6 +799,11 @@ def api_about():
         return [int(p) if p.isdigit() else 0 for p in re.findall(r"\d+", v or "")] or [0]
 
     is_latest = vkey(APP_VERSION) >= vkey(latest)
+    etag = 'W/"%s-%s"' % (APP_VERSION, latest or "")
+    if (request.headers.get("if-none-match") or "") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "public, max-age=120"
     return {
         "name": "番茄书城",
         "version": APP_VERSION,
@@ -1131,6 +1187,11 @@ def home():
 def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
     page = max(1, page)
     size = min(50, max(1, size))
+    ck = "books:%s:%s:%s" % (category_id, page, size)
+    if not q.strip():
+        hit = cache_get(ck)
+        if hit is not None:
+            return hit
     with db() as c:
         where = ["(" + PUB_BOOKS + ")"]
         params = []
@@ -1150,7 +1211,10 @@ def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
         items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
                         "FROM books b" + w + " ORDER BY b.views DESC, b.id DESC LIMIT ? OFFSET ?",
                      params + [size, (page - 1) * size])
-    return {"total": total, "page": page, "size": size, "items": items}
+    out = {"total": total, "page": page, "size": size, "items": items}
+    if not q.strip():
+        cache_set(ck, out, 45)
+    return out
 
 
 def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8, dis_ids=None):
@@ -1239,7 +1303,13 @@ def recommend(page: int = 1, size: int = 8, seed: int = 0, liked: str = "", seen
     liked_list = [x for x in liked.split(",") if x.strip().isdigit()]
     seen_list = [x for x in seen.split(",") if x.strip().isdigit()]
     dis_list = [x for x in dis.split(",") if x.strip().isdigit()]
-    return build_recommend(liked_list, seen_list, seed, page, size, dis_list)
+    ck = "rec:%s:%s:%s:%s:%s:%s" % (page, size, seed, ",".join(liked_list), len(seen_list), ",".join(dis_list))
+    hit = cache_get(ck)
+    if hit is not None:
+        return hit
+    out = build_recommend(liked_list, seen_list, seed, page, size, dis_list)
+    cache_set(ck, out, 30)
+    return out
 
 
 @app.get("/api/books/{book_id}")
@@ -1448,20 +1518,18 @@ class LoginIn(BaseModel):
     password: str
 
 
-_login_fails = {}
-
-
 @app.post("/api/admin/login")
 def admin_login(body: LoginIn, request: Request):
-    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() \
-        or (request.client.host if request.client else "?") or "?"
-    rec = _login_fails.get(ip) or [0, 0.0]
-    if rec[0] >= 5 and time.time() - rec[1] < 600:
-        raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")
-    if not hmac.compare_digest(body.password, admin_password()):
-        _login_fails[ip] = [rec[0] + 1, time.time()]
-        raise HTTPException(401, "密码错误")
-    _login_fails.pop(ip, None)
+    ip = client_ip(request) or (request.client.host if request.client else "?") or "?"
+    with db() as c:
+        n = c.execute("SELECT COUNT(*) FROM login_fail WHERE ip=? AND ts>?", (ip, time.time() - 600)).fetchone()[0]
+        if n >= 5:
+            raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")
+        if not hmac.compare_digest(body.password, admin_password()):
+            c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (ip, time.time()))
+            c.execute("DELETE FROM login_fail WHERE ts<?", (time.time() - 86400 * 7,))
+            raise HTTPException(401, "密码错误")
+        c.execute("DELETE FROM login_fail WHERE ip=?", (ip,))
     return {"token": admin_token(), "need_change": admin_password() == "admin",
             "expires_in_days": TOKEN_DAYS}
 
@@ -2059,30 +2127,51 @@ def _import_one(title, author, text, folder="", overwrite=False):
             "cover": cover, "category": _guess_category(title, "", folder) or "未分类"}
 
 
+IMPORT_JOBS = {}
+
+
+def _import_worker(job_id, files, overwrite):
+    job = IMPORT_JOBS[job_id]
+    for name, raw in files:
+        try:
+            ext = Path(name).suffix.lower()
+            if ext == ".epub":
+                t, a, text = _epub_text(raw)
+                if not t:
+                    t, a = _clean_book_name(name)
+            else:
+                text = _decode_text(raw)
+                t, a = _clean_book_name(name)
+            r = _import_one(t, a, text, overwrite=bool(overwrite))
+            r["file"] = name
+        except Exception as e:
+            r = {"ok": False, "file": name, "reason": "解析失败：" + str(e)}
+        job["items"].append(r)
+        job["done"] += 1
+        if r.get("ok"):
+            job["added"] += 1
+    job["state"] = "done"
+    _CACHE.clear()
+
+
 @app.post("/api/admin/import/upload")
 async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: int = 0,
                               x_admin_token: str = Header(default="")):
-    """后台直接上传 txt / epub 文件，自动分章、自动配封面、自动归类。"""
+    """上传 txt / epub：大文件丢后台线程解析，前端拿 job id 轮询，不再卡住请求。"""
     require_admin(x_admin_token)
-    items = []
+    payload = []
     for f in files:
         name = _fix_name(f.filename or "未命名.txt")
-        ext = Path(name).suffix.lower()
         raw = await f.read()
-        if not raw:
-            items.append({"ok": False, "file": name, "reason": "文件为空"})
-            continue
-        if ext == ".epub":
-            t, a, text = _epub_text(raw)
-            if not t:
-                t, a = _clean_book_name(name)
-        else:
-            text = _decode_text(raw)
-            t, a = _clean_book_name(name)
-        r = _import_one(t, a, text, overwrite=bool(overwrite))
-        r["file"] = name
-        items.append(r)
-    return {"total": len(items), "added": len([i for i in items if i.get("ok")]), "items": items}
+        if raw:
+            payload.append((name, raw))
+    if not payload:
+        return {"job": "", "total": 0, "added": 0, "items": [{"ok": False, "reason": "文件为空"}]}
+    job_id = uuid.uuid4().hex[:12]
+    IMPORT_JOBS[job_id] = {"job": job_id, "state": "running", "total": len(payload),
+                           "done": 0, "added": 0, "items": []}
+    threading.Thread(target=_import_worker, args=(job_id, payload, overwrite), daemon=True).start()
+    return {"job": job_id, "state": "running", "total": len(payload)}
 
 
 class ScanIn(BaseModel):
@@ -2413,9 +2502,9 @@ def comments_list(book: int = 0, chapter: int = 0, limit: int = 20, offset: int 
             w += " AND para=?"
         params = [book] + ([chapter] if chapter else []) + ([para] if para > 0 else [])
         total = c.execute("SELECT COUNT(*) FROM comments WHERE " + w, params).fetchone()[0]
-        items = rows(c, "SELECT id, user_id, nickname, content, likes, created_at, chapter_id, reports, "
+        items = rows(c, "SELECT id, user_id, nickname, content, likes, created_at, chapter_id, reports, pinned, "
                         "(SELECT COUNT(*) FROM comments r WHERE r.parent_id=c.id AND r.status=1) AS reply_count "
-                        "FROM comments c WHERE " + w + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                        "FROM comments c WHERE " + w + " ORDER BY pinned DESC, " + order + " LIMIT ? OFFSET ?",
                      params + [limit, offset])
         if device and items:
             ids = [x["id"] for x in items]
@@ -2822,6 +2911,179 @@ def admin_collection_books(cid: int, body: CollBooksIn, x_admin_token: str = Hea
                 c.execute("INSERT OR IGNORE INTO collection_books(collection_id,book_id,sort) VALUES(?,?,?)",
                           (cid, bid, seq))
     return {"ok": True}
+
+
+# ---------------- 1.9.0 新增：书架增量、相似推荐、阅读时长、笔记、进度同步、置顶 ---------------------------
+
+@app.get("/api/shelf/meta")
+def shelf_meta(ids: str = ""):
+    """书架增量同步：只回传状态和章节数，不再整本拉列表。"""
+    nums = [int(x) for x in (ids or "").split(",") if x.strip().isdigit()][:300]
+    if not nums:
+        return {"items": []}
+    with db() as c:
+        items = rows(c, "SELECT b.id, b.status, "
+                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                        "FROM books b WHERE b.id IN (%s)" % ",".join("?" * len(nums)), nums)
+    return {"items": items, "at": int(time.time())}
+
+
+@app.get("/api/books/{book_id}/similar")
+def book_similar(book_id: int, limit: int = 6):
+    limit = min(12, max(1, limit))
+    with db() as c:
+        b = c.execute("SELECT category_id, tags, title FROM books WHERE id=?", (book_id,)).fetchone()
+        if not b:
+            return {"items": []}
+        cat = b["category_id"] or 0
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                        "FROM books b WHERE (" + PUB_BOOKS + ") AND b.id<>? "
+                        "ORDER BY (b.category_id=?) DESC, b.views DESC, ABS(b.id-?) ASC LIMIT ?",
+                     (book_id, cat, book_id, limit))
+    return {"items": items}
+
+
+class ReadTimeIn(BaseModel):
+    book: int = 0
+    chapter: int = 0
+    seconds: int = 0
+
+
+@app.post("/api/readtime")
+def add_readtime(body: ReadTimeIn, request: Request, x_user_token: str = Header(default="")):
+    sec = max(0, min(3600, int(body.seconds or 0)))
+    if sec < 3:
+        return {"ok": True, "skipped": True}
+    u = cur_user(x_user_token)
+    dev = (request.headers.get("x-device") or "")[:40] or "web"
+    day = time.strftime("%Y-%m-%d")
+    with db() as c:
+        c.execute("INSERT INTO read_time(device,user_id,book_id,day,seconds) VALUES(?,?,?,?,?) "
+                  "ON CONFLICT(device,book_id,day) DO UPDATE SET seconds=seconds+?",
+                  (dev, int(u["id"]) if u else 0, body.book or 0, day, sec, sec))
+    return {"ok": True}
+
+
+@app.get("/api/readtime/sum")
+def readtime_sum(days: int = 7):
+    days = min(30, max(1, days))
+    with db() as c:
+        items = rows(c, "SELECT day, SUM(seconds) AS s FROM read_time GROUP BY day "
+                        "ORDER BY day DESC LIMIT ?", (days,))
+    return {"items": items}
+
+
+class NoteIn(BaseModel):
+    book: int = 0
+    chapter: int = 0
+    para: int = 0
+    text: str = ""
+    note: str = ""
+    color: str = "yellow"
+
+
+@app.post("/api/notes")
+def note_add(body: NoteIn, request: Request, x_user_token: str = Header(default="")):
+    if not body.book or body.para <= 0:
+        raise HTTPException(400, "参数不全")
+    u = cur_user(x_user_token)
+    dev = (request.headers.get("x-device") or "web")[:40]
+    with db() as c:
+        cur = c.execute("INSERT INTO chapter_notes(device,user_id,book_id,chapter_id,para,text,note,color,created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)",
+                        (dev, int(u["id"]) if u else 0, body.book, body.chapter or 0, body.para,
+                         (body.text or "")[:200], (body.note or "")[:500], body.color or "yellow", now()))
+    return {"ok": True, "id": cur.lastrowid}
+
+
+@app.get("/api/notes")
+def note_list(request: Request, book: int = 0, chapter: int = 0,
+              x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token) if x_user_token else None
+    dev = ((request.headers.get("x-device") if request else "") or "web")[:40]
+    with db() as c:
+        if u:
+            items = rows(c, "SELECT * FROM chapter_notes WHERE book_id=? AND chapter_id=? AND user_id=? "
+                            "ORDER BY para, id DESC", (book, chapter or 0, int(u["id"])))
+        else:
+            items = rows(c, "SELECT * FROM chapter_notes WHERE book_id=? AND chapter_id=? AND device=? "
+                            "ORDER BY para, id DESC", (book, chapter or 0, dev))
+    return {"items": items}
+
+
+@app.delete("/api/notes/{nid}")
+def note_del(nid: int):
+    with db() as c:
+        c.execute("DELETE FROM chapter_notes WHERE id=?", (nid,))
+    return {"ok": True}
+
+
+class ProgressIn(BaseModel):
+    book: int = 0
+    chapter: int = 0
+    pct: float = 0
+
+
+@app.post("/api/progress")
+def progress_set(body: ProgressIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        return {"ok": False, "login": False}
+    if not body.book:
+        raise HTTPException(400, "参数不全")
+    with db() as c:
+        c.execute("INSERT INTO user_state(device,book_id,last_ch,last_pct,updated_at) VALUES(?,?,?,?,?) "
+                  "ON CONFLICT(device,book_id) DO UPDATE SET last_ch=?, last_pct=?, updated_at=?",
+                  ("u%d" % u["id"], body.book, body.chapter or 0, body.pct or 0, now(),
+                   body.chapter or 0, body.pct or 0, now()))
+    return {"ok": True}
+
+
+@app.get("/api/progress")
+def progress_get(book: int = 0, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u or not book:
+        return {"login": bool(u), "last_ch": 0, "last_pct": 0}
+    with db() as c:
+        r = c.execute("SELECT last_ch, last_pct, updated_at FROM user_state WHERE device=? AND book_id=?",
+                      ("u%d" % u["id"], book)).fetchone()
+    return {"login": True, "last_ch": (r["last_ch"] if r else 0) or 0,
+            "last_pct": (r["last_pct"] if r else 0) or 0,
+            "at": r["updated_at"] if r else ""}
+
+
+class PinIn(BaseModel):
+    pinned: int = 0
+
+
+@app.post("/api/admin/comments/{cid}/pin")
+def admin_comment_pin(cid: int, body: PinIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        c.execute("UPDATE comments SET pinned=? WHERE id=?", (1 if body.pinned else 0, cid))
+    return {"ok": True}
+
+
+@app.get("/api/admin/readstats")
+def admin_readstats(x_admin_token: str = Header(default="")):
+    """阅读时长趋势：供后台数据看板画 7 天曲线。"""
+    require_admin(x_admin_token)
+    with db() as c:
+        items = rows(c, "SELECT day, SUM(seconds) AS seconds, COUNT(DISTINCT device) AS readers "
+                        "FROM read_time WHERE day>=? GROUP BY day ORDER BY day",
+                     (time.strftime("%Y-%m-%d", time.localtime(time.time() - 6 * 86400)),))
+        today = c.execute("SELECT COALESCE(SUM(seconds),0) FROM read_time WHERE day=?",
+                          (time.strftime("%Y-%m-%d"),)).fetchone()[0]
+    return {"items": items, "today_seconds": today}
+
+
+@app.get("/api/admin/import/job")
+def admin_import_job(job: str = "", x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    j = IMPORT_JOBS.get(job)
+    if not j:
+        raise HTTPException(404, "任务不存在")
+    return j
 
 
 # ---------------- 静态页面 ---------------------------

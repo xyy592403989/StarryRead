@@ -189,6 +189,7 @@ public class MainActivity extends Activity {
         web.setHapticFeedbackEnabled(false);
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
         web.addJavascriptInterface(new OfflineBridge(), "AndroidStore");
+        web.addJavascriptInterface(new UiBridge(), "UiNative");
         verifyPendingUpdate();
 
         initTts();
@@ -541,6 +542,13 @@ public class MainActivity extends Activity {
             }
             ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED;
             tts.setSpeechRate(ttsRate);
+            try {
+                tts.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            } catch (Exception e) { }
+            // 引擎初始化后立刻预热一次，避免第一次点「听书」等 1~2 秒
+            web.postDelayed(this::ttsWarmup, 400);
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override
                 public void onStart(String utteranceId) { }
@@ -689,6 +697,34 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         });
+    }
+
+    public class UiBridge {
+        /** 阅读页全屏：隐藏状态栏/导航栏，退出阅读恢复。 */
+        @JavascriptInterface
+        public void immersive(final boolean on) {
+            runOnUiThread(() -> {
+                try {
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        android.view.WindowInsetsController c = getWindow().getInsetsController();
+                        if (c != null) {
+                            if (on) {
+                                c.hide(android.view.WindowInsets.Type.systemBars());
+                                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                            } else {
+                                c.show(android.view.WindowInsets.Type.systemBars());
+                            }
+                        }
+                    } else {
+                        android.view.View v = getWindow().getDecorView();
+                        if (on) v.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                        else v.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_VISIBLE);
+                    }
+                } catch (Exception e) { }
+            });
+        }
     }
 
     public class TtsBridge {

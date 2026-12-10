@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.8.3
+version=1.9.0
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.8.3：阅读页恢复左下页码/右下电池电量；长按段落面板新增「从这一段开始听」；边听边看翻页后出现「从本页听 / 回到听书处」提示条；TTS 提前预热，点听书不再等 1-2 秒。
+changelog=1.9.0：阅读页隐藏系统状态栏（时间/信号/WiFi/电量），页码改为「当前页/总页数 页」、电量改横向电池；书城/详情接口加缓存与 GZip、关于页 ETag；书架增量同步、下一章预取、骨架屏；听书定时关闭与单章循环；段落笔记与划线、本章热门段评、顶栏快速调字号；后台评论置顶、阅读时长统计、EPUB 导入后台异步；书架分组（追更/养肥/弃文）、猜你想看、分享海报、22:00–7:00 定时夜间、账号跨设备续读。
