@@ -116,6 +116,13 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private static String normalizeBase(String url) {
+        if (url == null) return "";
+        String u = url.trim();
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        return u;
+    }
+
     private boolean isSameOrigin(String url) {
         String base = sp == null ? "" : sp.getString(KEY_URL, "");
         if (url == null || base == null || base.isEmpty()) return false;
@@ -329,7 +336,8 @@ public class MainActivity extends Activity {
                 try {
                     if (allowed && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
                         String old = sp.getString(KEY_URL, "");
-                        if (old == null || old.isEmpty()) sp.edit().putString(KEY_URL, url).apply();
+                        String normalized = normalizeBase(url);
+                        if (old == null || old.isEmpty()) sp.edit().putString(KEY_URL, normalized).apply();
                     }
                 } catch (Exception ignored) { }
             }
@@ -405,16 +413,28 @@ public class MainActivity extends Activity {
     }
 
     private void checkUpdate(final String base, final boolean manual) {
-        if (base == null || base.isEmpty()) {
+        final String baseUrl = normalizeBase(base);
+        if (baseUrl.isEmpty()) {
             if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this, "请先填写服务器地址", android.widget.Toast.LENGTH_SHORT).show());
             return;
         }
         if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this, "正在检查更新…", android.widget.Toast.LENGTH_SHORT).show());
         new Thread(() -> {
             try {
-                HttpURLConnection conn = (HttpURLConnection) new URL(base + "/api/app/version").openConnection();
+                HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + "/api/app/version").openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(6000);
+                conn.setRequestProperty("Accept", "application/json");
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    if (manual) {
+                        final int c = code;
+                        runOnUiThread(() -> android.widget.Toast.makeText(this,
+                                "检查更新失败：服务器返回 HTTP " + c, android.widget.Toast.LENGTH_LONG).show());
+                    }
+                    conn.disconnect();
+                    return;
+                }
                 BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
                 StringBuilder sb = new StringBuilder();
                 String line;
@@ -457,8 +477,9 @@ public class MainActivity extends Activity {
                     b.show();
                 });
             } catch (Exception e) {
+                final String err = e.getClass().getSimpleName();
                 if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this,
-                        "检查更新失败，请检查网络或服务器地址", android.widget.Toast.LENGTH_LONG).show());
+                        "检查更新失败：" + err + "，请确认服务器地址可访问", android.widget.Toast.LENGTH_LONG).show());
             }
         }).start();
     }
@@ -510,7 +531,7 @@ public class MainActivity extends Activity {
                 .setCancelable(false)
                 .setNegativeButton("取消", (d, w) -> { })
                 .show();
-        final String url = path.startsWith("http") ? path : (base + path);
+        final String url = path.startsWith("http") ? path : (normalizeBase(base) + path);
         new Thread(() -> {
             File outFile = new File(getCacheDir(), "updates/StarryRead-" + ver + ".apk");
             try {
@@ -1048,7 +1069,7 @@ public class MainActivity extends Activity {
         /** 供网页端「设置 → 服务器地址」读取当前地址 */
         @JavascriptInterface
         public String getServer() {
-            return sp.getString(KEY_URL, "");
+            return normalizeBase(sp.getString(KEY_URL, ""));
         }
 
         /** 供网页端「设置 → 服务器地址」保存并重连（支持外网反代 https 地址） */

@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.10
+version=1.19.11
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.10：安全修复：Android WebView 证书校验不再无条件放行、限制外链和 JS 桥来源；子管理员敏感接口收口到站长；隐藏/待审/定时书籍与草稿章节直接访问修复；后台密码改密接口加失败锁定；书籍/章节写操作清缓存；每日加密备份判断修正；TTS 引擎目录移出公开 uploads；容器安装 openssl；新增 CI 安全回归测试。
+changelog=1.19.11：修复手机客户端「检查更新失败」：兼容服务器地址末尾斜杠、HTTP 状态码错误提示、更新包下载地址归一化；Android WebView 不再无条件放行证书错误，外链和 JS 桥仅对用户配置的源开放；后台敏感接口收口到站长；隐藏/待审/定时书与草稿章节直链修复；改密/登录失败锁定；写操作清缓存；备份/上传大小限制；TTS 目录移出公开 uploads；Docker 补 openssl。
