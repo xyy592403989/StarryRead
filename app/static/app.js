@@ -1687,8 +1687,9 @@ function rdShowAd(ad, cfg) {
       <div class="rd-ad-box">
         <div class="rd-ad-head"><span>广告</span><button class="rd-ad-skip" id="rdAdSkip" disabled>请稍候</button></div>
         <div class="rd-ad-media">${isVideo
-          ? '<video id="rdAdVideo" src="' + esc(ad.image) + '" playsinline webkit-playsinline x5-playsinline autoplay muted loop></video>'
-            + '<button class="rd-ad-play" id="rdAdPlay">点击播放广告</button>'
+          ? '<video id="rdAdVideo" src="' + esc(ad.image) + '" playsinline webkit-playsinline x5-playsinline autoplay loop></video>'
+            + '<button class="rd-ad-play" id="rdAdPlay">点击播放广告（有声）</button>'
+            + '<button class="rd-ad-mute" id="rdAdMute" title="静音">🔊</button>'
           : '<img src="' + esc(ad.image) + '" alt="">'}
         </div>
         ${ad.title ? '<div class="rd-ad-title">' + esc(ad.title) + '</div>' : ''}
@@ -1708,7 +1709,14 @@ function rdShowAd(ad, cfg) {
     if (isVideo) {
       const v = mask.querySelector('#rdAdVideo');
       const playBtn = mask.querySelector('#rdAdPlay');
+      const muteBtn = mask.querySelector('#rdAdMute');
       let watched = 0, last = 0, playing = false, ending = false;
+      if (muteBtn) muteBtn.onclick = e => {
+        e.stopPropagation();
+        v.muted = !v.muted;
+        muteBtn.textContent = v.muted ? '🔇' : '🔊';
+        muteBtn.title = v.muted ? '取消静音' : '静音';
+      };
       const showPlay = () => { if (playBtn) playBtn.style.display = 'flex'; };
       const tryPlay = () => {
         const p = v.play();
@@ -1824,7 +1832,8 @@ function rdTurn(delta) {
     if (rd.page >= rd.pages - 1 && !rd.next) { toast('已是最后一章'); return; }
     rdAdBeforeTurn(() => { if (!rdAdBusy && !rdNavLock) rdGoForward(); });
   } else {
-    rdGoBack();
+    if (rd.page <= 0 && !rd.prev) { toast('已是第一章'); return; }
+    rdAdBeforeTurn(() => { if (!rdAdBusy && !rdNavLock) rdGoBack(); });
   }
 }
 

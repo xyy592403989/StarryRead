@@ -405,34 +405,43 @@ async function loadBooks() {
 }
 
 
-// 定时上架：用年/月/日/时/分下拉选择，避免手动输入格式错误
+// 定时上架：年/月/日/时/分下拉选择（年 1900–2099，时 0–24，分 0–60）
 let __pubBound = false;
+function pubatPad(n) { return String(n).padStart(2, '0'); }
+function pubatDate() {
+  const y = $('b_pubY');
+  if (!y || !y.value) return null;
+  const d = new Date(Number(y.value), Number($('b_pubM').value || 1) - 1,
+    Number($('b_pubD').value || 1), Number($('b_pubH').value || 0), Number($('b_pubMi').value || 0), 0);
+  return isNaN(d.getTime()) ? null : d;
+}
+function pubatValue() {
+  const dt = pubatDate();
+  if (!dt) return '';
+  return dt.getFullYear() + '-' + pubatPad(dt.getMonth() + 1) + '-' + pubatPad(dt.getDate())
+    + ' ' + pubatPad(dt.getHours()) + ':' + pubatPad(dt.getMinutes());
+}
 function initPubAt() {
   const y = $('b_pubY'), m = $('b_pubM'), d = $('b_pubD'), h = $('b_pubH'), mi = $('b_pubMi');
   if (!y || __pubBound) return;
   __pubBound = true;
   const now = new Date();
   y.innerHTML = '<option value="">立即上架</option>'
-    + Array.from({ length: 41 }, (_, i) => 1990 + i).map(v => '<option value="' + v + '">' + v + ' 年</option>').join('');
+    + Array.from({ length: 200 }, (_, i) => 1900 + i).map(v => '<option value="' + v + '">' + v + ' 年</option>').join('');
   m.innerHTML = Array.from({ length: 12 }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + ' 月</option>').join('');
-  h.innerHTML = Array.from({ length: 24 }, (_, i) => '<option value="' + i + '">' + String(i).padStart(2, '0') + ' 时</option>').join('');
-  mi.innerHTML = Array.from({ length: 60 }, (_, i) => '<option value="' + i + '">' + String(i).padStart(2, '0') + ' 分</option>').join('');
-  const fillDays = keep => {
-    const yy = Number(y.value || now.getFullYear()), mm = Number(m.value || 1);
-    const n = new Date(yy, mm, 0).getDate();
-    const old = keep ? Number(d.value || 1) : 1;
-    d.innerHTML = Array.from({ length: n }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + ' 日</option>').join('');
-    d.value = String(Math.min(n, Math.max(1, old)));
-  };
+  d.innerHTML = Array.from({ length: 31 }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + ' 日</option>').join('');
+  h.innerHTML = Array.from({ length: 25 }, (_, i) => '<option value="' + i + '">' + pubatPad(i) + ' 时</option>').join('');
+  mi.innerHTML = Array.from({ length: 61 }, (_, i) => '<option value="' + i + '">' + pubatPad(i) + ' 分</option>').join('');
   const sync = () => {
     const on = !!y.value;
     [m, d, h, mi].forEach(el => { el.disabled = !on; });
     if (!on) { $('b_pubPreview').textContent = '立即上架'; return; }
     if (!m.value) m.value = '1';
+    if (!d.value) d.value = '1';
     if (!h.value) h.value = '8';
     if (!mi.value) mi.value = '0';
-    fillDays(true);
-    $('b_pubPreview').textContent = '将于 ' + pubatValue() + ' 上架';
+    const v = pubatValue();
+    $('b_pubPreview').textContent = v ? ('将于 ' + v + ' 上架') : '时间无效';
   };
   y.onchange = () => {
     if (y.value) {
@@ -441,38 +450,29 @@ function initPubAt() {
       d.value = String(same ? now.getDate() : 1);
       h.value = String(same ? now.getHours() : 8);
       mi.value = String(same ? now.getMinutes() : 0);
-      fillDays(false);
     }
     sync();
   };
-  [m, d, h, mi].forEach(el => { el.onchange = () => { if (el === m) fillDays(true); sync(); }; });
+  [m, d, h, mi].forEach(el => { el.onchange = sync; });
   sync();
-}
-function pubatValue() {
-  const y = $('b_pubY');
-  if (!y || !y.value) return '';
-  const p = n => String(n).padStart(2, '0');
-  return y.value + '-' + p($('b_pubM').value || 1) + '-' + p($('b_pubD').value || 1)
-    + ' ' + p($('b_pubH').value || 0) + ':' + p($('b_pubMi').value || 0);
 }
 function pubatSet(str) {
   initPubAt();
   const y = $('b_pubY');
   if (!y) return;
   const mt = String(str || '').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
-  if (!mt || Number(mt[1]) < 1990 || Number(mt[1]) > 2030) {
-    y.value = ''; $('b_pubM').value = ''; $('b_pubH').value = ''; $('b_pubMi').value = '';
-    y.onchange && y.onchange();
-    $('b_pubPreview').textContent = '立即上架';
+  if (!mt || Number(mt[1]) < 1900 || Number(mt[1]) > 2099) {
+    y.value = '';
+    y.onchange();
     return;
   }
-  y.value = mt[1]; $('b_pubM').value = String(Number(mt[2])); $('b_pubH').value = String(Number(mt[4])); $('b_pubMi').value = String(Number(mt[5]));
-  y.onchange && y.onchange();
-  $('b_pubM').value = String(Number(mt[2])); $('b_pubH').value = String(Number(mt[4])); $('b_pubMi').value = String(Number(mt[5]));
+  y.value = mt[1];
+  y.onchange();
+  $('b_pubM').value = String(Number(mt[2]));
   $('b_pubD').value = String(Number(mt[3]));
-  $('b_pubM').onchange && $('b_pubM').onchange();
-  $('b_pubD').value = String(Number(mt[3]));
-  $('b_pubPreview').textContent = pubatValue() ? ('将于 ' + pubatValue() + ' 上架') : '立即上架';
+  $('b_pubH').value = String(Math.min(24, Number(mt[4])));
+  $('b_pubMi').value = String(Math.min(60, Number(mt[5])));
+  $('b_pubPreview').textContent = pubatValue() ? ('将于 ' + pubatValue() + ' 上架') : '时间无效';
 }
 initPubAt();
 

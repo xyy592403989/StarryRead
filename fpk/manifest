@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.16.6
+version=1.16.7
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.16.6：修复视频广告不自动播放、未播满设定秒数提前消失（改为静音自动播放、循环累计播放时长、看满30秒才关闭）；修复快速连点翻页跨章错乱和误报无网络；后台广告列表新增编辑；书籍定时上架改为 1990–2030 年/月/日/时/分下拉选择。
+changelog=1.16.7：视频广告改为有声自动播放，右上角新增静音开关（静音/取消静音）；前翻、后翻都会按次数触发广告；书籍定时上架下拉扩展到 1900–2099 年、1–12 月、1–31 日、0–24 时、0–60 分。
