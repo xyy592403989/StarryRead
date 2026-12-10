@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.12
+version=1.19.13
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.12：后台上传用户列表增加最后登录 IP（兼容 IPv4/IPv6）；后台评论列表增加书籍、章节、段落和原段引用，便于定位评论出处；其余为 1.19.11 的安全与更新检查修复。
+changelog=1.19.13：移除 MIT 许可证文件及页面开源协议入口，改为自有版权声明；不再在仓库和页面中包含公司名称。
