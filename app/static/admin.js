@@ -60,7 +60,7 @@ $('loginBtn').onclick = async () => {
 
 // ---------- tab ----------
 const TAB_TITLES = { books: '书籍', review: '审核', chapters: '章节', rec: '智能推荐', cats: '分类', tts: '语音听书', collections: '书单',
-  comments: '评论', users: '用户', stats: '数据', tools: '工具', about: '关于' };
+  comments: '评论', users: '用户', stats: '数据', tools: '工具', sources: '书源', about: '关于' };
 document.querySelectorAll('.tabs button').forEach(btn => {
   btn.onclick = () => {
     const h = $('admTitle');
@@ -73,6 +73,7 @@ document.querySelectorAll('.tabs button').forEach(btn => {
     if (btn.dataset.tab === 'about') loadAbout();
     if (btn.dataset.tab === 'stats') { loadStats(); loadRetention(); fillFunBooks(); loadConversion(); loadSearchWords(); }
     if (btn.dataset.tab === 'tools') { bindTools(); loadBackups(); }
+    if (btn.dataset.tab === 'sources') { bindSources(); loadSources(); }
     if (btn.dataset.tab === 'review') loadReviewBooks();
   };
 });
@@ -890,26 +891,72 @@ document.addEventListener('DOMContentLoaded', () => {
   const r2 = document.getElementById('usRefresh'); if (r2) r2.onclick = () => loadUsersAdmin(1);
 });
 
+/* ---------- 书源管理 ---------- */
+let srcBound = false;
+async function loadSources() {
+  const box = $('srcList');
+  if (!box) return;
+  box.innerHTML = '加载中…';
+  try {
+    const d = await api('/api/admin/sources');
+    const items = d.items || [];
+    if (!items.length) { box.innerHTML = '<div class="hint">还没有书源，先导入 JSON。</div>'; return; }
+    box.innerHTML = '<div class="hint" style="margin-bottom:8px">共 ' + items.length + ' 条，已启用 ' + (items.filter(x => x.enabled).length) + ' 条；规则含 JS 的源默认停用。</div>'
+      + items.map(x => `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #eee;flex-wrap:wrap">
+          <span style="font-size:13px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.name)}">${esc(x.name)}</span>
+          <span class="hint" style="font-size:11px">${x.supported ? '可解析' : '含 JS/暂不支持'}</span>
+          <span class="hint" style="font-size:11px">${x.enabled ? '已启用' : '已停用'}</span>
+          <button class="mini" data-src-tog="${x.id}" data-on="${x.enabled ? 0 : 1}">${x.enabled ? '停用' : '启用'}</button>
+          <button class="mini" data-src-test="${x.id}">测试</button>
+          <button class="mini" data-src-del="${x.id}">删除</button>
+        </div>`).join('');
+    box.querySelectorAll('[data-src-tog]').forEach(b => b.onclick = async () => {
+      try { await api('/api/admin/sources/' + b.dataset.srcTog + '/toggle', json('POST', { enabled: b.dataset.on === '1' })); loadSources(); }
+      catch (e) { alert('操作失败：' + e.message); }
+    });
+    box.querySelectorAll('[data-src-test]').forEach(b => b.onclick = async () => {
+      const q = prompt('搜索关键词', '红楼梦'); if (!q) return;
+      b.disabled = true; const old = b.textContent; b.textContent = '测试中';
+      try {
+        const r = await api('/api/admin/sources/' + b.dataset.srcTest + '/test?q=' + encodeURIComponent(q), { method: 'POST' });
+        alert('命中 ' + (r.items || []).length + ' 本' + (r.errors && r.errors.length ? '\n' + r.errors[0].error : ''));
+      } catch (e) { alert('测试失败：' + e.message); }
+      finally { b.disabled = false; b.textContent = old; }
+    });
+    box.querySelectorAll('[data-src-del]').forEach(b => b.onclick = async () => {
+      if (!confirm('删除这个书源？')) return;
+      try { await api('/api/admin/sources/' + b.dataset.srcDel, { method: 'DELETE' }); loadSources(); }
+      catch (e) { alert('删除失败：' + e.message); }
+    });
+  } catch (e) { box.innerHTML = '<div class="err">加载失败：' + esc(e.message) + '</div>'; }
+}
+
+function bindSources() {
+  if (srcBound) return; srcBound = true;
+  const pick = $('srcPick'), file = $('srcFile'), msg = $('srcMsg');
+  if (pick && file) pick.onclick = () => file.click();
+  if (file) file.onchange = async () => {
+    const f = file.files && file.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append('file', f, f.name);
+    msg.textContent = '导入中…';
+    try {
+      const r = await api('/api/admin/sources/import', { method: 'POST', body: fd });
+      msg.textContent = '导入完成：新增 ' + r.added + '，更新 ' + r.updated + '，可解析 ' + r.supported + ' / 共 ' + r.total;
+      file.value = ''; loadSources();
+    } catch (e) { msg.textContent = '导入失败：' + e.message; }
+  };
+  const refresh = $('srcRefresh'); if (refresh) refresh.onclick = () => loadSources();
+}
+
 async function boot() {
   const who = $('admWho');
   const role = localStorage.getItem('novel:adminRole') || 'owner';
   if (who) who.textContent = ({ owner: '站长', editor: '编辑' }[role] || '站长');
   const wrapMain = $('main'); if (wrapMain) wrapMain.style.display = 'block';
-  // 站长只做审核：隐藏书籍/章节的编辑入口；作者在手机端上传
+  // 站长拥有全部权限：书籍/章节/审核/工具都保留；编辑账号只隐藏站长级入口
   document.querySelectorAll('.tabs button').forEach(b => {
-    if (role === 'owner' && (b.dataset.tab === 'books' || b.dataset.tab === 'chapters')) b.style.display = 'none';
-    if (role !== 'owner' && (b.dataset.tab === 'review' || b.dataset.tab === 'tools' || b.dataset.tab === 'tts')) b.style.display = 'none';
+    if (role !== 'owner' && (b.dataset.tab === 'review' || b.dataset.tab === 'tools' || b.dataset.tab === 'tts' || b.dataset.tab === 'sources')) b.style.display = 'none';
   });
-  if (role === 'owner') {
-    const tb = $('tab-books'), tr = $('tab-review');
-    if (tb) tb.style.display = 'none';
-    if (tr) tr.style.display = 'block';
-    document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('on'));
-    const rb = document.querySelector('.tabs button[data-tab="review"]');
-    if (rb) rb.classList.add('on');
-    const h = $('admTitle'); if (h) h.textContent = '审核';
-    loadReviewBooks();
-  }
   api('/api/about').then(d => {
     const v = $('admVer'); if (v) v.textContent = 'v' + (d.version || '--');
   }).catch(() => { });

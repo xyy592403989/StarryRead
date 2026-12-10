@@ -770,3 +770,6 @@ body.night .dl-cover{background:#33251c;color:#e0b07c}
 .fn-found button span{display:block;color:#8f8f98;font-size:12px}
 .fn-found-tip{color:#9b9ba5;font-size:12px;line-height:1.6;padding:2px 4px}
 
+
+body.rdf-serif .source-content{font-family:"Songti SC","Noto Serif CJK SC","SimSun",Georgia,serif}
+body.rdf-kai .source-content{font-family:"Kaiti SC","KaiTi","STKaiti","Noto Serif CJK SC",serif}

@@ -14,10 +14,13 @@ RUN pip install --no-cache-dir \
     "uvicorn[standard]>=0.30,<0.36" \
     "python-multipart>=0.0.9" \
     "websocket-client>=1.8,<2" \
-    "cryptography>=45,<52"
+    "cryptography>=45,<52" \
+    "beautifulsoup4>=4.13,<5" \
+    "soupsieve>=2.6,<3"
 
 ENV DATA_DIR=/data \
     ADMIN_PASSWORD=tomato123 \
+    SOURCE_SEED=1 \
     TZ=Asia/Shanghai
 
 VOLUME ["/data"]

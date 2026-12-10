@@ -32,6 +32,7 @@ from pathlib import Path
 
 from migrations import SCHEMA_VERSION, apply_migrations
 from discover import start_responder as start_discovery_responder
+import sources as source_engine
 from typing import Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
@@ -1005,6 +1006,8 @@ def auto_cover(title, author=""):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    source_engine.init_sources()
+    source_engine.seed_if_empty()
     migrate_internal_tts_dirs()
     try: start_backup_thread()
     except Exception: pass
@@ -1105,7 +1108,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.19.18"
+APP_VERSION = "1.19.19"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -2026,6 +2029,10 @@ def norm_tags(raw: str) -> str:
     return " ".join(out[:6])
 
 
+class SourceToggleIn(BaseModel):
+    enabled: bool = True
+
+
 class BookIn(BaseModel):
     title: str
     author: str = ""
@@ -2129,6 +2136,76 @@ def admin_book_delete(book_id: int, request: Request, x_admin_token: str = Heade
         _CACHE.clear()
     audit(request, "删除书籍", (title["title"] if title else "") + "#%d" % book_id)
     return {"ok": True}
+
+
+@app.get("/api/source/search")
+def source_search(q: str = "", source_id: int = 0):
+    q = (q or "").strip()
+    if not q:
+        return {"items": [], "errors": []}
+    try:
+        return source_engine.search_sources(q, sid=source_id)
+    except Exception as e:
+        raise HTTPException(500, "书源搜索失败：" + str(e)[:80])
+
+
+@app.get("/api/source/book")
+def source_book(source_id: int, url: str):
+    try:
+        return source_engine.get_book(source_id, url)
+    except Exception as e:
+        raise HTTPException(502, "书源详情失败：" + str(e)[:100])
+
+
+@app.get("/api/source/chapter")
+def source_chapter(source_id: int, url: str, book_url: str = "", index: int = -1):
+    try:
+        return source_engine.get_chapter(source_id, url, book_url=book_url, index=index)
+    except Exception as e:
+        raise HTTPException(502, "书源正文失败：" + str(e)[:100])
+
+
+@app.get("/api/admin/sources")
+def admin_sources(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    return {"items": source_engine.list_sources()}
+
+
+@app.post("/api/admin/sources/import")
+async def admin_sources_import(file: UploadFile = File(...), x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    raw = await file.read()
+    if len(raw) > 12 * 1024 * 1024:
+        raise HTTPException(413, "书源 JSON 不能超过 12MB")
+    try:
+        data = json.loads(raw.decode("utf-8-sig", errors="replace"))
+    except Exception as e:
+        raise HTTPException(400, "JSON 解析失败：" + str(e)[:80])
+    if isinstance(data, dict):
+        data = data.get("sources") or data.get("items") or [data]
+    if not isinstance(data, list):
+        raise HTTPException(400, "书源文件必须是数组")
+    return source_engine.import_sources(data)
+
+
+@app.post("/api/admin/sources/{sid}/toggle")
+def admin_source_toggle(sid: int, body: SourceToggleIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    source_engine.toggle_source(sid, body.enabled)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/sources/{sid}")
+def admin_source_delete(sid: int, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    source_engine.delete_source(sid)
+    return {"ok": True}
+
+
+@app.post("/api/admin/sources/{sid}/test")
+def admin_source_test(sid: int, q: str = "红楼梦", x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    return source_engine.search_sources(q, sid=sid, limit=1)
 
 
 @app.get("/api/admin/books/{book_id}/chapters")

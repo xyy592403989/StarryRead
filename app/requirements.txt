@@ -4,3 +4,5 @@ pydantic==1.10.24
 python-multipart==0.0.20
 websocket-client==1.9.0
 cryptography>=45,<52
+beautifulsoup4==4.15.0
+soupsieve==2.10

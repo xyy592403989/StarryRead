@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.18
+version=1.19.19
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.18：修复阅读页返回逐章倒退的问题；返回直接回书籍详情，不再把翻章写进历史。
+changelog=1.19.19：恢复站长上传/编辑/删除书籍权限；新增书源 JSON 导入与手机端书源搜索阅读；修复字号/字体/行距设置在重启后被重置。

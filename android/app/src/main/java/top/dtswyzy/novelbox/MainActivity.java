@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private static final String PREF = "novelbox";
     private static final String KEY_URL = "server_url";
     private static final String KEY_USER = "server_user";
+    private static final String KEY_READER = "reader_prefs";
     private static final String KEY_SKIP_VER = "skip_version";
     // 不再内置固定服务器地址；首次启动进「连接飞牛」页，由用户自己填局域网/反代地址
     private static final String CONNECT_PAGE = "file:///android_asset/connect.html";
@@ -1114,6 +1115,18 @@ public class MainActivity extends Activity {
                 web.loadUrl(target);
                 checkUpdate(target);
             });
+        }
+
+        /** 阅读设置备份：WebView localStorage 被系统清掉时，仍能恢复字号/字体/行距 */
+        @JavascriptInterface
+        public String readerPrefs() {
+            return sp.getString(KEY_READER, "");
+        }
+
+        @JavascriptInterface
+        public void saveReaderPrefs(String json) {
+            if (json == null || json.isEmpty()) return;
+            sp.edit().putString(KEY_READER, json).apply();
         }
 
         /** 网页启动时取一次账号密码；取完即清空内存，不写进 localStorage */

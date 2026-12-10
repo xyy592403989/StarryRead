@@ -26,21 +26,49 @@ const readCount = () => Object.keys(localStorage).filter(k => k.startsWith('nove
 const getFont = () => Number(localStorage.getItem('novel:font') || 17);
 const getLH = () => { const v = Number(localStorage.getItem('novel:lh') || 0); return v > 0 ? v : 1.85; };
 const getPM = () => { const v = Number(localStorage.getItem('novel:pm') || 0); return v > 0 ? v : 0.78; };
+const READER_PREF_KEYS = {
+  font: 'novel:font', lh: 'novel:lh', pm: 'novel:pm', fontfam: 'novel:fontfam',
+  anim: 'novel:rdAnim', theme: 'novel:theme', hant: 'novel:hant',
+  nightAuto: 'novel:nightAuto', ttsEngine: 'novel:ttsEngine', ttsEdgeVoice: 'novel:ttsEdgeVoice',
+  ttsModel: 'novel:ttsModel', ttsDialogVoice: 'novel:ttsDialogVoice', ttsLoop: 'novel:ttsLoop',
+};
+function restoreReaderPrefs() {
+  try {
+    if (!window.UiNative || !UiNative.readerPrefs) return;
+    const n = JSON.parse(UiNative.readerPrefs() || '{}');
+    Object.keys(READER_PREF_KEYS).forEach(k => {
+      const lk = READER_PREF_KEYS[k];
+      if (!localStorage.getItem(lk) && n[k] != null) localStorage.setItem(lk, String(n[k]));
+    });
+  } catch (e) { }
+}
+function persistReaderPrefs() {
+  try {
+    if (!window.UiNative || !UiNative.saveReaderPrefs) return;
+    const o = {};
+    Object.keys(READER_PREF_KEYS).forEach(k => {
+      const v = localStorage.getItem(READER_PREF_KEYS[k]);
+      if (v != null) o[k] = v;
+    });
+    UiNative.saveReaderPrefs(JSON.stringify(o));
+  } catch (e) { }
+}
 function applyLook() {
   try {
     document.documentElement.style.setProperty('--rd-lh', String(getLH()));
     document.documentElement.style.setProperty('--rd-pm', getPM() + 'em');
   } catch (e) { }
 }
-function setLH(v) { localStorage.setItem('novel:lh', String(v)); applyLook(); refreshReader(); }
-function setPM(v) { localStorage.setItem('novel:pm', String(v)); applyLook(); refreshReader(); }
+function setLH(v) { localStorage.setItem('novel:lh', String(v)); persistReaderPrefs(); applyLook(); refreshReader(); }
+function setPM(v) { localStorage.setItem('novel:pm', String(v)); persistReaderPrefs(); applyLook(); refreshReader(); }
 function refreshReader() {
   const b = document.getElementById('rdBody');
   if (b && typeof rdLayout === 'function') rdLayout(true);
 }
 function setFont(v) {
-  v = Math.min(24, Math.max(13, Number(v) || 17));
+  v = Math.min(30, Math.max(12, Number(v) || 17));
   localStorage.setItem('novel:font', String(v));
+  persistReaderPrefs();
   const el = document.querySelector('.reader .content');
   if (el) el.style.fontSize = v + 'px';
   const rdBody = document.getElementById('rdBody');
@@ -57,6 +85,7 @@ function toHant(t) {
 }
 function setHant(on) {
   localStorage.setItem('novel:hant', on ? '1' : '0');
+  persistReaderPrefs();
   toast(on ? '已切换为繁体' : '已切换为简体');
   if (typeof rd !== 'undefined' && rd && rd.cid) { const cid = rd.cid; const pg = rd.page; renderRead(cid).then(() => { if (typeof rdJumpPos === 'function') rdJumpPos(pg, 1); }); }
   else route();
@@ -70,12 +99,13 @@ function applyFontFam() {
 }
 function setFontFam(f) {
   localStorage.setItem('novel:fontfam', f);
+  persistReaderPrefs();
   applyFontFam(); refreshReader();
   toast('字体已切换为' + (FONTFAMS.find(x => x[0] === f) || FONTFAMS[0])[1]);
 }
 const ANIMS = [['none', '无动画'], ['slide', '平移'], ['cover', '覆盖'], ['fade', '淡入']];
 const getAnim = () => localStorage.getItem('novel:rdAnim') || 'none';
-function setAnim(a) { localStorage.setItem('novel:rdAnim', a); toast('翻页动画：' + (ANIMS.find(x => x[0] === a) || ANIMS[0])[1]); }
+function setAnim(a) { localStorage.setItem('novel:rdAnim', a); persistReaderPrefs(); toast('翻页动画：' + (ANIMS.find(x => x[0] === a) || ANIMS[0])[1]); }
 
 // ---------- 外观：跟随系统 / 浅色 / 深色 / 水墨屏 ----------
 const THEMES = [['auto', '跟随系统'], ['light', '浅色模式'], ['dark', '深色模式'], ['paper', '水墨屏模式']];
@@ -108,6 +138,7 @@ function applyTheme() {
 const applyNight = applyTheme;
 function setTheme(t) {
   localStorage.setItem('novel:theme', t);
+  persistReaderPrefs();
   localStorage.removeItem('novel:night');
   applyTheme();
   route();
@@ -721,7 +752,7 @@ function openSheet(title, body) {
   m.addEventListener('click', e => { if (e.target === m || e.target.classList.contains('set-x')) closeSheet(); });
   return m;
 }
-function setStore(k, v) { localStorage.setItem(k, v); if (k === 'novel:ttsEngine') ttsOptsCache = null; }
+function setStore(k, v) { localStorage.setItem(k, v); persistReaderPrefs(); if (k === 'novel:ttsEngine') ttsOptsCache = null; }
 
 function voiceLabel() {
   const c = ttsCfg();
@@ -790,6 +821,7 @@ function openSettings(kind) {
     if (na) na.onclick = () => {
       const on = localStorage.getItem('novel:nightAuto') !== '1';
       localStorage.setItem('novel:nightAuto', on ? '1' : '0');
+      persistReaderPrefs();
       na.querySelector('.val').textContent = on ? '已开启' : '关闭';
       applyTheme();
       toast(on ? '22:00–7:00 自动夜间' : '已关闭定时夜间');
@@ -1534,7 +1566,7 @@ function rdLayout(keepPage) {
   });
 
   // 分页缓存：同章 + 同字号/行距/段距 + 同宽度可直接复用
-  const cacheKey = 'novel:pgc:' + (rd.cid || 0) + ':' + fs + ':' + width + ':' + lh + ':' + pm;
+  const cacheKey = 'novel:pgc:' + (rd.cid || 0) + ':' + fs + ':' + width + ':' + lh + ':' + pm + ':' + getFontFam();
   if (items.length && !rd._splitting) {
     try {
       const counts = JSON.parse(localStorage.getItem(cacheKey) || 'null');
@@ -2671,7 +2703,8 @@ function renderSearch(q) {
       <button class="set-chip" data-sm="full">正文全文</button>
     </div>
     <div id="sug" class="sug-list"></div>
-    <div id="result"></div>`;
+    <div id="result"></div>
+    <div id="srcResult"></div>`;
   const input = document.getElementById('q');
   const sug = document.getElementById('sug');
   let sugTimer = 0;
@@ -2719,7 +2752,8 @@ function renderSearch(q) {
         <span class="arrow">›</span></a>`;
     box.innerHTML = (d.items.length
       ? `<div class="card list">${d.items.map(rowCard).join('')}</div>`
-      : '<div class="empty">本站还没有这本书，去番茄小说里搜一下</div>') + online;
+      : '<div class="empty">本站还没有这本书，下面可以试试书源</div>') + online;
+    loadSourceSearch(kw);
   };
   sug.innerHTML = ''; showHot();
   input.addEventListener('input', () => {
@@ -2801,6 +2835,77 @@ async function renderTags() {
 }
 
 // ---------- 路由 ----------
+async function loadSourceSearch(kw) {
+  const box = document.getElementById('srcResult');
+  if (!box) return;
+  box.innerHTML = '<div class="hint" style="padding:14px 2px">正在从书源里找…</div>';
+  try {
+    const d = await api('/api/source/search?q=' + encodeURIComponent(kw));
+    if (!d.items || !d.items.length) {
+      box.innerHTML = (d.errors && d.errors.length)
+        ? '<div class="hint" style="padding:8px 2px">书源暂时没有结果（' + esc(d.errors[0].error || '') + '）</div>'
+        : '<div class="hint" style="padding:8px 2px">书源里也没有找到「' + esc(kw) + '」</div>';
+      return;
+    }
+    box.innerHTML = '<div class="sug-hd" style="padding:8px 2px">书源结果 · ' + d.items.length + ' 本</div>'
+      + '<div class="card list">' + d.items.map(x => `<a class="set-row" style="display:block;text-decoration:none;color:inherit" href="#/source-book?sid=${x.source_id}&u=${encodeURIComponent(x.url)}">
+        <div style="display:flex;gap:10px;align-items:flex-start">
+          ${x.cover ? `<img src="${esc(x.cover)}" alt="" style="width:44px;height:58px;object-fit:cover;border-radius:6px;flex:none" loading="lazy">` : ''}
+          <div style="min-width:0;flex:1">
+            <div style="font-size:15px;color:#222;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</div>
+            <div style="font-size:12px;color:#888;margin-top:3px">${esc(x.author || '佚名')} · ${esc(x.source_name || '')}</div>
+            <div style="font-size:12px;color:#999;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.intro || '')}</div>
+          </div>
+        </div></a>`).join('') + '</div>';
+  } catch (e) {
+    box.innerHTML = '<div class="hint" style="padding:8px 2px">书源搜索失败：' + esc(e.message) + '</div>';
+  }
+}
+
+async function renderSourceBook(sid, url) {
+  headerBack('书源详情');
+  view.innerHTML = '<div class="empty">正在读取书源…</div>';
+  const d = await api('/api/source/book?source_id=' + sid + '&url=' + encodeURIComponent(url));
+  view.innerHTML = `<div style="padding:18px 16px 8px;display:flex;gap:14px">
+      ${d.cover ? `<img src="${esc(d.cover)}" alt="" style="width:92px;height:122px;object-fit:cover;border-radius:8px;flex:none">` : ''}
+      <div style="min-width:0">
+        <div style="font-size:22px;font-weight:700;line-height:1.3">${esc(d.name || '未命名')}</div>
+        <div style="font-size:13px;color:#888;margin-top:8px">${esc(d.author || '佚名')} · 来源：${esc(d.source_name || '')}</div>
+        <div style="font-size:12px;color:#999;margin-top:6px">${(d.chapters || []).length} 章</div>
+      </div></div>
+    <div style="padding:0 16px 12px;font-size:13px;color:#666;line-height:1.8">${esc(d.intro || '')}</div>
+    <div class="card list" style="margin:8px 16px 18px">
+      ${(d.chapters || []).length ? d.chapters.map((c, i) => `<a class="set-row" style="display:block;text-decoration:none;color:#333" href="#/source-read?sid=${sid}&u=${encodeURIComponent(c.url)}&b=${encodeURIComponent(url)}&i=${i}">${esc(c.title)}</a>`).join('') : '<div class="empty">这个源没有解析到目录</div>'}
+    </div>`;
+}
+
+function goSourceRead(sid, u, b, i) {
+  const h = '#/source-read?sid=' + sid + '&u=' + encodeURIComponent(u) + '&b=' + encodeURIComponent(b) + '&i=' + i;
+  if (location.hash.indexOf('#/source-read') === 0) {
+    try { history.replaceState(null, '', h); } catch (e) { location.hash = h; return; }
+    route(); return;
+  }
+  location.hash = h;
+}
+
+async function renderSourceRead(sid, u, b, i) {
+  headerBack('书源阅读');
+  view.innerHTML = '<div class="empty">正在读取正文…</div>';
+  const d = await api('/api/source/chapter?source_id=' + sid + '&url=' + encodeURIComponent(u) + '&book_url=' + encodeURIComponent(b) + '&index=' + i);
+  const paras = (d.content || '').split(/\n+/).filter(x => x.trim());
+  view.innerHTML = `<div style="padding:16px 18px 90px">
+      <div style="font-size:15px;color:#888;margin-bottom:12px">${esc(d.title || '')}</div>
+      <div class="source-content" style="font-size:${getFont()}px;line-height:${getLH()};color:#1d1d1f">${paras.map(x => `<p style="margin:0 0 ${getPM()}em">${esc(x)}</p>`).join('') || '<div class="empty">这个源没有解析到正文（可能需登录或规则不支持）</div>'}</div>
+    </div>
+    <div style="position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #eee;display:flex;gap:10px;z-index:20">
+      <button class="btn ghost" id="srcPrev" style="flex:1" ${d.prev_url ? '' : 'disabled'}>上一章</button>
+      <button class="btn" id="srcNext" style="flex:1" ${d.next_url ? '' : 'disabled'}>下一章</button>
+    </div>`;
+  const prev = document.getElementById('srcPrev'), next = document.getElementById('srcNext');
+  if (prev && d.prev_url) prev.onclick = () => goSourceRead(sid, d.prev_url, b, Math.max(0, i - 1));
+  if (next && d.next_url) next.onclick = () => goSourceRead(sid, d.next_url, b, i + 1);
+}
+
 async function route() {
   const hash = location.hash || '#/';
   try { if (window.UiNative) window.UiNative.immersive(hash.indexOf('#/read') === 0); } catch (e) { }
@@ -2808,6 +2913,7 @@ async function route() {
   const path = hash.replace(/^#\//, '');
   const parts = path.split('?')[0].split('/');
   const q = new URLSearchParams(path.split('?')[1] || '').get('q') || '';
+  const sp = new URLSearchParams(path.split('?')[1] || '');
   document.body.classList.remove('reading');
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.remove('active'));
   view.innerHTML = '';
@@ -2836,6 +2942,8 @@ async function route() {
     else if (parts[0] === 'tags') { setTab('home'); await renderTags(); }
     else if (parts[0] === 'search') { setTab('home'); renderSearch(q); }
     else if (parts[0] === 'collection' && parts[1]) { setTab('home'); await renderCollection(parts[1]); }
+    else if (parts[0] === 'source-book' && sp.get('sid') && sp.get('u')) { setTab('home'); await renderSourceBook(Number(sp.get('sid')), sp.get('u')); }
+    else if (parts[0] === 'source-read' && sp.get('sid') && sp.get('u')) { setTab('home'); await renderSourceRead(Number(sp.get('sid')), sp.get('u'), sp.get('b') || '', Number(sp.get('i') || 0)); }
     else { setTab('home'); await renderHome('推荐'); }
   } catch (e) {
     view.innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`;
@@ -3529,6 +3637,8 @@ window.ttsStop = () => { if (tts.playing) stopTts(); };
 window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
 
 (async function boot() {
+  restoreReaderPrefs();
+  persistReaderPrefs();
   applyLook();
   applyFontFam();
   // 提前预热系统 TTS，点听书时不再等 1-2 秒
