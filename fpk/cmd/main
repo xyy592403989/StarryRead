@@ -15,7 +15,7 @@ start_app() {
   fi
   mkdir -p "${TRIM_PKGVAR}/data" "${TRIM_PKGVAR}/lib"
   cd "${TRIM_APPDEST}" || return 1
-  PYTHONPATH="${TRIM_PKGVAR}/lib" \
+  PYTHONPATH="${TRIM_PKGVAR}/vendor:${TRIM_PKGVAR}/lib" \
   DATA_DIR="${TRIM_PKGVAR}/data" \
   ADMIN_PASSWORD="${ADMIN_PASSWORD:-admin}" \
   nohup python3 -m uvicorn main:app --host 0.0.0.0 --port "${PORT}" >> "${LOGFILE}" 2>&1 &

@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.16.0
+version=1.16.1
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=true
 ctl_stop=true
-changelog=1.16.0：按飞牛开发者规范整理应用包——补齐 wizard 目录、声明 python312 运行时并修正脚本 PATH、明确专用运行用户、关闭无关授权目录、停止逻辑改为按 PID/端口精确结束；打包脚本支持开发者证书签名（未配证书仍为 --nosign 本地调试包）。
+changelog=1.16.1：修复飞牛安装时 Python 依赖联网安装失败——改为内置纯 Python wheel 离线解包，不再依赖外网与 pip；未声明 TTS 可选依赖失败不再阻断安装。
