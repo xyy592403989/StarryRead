@@ -189,6 +189,11 @@ public class MainActivity extends Activity {
         btnRetry.setOnClickListener(v -> reloadCurrent());
         errBox.addView(btnRetry);
 
+        Button btnOffline = new Button(this);
+        btnOffline.setText("进入离线书库");
+        btnOffline.setOnClickListener(v -> loadOfflinePage());
+        errBox.addView(btnOffline);
+
         Button btnServer = new Button(this);
         btnServer.setText("修改服务器地址");
         btnServer.setOnClickListener(v -> showServerDialog());
@@ -236,9 +241,8 @@ public class MainActivity extends Activity {
                 if (request != null && request.isForMainFrame()) {
                     String target = request.getUrl() == null ? "" : request.getUrl().toString();
                     String desc = error == null ? "" : String.valueOf(error.getDescription());
-                    if (target.startsWith("file://")) { showError(target, desc); return; }
-                    // 连不上服务器（断网/外出无网）→ 自动进入内置离线页，读已下载的书
-                    loadOfflinePage();
+                    // 不再静默跳离线页：先把真实地址和错误原因显示出来，用户可重试/改地址/主动进离线书库
+                    showError(target, desc);
                 }
             }
 
@@ -1125,8 +1129,9 @@ public class MainActivity extends Activity {
         sb.append("\n常见原因：\n");
         sb.append("1. 不在同一局域网时，192.168.x.x 这类地址外网访问不到；\n");
         sb.append("2. 反向代理域名/端口没通，或域名解析失败；\n");
-        sb.append("3. NAS 上的「星空书城」应用没启动。\n\n");
-        sb.append("可以点「修改服务器地址」填外网地址，例如 https://你的域名");
+        sb.append("3. NAS 上的「星空书城」应用没启动；\n");
+        sb.append("4. 飞牛 FN Connect 隧道没开，或地址只填了 FN ID、没填完整 https:// 地址。\n\n");
+        sb.append("可以点「修改服务器地址」重填，或点「进入离线书库」先看已下载的书。");
         errText.setText(sb.toString());
         errText.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         errBox.setVisibility(View.VISIBLE);
