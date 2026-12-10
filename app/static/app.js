@@ -3089,7 +3089,7 @@ function openFnosLogin(prefillUser) {
     + '<div class="fn-logo">星</div>'
     + '<div class="fn-name">星空书城</div>'
     + '<div class="fn-sub">用飞牛账号登录</div>'
-    + '<div class="fn-server"><span>服务器</span><b id="fnSrv">' + esc(fnServerName()) + '</b>'
+    + '<div class="fn-server"><span>服务器</span><input id="fnSrv" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(fnServerName()) + '">'
     + '<button id="fnSwitch">切换</button></div>'
     + '<input class="fn-input" id="fnUser" placeholder="飞牛账号 / 用户名" autocomplete="username" value="' + esc(prefillUser || '') + '">'
     + '<input class="fn-input" id="fnPwd" type="password" placeholder="飞牛密码" autocomplete="current-password">'
@@ -3100,11 +3100,18 @@ function openFnosLogin(prefillUser) {
     + '</div>';
   document.body.appendChild(mask);
   const sw = document.getElementById('fnSwitch');
-  if (window.UiNative && window.UiNative.openServerSettings) {
-    sw.onclick = () => { try { window.UiNative.openServerSettings(); } catch (e) { } };
-  } else {
-    sw.style.display = 'none';
-  }
+  const srv = document.getElementById('fnSrv');
+  const changeServer = () => {
+    let raw = (srv.value || '').trim().replace(/\/+$/, '');
+    if (!raw) return fnGateError('请填写服务器地址');
+    if (!/^https?:\/\//i.test(raw)) raw = (location.protocol === 'https:' ? 'https://' : 'http://') + raw;
+    try {
+      if (window.UiNative && window.UiNative.connect) { window.UiNative.connect(raw, '', '', false); return; }
+    } catch (e) { }
+    location.href = raw;
+  };
+  if (sw) sw.onclick = changeServer;
+  if (srv) srv.addEventListener('keydown', e => { if (e.key === 'Enter') changeServer(); });
   document.getElementById('fnGo').onclick = async () => {
     const u = (document.getElementById('fnUser').value || '').trim();
     const p = (document.getElementById('fnPwd').value || '');

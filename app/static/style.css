@@ -711,7 +711,7 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 .fn-sub{font-size:13px;color:#9b9ba5;margin-bottom:26px}
 .fn-server{display:flex;align-items:center;gap:8px;background:#141416;border:1px solid #26262b;border-radius:14px;padding:12px 14px;margin-bottom:14px;text-align:left}
 .fn-server span{font-size:12px;color:#8f8f98;flex:none}
-.fn-server b{font-size:13px;font-weight:500;color:#e8e8ec;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.fn-server input{min-width:0;flex:1;background:none;border:0;outline:none;color:#e8e8ec;font-size:13px;font-family:inherit;padding:0}
 .fn-server button{border:0;background:none;color:#ff5d72;font-size:12px;padding:2px 4px;flex:none}
 .fn-input{display:block;width:100%;box-sizing:border-box;height:52px;margin-bottom:12px;padding:0 18px;border-radius:26px;border:1px solid #2c2c31;
   background:#1b1b1f;color:#fff;font-size:15px;outline:none}
