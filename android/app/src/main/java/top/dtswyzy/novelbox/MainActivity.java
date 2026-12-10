@@ -584,6 +584,19 @@ public class MainActivity extends Activity {
         } catch (Exception e) { }
     }
 
+    private void ttsWarmup() {
+        if (!ttsReady || tts == null) return;
+        runOnUiThread(() -> {
+            try {
+                if (ttsQueue.isEmpty() && !ttsSpeaking) {
+                    Bundle p = new Bundle();
+                    p.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "warm");
+                    tts.speak("\u200B", TextToSpeech.QUEUE_FLUSH, p, "warm");
+                }
+            } catch (Exception e) { }
+        });
+    }
+
     private void ttsStart(final String text) {
         if (!ttsReady || tts == null) return;
         keepAwake(true);
@@ -697,6 +710,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void stop() {
             ttsStop();
+        }
+
+        @JavascriptInterface
+        public void warmup() {
+            ttsWarmup();
         }
 
         @JavascriptInterface

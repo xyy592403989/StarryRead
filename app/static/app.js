@@ -1156,12 +1156,12 @@ function setPlayUI() {
     if (i) i.textContent = tts.playing ? '⏸' : '▶';
     tbBtn.classList.toggle('on', !!tts.playing);
   }
-  const bar2 = document.getElementById('rdBar2');
-  if (bar2) {
+  const live = document.getElementById('rdLive');
+  if (live) {
     const solo = tts.playing && !tts.follow;
-    bar2.style.display = solo ? 'flex' : 'none';
-    const p = document.getElementById('rdProg');
-    if (p) p.textContent = '原进度 ' + (tts.page + 1) + '/' + rd.pages;
+    live.style.display = solo ? 'flex' : 'none';
+    const tx = document.getElementById('rdLiveTxt');
+    if (tx) tx.textContent = '听书停在第 ' + (tts.page + 1) + ' 页';
   }
 }
 
@@ -1306,6 +1306,28 @@ function startTts(fromPage) {
   tts.follow = true;
   tts.page = typeof fromPage === 'number' ? fromPage : rd.page;
   tts.idx = 0;
+  setPlayUI();
+  speakCurrent();
+}
+
+function startTtsAtPara(pi) {
+  if (!rd.sent || !rd.sent.length) return;
+  let pg = -1, idx = 0;
+  for (let p = 0; p < rd.sent.length; p++) {
+    const hit = (rd.sent[p] || []).findIndex(x => Number(x.pi) === Number(pi) && String(x.t || '').trim());
+    if (hit >= 0) { pg = p; idx = hit; break; }
+  }
+  if (pg < 0) { toast('这一段没有可朗读的内容'); return; }
+  if (tts.playing) stopTts();
+  const mode = ttsMode();
+  if (!mode) { toast('暂时无法朗读，请稍后再试'); return; }
+  tts.mode = mode;
+  if (mode === 'android' && window.AndroidTTS && window.AndroidTTS.setRate) {
+    try { window.AndroidTTS.setRate(clampRate(tts.rate)); } catch (e) { }
+  }
+  tts.playing = true; tts.follow = true;
+  tts.page = pg; tts.idx = idx;
+  rd.page = pg; rdRenderPage();
   setPlayUI();
   speakCurrent();
 }
@@ -1797,9 +1819,16 @@ function openJump(cid, bookId) {
 }
 
 async function startBattery() {
+  try { if (window.AndroidTTS && window.AndroidTTS.warmup) window.AndroidTTS.warmup(); } catch (e) { }
   const el = document.getElementById('rdBatt');
   if (!el) return;
-  const paint = v => { const e2 = document.getElementById('rdBatt'); if (e2) e2.textContent = (v === null || v === undefined || v < 0) ? '' : v + '%'; };
+  const paint = v => {
+    const e2 = document.getElementById('rdBatt');
+    if (!e2) return;
+    if (v === null || v === undefined || v < 0) { e2.textContent = ''; return; }
+    e2.textContent = '🔋 ' + v + '%';
+    e2.classList.toggle('low', v <= 20);
+  };
   if (window.battTimer) clearInterval(window.battTimer);
   if (window.AndroidTTS && window.AndroidTTS.battery) {
     try { paint(window.AndroidTTS.battery()); } catch (e) { }
@@ -1872,7 +1901,12 @@ async function renderRead(cid) {
           <button id="rdTtsBtn"><i>▶</i><span>听书</span></button>
         </div>
       </div>
-      <div class="rd-status"><span id="rdPageNo" class="pg">1 / 1</span><span id="rdBatt" class="bt">--</span></div>
+      <div class="rd-live" id="rdLive">
+        <span id="rdLiveTxt">听书暂停跟随</span>
+        <button id="rdLiveHere">从本页听</button>
+        <button id="rdLiveBack">回到听书处</button>
+      </div>
+      <div class="rd-status"><span id="rdPageNo" class="pg">1 / 1</span><span id="rdBatt" class="bt">🔋 --</span></div>
     </div>`;
   rd.pc = {};
   api('/api/comments/counts?book=' + ch.book_id + '&chapter=' + ch.id).then(d => {
@@ -1889,6 +1923,13 @@ async function renderRead(cid) {
   }
   // 首屏是空内容时量不到真实高度，稍微再排一次版，避免一页只显示两三行
   requestAnimationFrame(() => setTimeout(() => { try { rdLayout(true); } catch (e) { } }, 60));
+  const rdLiveHere = document.getElementById('rdLiveHere');
+  if (rdLiveHere) rdLiveHere.onclick = () => listenFromHere();
+  const rdLiveBack = document.getElementById('rdLiveBack');
+  if (rdLiveBack) rdLiveBack.onclick = () => {
+    if (!tts.playing) return;
+    tts.follow = true; rd.page = tts.page; rdRenderPage(); setPlayUI(); speakCurrent();
+  };
   const rdToc = document.getElementById('rdTocBtn');
   if (rdToc) rdToc.onclick = () => openTocSheet(ch.book_id, ch.id);
   startBattery();
@@ -2685,6 +2726,7 @@ function openParaComments(book, chapter, pi, text) {
   const para = Number(pi) + 1;
   const m = openSheet('这一段的书友评论',
     '<div class="pa-quote">' + esc(String(text || '').slice(0, 100)) + (String(text || '').length > 100 ? '…' : '') + '</div>'
+    + '<button class="pa-listen" id="paListen">🎧 从这一段开始听</button>'
     + '<div class="cm-write" style="margin-top:8px">'
     + '<input id="paIn" class="cm-in" placeholder="就这一段说点什么…" maxlength="200">'
     + '<button class="cm-send" id="paSend">发送</button></div>'
@@ -2692,6 +2734,8 @@ function openParaComments(book, chapter, pi, text) {
   m.classList.add('full');
   const box = document.getElementById('paBox');
   loadComments(box, book, chapter, 30, 'new', para);
+  const paListen = m.querySelector('#paListen');
+  if (paListen) paListen.onclick = () => { closeSheet(); startTtsAtPara(Number(pi)); };
   m.querySelector('#paSend').onclick = async () => {
     const txt = (document.getElementById('paIn').value || '').trim();
     if (!txt) return toast('写点内容');
@@ -2904,6 +2948,8 @@ window.openBookChapters = openBookChapters;
 
 (async function boot() {
   applyLook();
+  // 提前预热系统 TTS，点听书时不再等 1-2 秒
+  try { if (window.AndroidTTS && window.AndroidTTS.warmup) window.AndroidTTS.warmup(); } catch (e) { }
   applyTheme();
   if (OFFLINE) {
     document.title = '番茄书城 · 离线';

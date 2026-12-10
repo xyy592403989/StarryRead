@@ -350,7 +350,7 @@ body.night .filters .chip,body.night .tag{background:#232327;color:#a8a8b0}
 body.night .filters .chip.on{background:#33251d;color:#ff8b52}
 body.night .btn.ghost,body.night .searchbox input{background:#232327;box-shadow:none;color:#e8e8ec}
 body.night .reader .content{color:#cfcfd6}
-.rd-status{position:fixed;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto;padding:0 18px;display:flex;justify-content:flex-end;gap:12px;align-items:center;font-size:12px;color:#9a9aa3;pointer-events:none;z-index:20}
+.rd-status{position:fixed;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto;padding:0 18px;display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:12px;color:#9a9aa3;pointer-events:none;z-index:20}
 body.night .rd-status{color:#c3c3cc}
 /* 在线搜番茄入口 */
 .fq-entry{display:flex;align-items:center;gap:10px;margin:12px;padding:12px;border-radius:12px;background:#fff;border:1px solid #ffe3da;text-decoration:none;color:#333}
@@ -575,8 +575,22 @@ body.night .reader2 .rd-body{background:transparent;color:#cfcfd6}
 
 /* 1.8.2 夜间页码/状态栏与上一章下一章提亮，页码与电量统一靠右 */
 body.night .rd-ch,body.night .rd-tb{color:#e6e6ec}
-.reader2.imm .rd-status{justify-content:flex-end;gap:12px}
+.reader2.imm .rd-status{justify-content:space-between;gap:12px}
 body.night .reader2.imm .rd-status{color:#c3c3cc}
 /* 1.8.2 首次手势提示：底部小条，3 秒自动消失 */
 .rd-tipbar{position:fixed;left:14px;right:14px;bottom:calc(78px + env(safe-area-inset-bottom));z-index:60;background:rgba(30,30,34,.94);color:#fff;border-radius:12px;padding:10px 14px;font-size:12.5px;line-height:1.8;box-shadow:0 6px 20px rgba(0,0,0,.25);animation:tipIn .22s ease}
 @keyframes tipIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* 1.8.3 页码左下、电量右下（带电池图标） */
+.rd-status .pg{font-variant-numeric:tabular-nums}
+.rd-status .bt{display:flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums}
+.rd-status .bt.low{color:#ff5a2c}
+/* 边听边看：听书停在别页时的提示条 */
+.rd-live{display:none;align-items:center;gap:8px;margin-top:4px;padding:6px 8px;border-radius:10px;background:rgba(255,90,44,.1);font-size:12px;color:#ff5a2c}
+.rd-live #rdLiveTxt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-live button{border:1px solid #ff5a2c;background:#fff;color:#ff5a2c;border-radius:999px;padding:3px 10px;font-size:12px}
+body.night .rd-live{background:rgba(255,90,44,.16);color:#ff8a66}
+body.night .rd-live button{background:transparent;color:#ff8a66;border-color:#ff8a66}
+/* 段评面板：从这一段开始听 */
+.pa-listen{width:100%;margin:8px 0 2px;border:1px solid #ff5a2c;background:rgba(255,90,44,.06);color:#ff5a2c;border-radius:10px;padding:9px 12px;font-size:13px}
+body.night .pa-listen{background:rgba(255,90,44,.12);color:#ff8a66;border-color:#ff8a66}
