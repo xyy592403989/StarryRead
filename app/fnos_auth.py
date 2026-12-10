@@ -12,11 +12,17 @@ import time
 import urllib.parse
 from typing import Optional
 
-import websocket
-from cryptography.hazmat.primitives import padding as sym_padding
-from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from cryptography.hazmat.primitives.serialization import load_pem_public_key
+# 飞牛登录依赖按需加载：FPK 首次安装时可能还没装好，不能因为缺依赖就让整个服务起不来。
+try:
+    import websocket
+    from cryptography.hazmat.primitives import padding as sym_padding
+    from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    _DEPS_OK = True
+except ImportError:
+    websocket = None
+    _DEPS_OK = False
 
 
 class FnosAuthError(Exception):
@@ -102,6 +108,8 @@ def login(base: str, username: str, password: str, timeout: float = 12.0) -> dic
     base = normalize_base(base)
     if not username or not password:
         raise FnosAuthError("飞牛账号和密码都要填", 400, "empty_credentials")
+    if not _DEPS_OK:
+        raise FnosAuthError("服务端缺少飞牛登录依赖，请安装 1.19.1 应用包后重试", 503, "missing_deps")
     p = urllib.parse.urlsplit(base)
     ws_scheme = "wss" if p.scheme == "https" else "ws"
     ws_url = f"{ws_scheme}://{p.netloc}/websocket?type=main"

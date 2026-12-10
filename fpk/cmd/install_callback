@@ -29,6 +29,14 @@ if ! PYTHONPATH="${VENDOR}:${LIB}" python3 -c "import fastapi, uvicorn, pydantic
   exit 1
 fi
 
+# 飞牛登录依赖：优先用 pip 装到应用私有目录；失败不阻断服务启动，登录时会明确提示
+if ! PYTHONPATH="${VENDOR}:${LIB}" python3 -c "import websocket, cryptography" >/dev/null 2>&1; then
+  command -v timeout >/dev/null 2>&1 && TIMEOUT="timeout 90" || TIMEOUT=""
+  ${TIMEOUT} python3 -m pip install --target "${LIB}" --no-warn-script-location --no-cache-dir \
+    -i https://pypi.tuna.tsinghua.edu.cn/simple "websocket-client==1.9.0" "cryptography>=45,<52" >> "${LOG}" 2>&1 \
+    || echo "飞牛登录依赖未装上（不影响启动，影响账号登录）" >> "${LOG}"
+fi
+
 # Edge 在线语音为可选增强：已有就保留，没有则限时尝试联网安装，失败不影响主程序
 if ! PYTHONPATH="${VENDOR}:${LIB}" python3 -c "import edge_tts" >/dev/null 2>&1; then
   command -v timeout >/dev/null 2>&1 && TIMEOUT="timeout 45" || TIMEOUT=""

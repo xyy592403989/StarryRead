@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.0
+version=1.19.1
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.0：应用改名「星空书城」；新增飞牛 fnOS 账号登录，APK 首启自己填局域网/反代地址；下载按钮加进度圈，新增「我的下载」页（编辑删除/存储占用）。
+changelog=1.19.1：修复飞牛应用启动失败（飞牛登录依赖改为安装时补装、缺失也不影响服务启动）；应用名「星空书城」，含下载进度圈和「我的下载」页。
