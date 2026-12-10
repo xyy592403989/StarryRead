@@ -7,7 +7,7 @@
 | 形态 | 产物 | 怎么用 |
 |---|---|---|
 | Docker | `Dockerfile` + `docker-compose.yml` | 飞牛 Docker 项目 / 命令行 `docker compose up -d` |
-| 飞牛应用 | `dist/novelsite-1.0.0.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
+| 飞牛应用 | `dist/novelsite-1.19.0.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
 | 安卓 | `android/` 工程 → APK | GitHub Actions 自动出包，或 Android Studio 打开直接编译 |
 
 ## 一、功能
@@ -31,12 +31,12 @@ docker compose up -d --build
 ## 三、飞牛 FPK 安装
 
 ```bash
-python scripts/build_fpk.py     # 生成 dist/novelsite-1.0.0.fpk
+python scripts/build_fpk.py     # 生成 dist/novelsite-1.19.0.fpk
 ```
 
 本机没有官方 `fnpack` 时，脚本按 FPK 目录规范打 tar.gz 并命名 `.fpk`，用于结构自检；**正式安装包建议在 Linux 上装 fnpack 后重新打包**（`fnpack build --nosign`），因为 fnOS 新版对安装包有签名校验。
 
-安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-1.0.0.fpk`。安装后桌面出现「星空书城」，入口走 `app/ui/config` 的 iframe（8090 端口），后台入口仅管理员可见。
+安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-1.19.0.fpk`。安装后桌面出现「星空书城」，入口走 `app/ui/config` 的 iframe（8090 端口），后台入口仅管理员可见。
 
 FPK 目录即工程本身：
 
@@ -80,7 +80,7 @@ fpk/
 ## 六、目录结构
 
 ```
-novel-site/
+StarryRead/
 ├── app/
 │   ├── main.py            # 全部接口与页面路由
 │   ├── requirements.txt
@@ -90,10 +90,8 @@ novel-site/
 ├── fpk/                   # 飞牛应用工程
 ├── android/               # 安卓 WebView 工程
 ├── scripts/
-│   ├── build_fpk.py
-│   ├── make_icons.py
-│   └── push_github.py     # 用 REST API 把仓库推上 GitHub（无需本机 git）
-├── docs/icon.png
+│   └── build_fpk.py
+├── app/apk/               # 最新安卓安装包
 └── .github/workflows/build.yml
 ```
 
@@ -128,12 +126,3 @@ server {
 ```
 
 `/etc/nginx/.htpasswd` 用 `htpasswd -c /etc/nginx/.htpasswd 用户名` 生成。Fonu 里等价配置为：反代目标填 `http://<NAS-IP>:8090`，开启「基础认证」，并在「自定义路径规则/屏蔽路径」里把 `/admin`、`/api/admin` 设为拒绝。
-
-## 1.6.12 新增（手机端）
-
-- 外观：跟随系统 / 浅色 / 深色 / 水墨屏 四档，可在「我的 → 外观」切换
-- 用户管理：手机端直接修改后台登录密码（原密码校验，新密码 ≥4 位）
-- 语音配置：本地离线引擎（可选本地模型库中的 piper 模型）或 Edge 在线语音（9 个中文音色）
-- 关于应用：简介与作者信息
-- 设置 → 服务器地址：Android 端可直接改地址并重连（支持外网 https 反代）
-- 登录：支持飞牛 fnOS 账号直接登录（账号密码只用于向你的 NAS 校验，不保存）；也保留本站读者/作者账号

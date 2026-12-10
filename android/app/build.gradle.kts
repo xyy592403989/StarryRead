@@ -20,7 +20,7 @@ android {
     signingConfigs {
         create("official") {
             // 固定签名证书（随仓库一起提交），保证每次构建签名一致，可直接覆盖升级
-            storeFile = file("fanqieshucheng.p12")
+            storeFile = file("starryread.p12")
             storeType = "PKCS12"
             storePassword = "Fanqie2026Store"
             keyAlias = "fanqie"
