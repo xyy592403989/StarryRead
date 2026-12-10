@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.16.2
+version=1.16.3
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=true
 ctl_stop=true
-changelog=1.16.2：修复安装后首次点击应用偶发「192.168.1.99 拒绝了我们的连接请求」——启动脚本等待服务真正监听（最长 30 秒）后再返回，避免应用窗口抢跑；保留 1.16.1 的离线依赖安装与「我的」页图标统一。
+changelog=1.16.3：飞牛安装包按平台拆分，分别提供 x86 与 arm 两个 FPK，文件名和 manifest 平台标识均明确；保留离线依赖安装与启动等待修复。

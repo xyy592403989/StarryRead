@@ -1,24 +1,27 @@
-"""组装飞牛 FPK 应用包。
+"""组装飞牛 FPK 应用包（按 x86 / arm 分别出包）。
 
 用法：
-    python scripts/build_fpk.py            # 生成 dist/novelsite-<version>.fpk
+    python scripts/build_fpk.py            # 生成 dist/novelsite-<version>-x86.fpk 和 -arm.fpk
 
 流程：
-1. 把 app/ 与 Dockerfile、requirements.txt 同步到 fpk/app/novelsite
-2. 如果系统里有官方 fnpack，则调用 `fnpack build --nosign` 生成签名包
-3. 没有 fnpack 时，按 FPK 目录规范打一个 tar.gz（同名 .fpk），用于结构自检与手动安装尝试
+1. 把 app/ 同步到 fpk/app，并把 packaging/ui 生成为 app/ui
+2. 复制两份临时包目录，分别把 manifest 的 platform 改成 x86 / arm
+3. 有官方 fnpack 时分别打包（有开发者证书则签名，否则 --nosign 本地调试）
+4. 没有 fnpack 时按目录规范打 tar.gz，仅用于结构自检
 """
 import os
 import shutil
 import sys
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FPK = ROOT / "fpk"
 DIST = ROOT / "dist"
+PLATFORMS = ("x86", "arm")
 
 VERSION = "1.0.0"
 for line in (FPK / "manifest").read_text(encoding="utf-8").splitlines():
@@ -36,30 +39,27 @@ def sync_sources():
     ui_src = ROOT / "packaging" / "ui"
     if ui_src.is_dir():
         shutil.copytree(ui_src, target / "ui")
-    # 把 manifest 的 changelog 写进 app/notes.txt，供 /api/app/version 返回更新说明
     for line in (FPK / "manifest").read_text(encoding="utf-8").splitlines():
         if line.startswith("changelog="):
             (target / "notes.txt").write_text(line.split("=", 1)[1].strip(), encoding="utf-8")
             break
-    print(f"[1/3] 源码已同步到 {target}")
+    print(f"[1/4] 源码已同步到 {target}")
 
 
 def ensure_linux_fnpack(here: Path):
-    """CI（Linux）上自动下载官方 fnpack，避免打成无效的 tar.gz 冒充 fpk。"""
     if sys.platform != "linux":
         return None
     cand = here / "fnpack"
     if cand.is_file():
         return str(cand)
     url = "https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64"
-    print(f"[2/3] 下载官方 fnpack：{url}")
+    print(f"[2/4] 下载官方 fnpack：{url}")
     urllib.request.urlretrieve(url, cand)
     cand.chmod(0o755)
     return str(cand)
 
 
 def find_fnpack():
-    """优先用仓库 scripts/ 下自带的 fnpack（Windows 的 fnpack.exe 或 Linux 的 fnpack），其次找 PATH。"""
     here = Path(__file__).resolve().parent
     for name in ("fnpack.exe", "fnpack"):
         cand = here / name
@@ -71,49 +71,67 @@ def find_fnpack():
     return shutil.which("fnpack")
 
 
-def build_with_fnpack():
+def stage(platform: str) -> Path:
+    tmp = Path(tempfile.mkdtemp(prefix=f"novelsite-{platform}-"))
+    pkg = tmp / "pkg"
+    shutil.copytree(FPK, pkg)
+    manifest = pkg / "manifest"
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    lines = [f"platform={platform}" if x.startswith("platform=") else x for x in lines]
+    manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return pkg
+
+
+def build_with_fnpack(src: Path, platform: str):
     fnpack = find_fnpack()
     if fnpack is None:
         return None
-    print(f"[2/3] 使用 fnpack 打包：{fnpack}")
     sign_dir = Path(os.environ.get("FNOS_SIGN_DIR", str(Path.home() / ".fnos-sign")))
     key = Path(os.environ.get("FNOS_SIGN_KEY", str(sign_dir / "developer.key")))
     crt = Path(os.environ.get("FNOS_SIGN_CRT", str(sign_dir / "developer.crt")))
     if key.is_file() and crt.is_file():
-        print("[2/3] 检测到开发者证书，生成签名包")
-        cmd = [fnpack, "build", "--key", str(key), "--cert", str(crt), "--directory", str(FPK)]
+        print(f"[3/4] {platform}: 使用开发者证书签名")
+        cmd = [fnpack, "build", "--key", str(key), "--cert", str(crt), "--directory", str(src)]
     else:
-        print("[2/3] 未配置开发者证书，生成本地调试用 --nosign 包")
-        cmd = [fnpack, "build", "--nosign", "--directory", str(FPK)]
-    subprocess.run(cmd, cwd=FPK, check=True)
-    for item in FPK.glob("*.fpk"):
+        print(f"[3/4] {platform}: 未配置证书，生成 --nosign 本地调试包")
+        cmd = [fnpack, "build", "--nosign", "--directory", str(src)]
+    subprocess.run(cmd, cwd=src, check=True)
+    for item in src.glob("*.fpk"):
         DIST.mkdir(exist_ok=True)
-        out = DIST / f"novelsite-{VERSION}.fpk"
+        out = DIST / f"novelsite-{VERSION}-{platform}.fpk"
         shutil.move(str(item), out)
-        print(f"[2/3] 已生成 {out}（{out.stat().st_size // 1024} KB）")
+        print(f"[3/4] 已生成 {out}（{out.stat().st_size // 1024} KB）")
         return out
     return None
 
 
-def build_tar():
+def build_tar(src: Path, platform: str):
     DIST.mkdir(exist_ok=True)
-    out = DIST / f"novelsite-{VERSION}.fpk"
-    print("[2/3] 未检测到 fnpack，按目录规范打包 tar.gz")
-    files = sorted(p for p in FPK.rglob("*") if p.is_file())
+    out = DIST / f"novelsite-{VERSION}-{platform}.fpk"
+    print(f"[3/4] {platform}: 未检测到 fnpack，按目录规范打 tar.gz")
+    files = sorted(p for p in src.rglob("*") if p.is_file())
     with tarfile.open(out, "w:gz") as tar:
         for p in files:
-            rel = p.relative_to(FPK)
+            rel = p.relative_to(src)
             tar.add(p, arcname=str(rel), recursive=False)
-    print(f"[2/3] 已生成 {out}（{out.stat().st_size // 1024} KB）")
+    print(f"[3/4] 已生成 {out}（{out.stat().st_size // 1024} KB）")
     return out
 
 
 def main():
     sync_sources()
-    out = build_with_fnpack() or build_tar()
-    print(f"[3/3] 完成：{out}")
+    outputs = []
+    for platform in PLATFORMS:
+        src = stage(platform)
+        try:
+            out = build_with_fnpack(src, platform) or build_tar(src, platform)
+            outputs.append(out)
+        finally:
+            shutil.rmtree(src.parent, ignore_errors=True)
+    print("[4/4] 完成：")
+    for out in outputs:
+        print(f"  {out}")
 
 
 if __name__ == "__main__":
     main()
-
