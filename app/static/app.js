@@ -1341,11 +1341,30 @@ async function renderBook(id) {
 let rd = { page: 0, pages: 1, sent: [], prev: 0, next: 0, paras: [], bookId: 0 };
 var rdNavLock = false, rdRenderSeq = 0;
 let rdBackLock = false;
+function goRead(cid, push) {
+  cid = Number(cid);
+  if (!cid) return;
+  const h = '#/read/' + cid;
+  const inReader = /^#\/read\//.test(location.hash || '');
+  if (inReader && !push) {
+    if (location.hash === h) return;
+    try { history.replaceState(null, '', h); } catch (e) { location.hash = h; return; }
+    route();
+    return;
+  }
+  location.hash = h;
+}
+
 function rdBack() {
   if (rdBackLock) return;
   rdBackLock = true;
   setTimeout(() => { rdBackLock = false; }, 700);
-  try { history.back(); } catch (e) { }
+  try {
+    if (history.length > 1) history.back();
+    else if (rd && rd.book && rd.book.id) go('#/book/' + rd.book.id);
+  } catch (e) {
+    if (rd && rd.book && rd.book.id) go('#/book/' + rd.book.id);
+  }
 }
 let rdNotes = {};
 let rdClock = null;
@@ -1753,7 +1772,7 @@ function rdJumpPos(pos) {
 function jumpToChapter(cid, pos, kw) {
   try { sessionStorage.setItem('novel:jump', JSON.stringify({ cid: Number(cid), pos: Number(pos || 0), kw: kw || '' })); } catch (e) { }
   if (Number(cid) === Number(rd.cid)) { rdJumpPos(pos); rd.kw = kw || ''; rdRenderPage(); return; }
-  location.hash = '#/read/' + cid;
+  goRead(cid);
 }
 
 let pctTimer = 0;
@@ -1773,7 +1792,7 @@ function rdGoForward() {
     rdRenderPage();
     return;
   }
-  if (rd.next) { rdNavLock = true; location.hash = '#/read/' + rd.next; return; }
+  if (rd.next) { rdNavLock = true; goRead(rd.next); return; }
   toast('已是最后一章');
 }
 function rdGoBack() {
@@ -1783,7 +1802,7 @@ function rdGoBack() {
     rdRenderPage();
     return;
   }
-  if (rd.prev) { rdPendingLast = true; rdNavLock = true; location.hash = '#/read/' + rd.prev; return; }
+  if (rd.prev) { rdPendingLast = true; rdNavLock = true; goRead(rd.prev); return; }
   toast('已是第一章');
 }
 function rdTurn(delta) {
@@ -1803,8 +1822,8 @@ function rdBind() {
   const wrap = document.getElementById('rdWrap');
   if (!wrap) return;
   const prevCh = document.getElementById('rdPrevCh'), nextCh = document.getElementById('rdNextCh');
-  if (prevCh) prevCh.onclick = () => { if (rdNavLock) return; if (rd.prev) { rdPendingLast = true; rdNavLock = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
-  if (nextCh) nextCh.onclick = () => { if (rdNavLock) return; if (rd.next) { rdNavLock = true; location.hash = '#/read/' + rd.next; } else toast('已是最后一章'); };
+  if (prevCh) prevCh.onclick = () => { if (rdNavLock) return; if (rd.prev) { rdPendingLast = true; rdNavLock = true; goRead(rd.prev); } else toast('已是第一章'); };
+  if (nextCh) nextCh.onclick = () => { if (rdNavLock) return; if (rd.next) { rdNavLock = true; goRead(rd.next); } else toast('已是最后一章'); };
   const ttsBtn = document.getElementById('rdTtsBtn');
   if (ttsBtn) ttsBtn.onclick = () => { if (tts.playing) stopTts(); else listenFromHere(); };
   const slider = document.getElementById('rdSlider');
@@ -1964,8 +1983,8 @@ function openJump(cid, bookId) {
   pct.onchange = () => { rd.page = jumpTo; rdRenderPage(); closeSheet(); };
   m.querySelector('#jumpPage').onkeydown = e => { if (e.key === 'Enter') go(Number(e.target.value) - 1); };
   m.querySelector('#jumpPage').onblur = () => { if (m.querySelector('#jumpPage').value) go(Number(m.querySelector('#jumpPage').value) - 1); };
-  m.querySelector('#jumpPrevCh').onclick = () => { closeSheet(); if (rd.prev) { stopTts(); rdPendingLast = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
-  m.querySelector('#jumpNextCh').onclick = () => { closeSheet(); if (rd.next) { stopTts(); location.hash = '#/read/' + rd.next; } else toast('已是最后一章'); };
+  m.querySelector('#jumpPrevCh').onclick = () => { closeSheet(); if (rd.prev) { stopTts(); rdPendingLast = true; goRead(rd.prev); } else toast('已是第一章'); };
+  m.querySelector('#jumpNextCh').onclick = () => { closeSheet(); if (rd.next) { stopTts(); goRead(rd.next); } else toast('已是最后一章'); };
   m.querySelector('#jumpToc').onclick = () => { closeSheet(); openTocSheet(bookId, cid); };
 }
 
@@ -2127,7 +2146,7 @@ async function renderRead(cid) {
   const rdLiveBack = document.getElementById('rdLiveBack');
   if (rdLiveBack) rdLiveBack.onclick = () => {
     if (!tts.playing || !tts.own) return;
-    if (Number(tts.own.cid) !== Number(rd.cid)) location.hash = '#/read/' + tts.own.cid;
+    if (Number(tts.own.cid) !== Number(rd.cid)) goRead(tts.own.cid);
     else { setPlayUI(); speakCurrent(); }
   };
   const fsUp = document.getElementById('rdFsUp'), fsDown = document.getElementById('rdFsDown');
@@ -2688,7 +2707,7 @@ function renderSearch(q) {
         const cid = Number(b.getAttribute('data-fc'));
         sessionStorage.setItem('novel:jumpPara', JSON.stringify({ cid, pi: Number(b.getAttribute('data-fp')) }));
         sessionStorage.setItem('novel:jump', JSON.stringify({ cid, pos: Number(b.getAttribute('data-fpos') || 0), kw }));
-        go('#/read/' + cid);
+        goRead(cid);
       });
       return;
     }
@@ -3213,7 +3232,7 @@ function openTocSheet(bookId, curCid) {
       a.className = 'chapter-item' + (Number(c.id) === Number(curCid) ? ' cur' : '');
       a.href = '#/read/' + c.id;
       a.innerHTML = `<span>${esc(c.title)}</span><span class="n">${c.idx}</span>`;
-      a.onclick = () => closeSheet();
+      a.onclick = e => { e.preventDefault(); closeSheet(); goRead(c.id); };
       box.appendChild(a);
     });
   };
