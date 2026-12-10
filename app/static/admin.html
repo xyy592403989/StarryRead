@@ -40,6 +40,8 @@
 
   <div id="loginPanel" class="panel">
     <h3>管理员登录</h3>
+    <label>管理员账号（站长留空即可）</label>
+    <input id="uname" placeholder="二级管理员才填，站长不用填">
     <label>后台密码</label>
     <input id="pwd" type="password" placeholder="默认 admin，可用环境变量 ADMIN_PASSWORD 修改">
     <div class="btnline"><button class="btn2" id="loginBtn">登录</button></div>
@@ -269,6 +271,22 @@
         <button class="mini" id="tlRestore" style="margin-left:8px">从备份恢复</button>
         <input type="file" id="tlRestoreFile" accept=".zip" style="display:none">
         <div class="hint" id="tlRestoreMsg" style="margin-top:8px"></div>
+      </div>
+      <div class="panel">
+        <h3>二级管理员</h3>
+        <div class="hint" style="margin:0 0 10px">编辑权限可传书/改书/管评论，不能删书、不能恢复备份；只有站长账号能做危险操作</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="saName" placeholder="账号" style="width:130px">
+          <input id="saPwd" type="password" placeholder="密码（≥6位）" style="width:150px">
+          <select id="saRole"><option value="editor">编辑</option><option value="owner">站长</option></select>
+          <button class="mini" id="saAdd">新增账号</button>
+        </div>
+        <div id="saList" class="hint" style="margin-top:10px"></div>
+      </div>
+      <div class="panel">
+        <h3>操作日志</h3>
+        <div class="hint" style="margin:0 0 8px">最近 100 条后台写操作，只留 2000 条</div>
+        <div id="auList" class="hint" style="line-height:1.9"></div>
       </div>
     </div>
 

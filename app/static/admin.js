@@ -21,9 +21,13 @@ function logout() {
 
 $('loginBtn').onclick = async () => {
   const pwd = $('pwd').value.trim();
+  const uname = ($('uname') && $('uname').value || '').trim();
   $('loginErr').textContent = '';
   try {
-    const d = await api('/api/admin/login', json('POST', { password: pwd }));
+    const d = uname
+      ? await fetch('/api/admin/sub-login', json('POST', { username: uname, password: pwd })).then(x => x.json())
+      : await api('/api/admin/login', json('POST', { password: pwd }));
+    if (uname && !d.token) throw new Error(d.detail || '账号或密码错误');
     token = d.token;
     localStorage.setItem('novel:admin', token);
     boot();
@@ -74,9 +78,44 @@ async function loadStats() {
 }
 
 let toolsBound = false;
+async function loadSubAdmins() {
+  try {
+    const d = await api('/api/admin/admins');
+    $('saList').innerHTML = (d.items || []).length ? d.items.map(x =>
+      '<div style="display:flex;gap:10px;align-items:center;padding:3px 0">'
+      + '<b>' + esc(x.name) + '</b><span>' + (x.role === 'owner' ? '站长' : '编辑') + '</span>'
+      + '<span style="color:#9aa0aa">' + esc((x.created_at || '').slice(5, 16)) + '</span>'
+      + '<button class="mini" data-sa="' + x.id + '" style="margin-left:auto">删除</button></div>').join('') : '还没有二级账号';
+    document.querySelectorAll('#saList [data-sa]').forEach(b => b.onclick = async () => {
+      if (!confirm('删除这个管理员账号？')) return;
+      await api('/api/admin/admins/' + b.dataset.sa, { method: 'DELETE' }).catch(e => alert(e.message));
+      loadSubAdmins();
+    });
+  } catch (e) { $('saList').textContent = '加载失败：' + e.message; }
+}
+
+async function loadAudit() {
+  try {
+    const d = await api('/api/admin/audit?limit=100');
+    $('auList').innerHTML = (d.items || []).length ? d.items.map(x =>
+      esc((x.created_at || '').slice(5, 16)) + '　' + esc(x.action) + '　' + esc(x.target) + '　<span style="color:#9aa0aa">' + esc(x.ip) + '</span>').join('<br>') : '暂无记录';
+  } catch (e) { $('auList').textContent = '加载失败'; }
+}
+
 function bindTools() {
   if (toolsBound) return;
   toolsBound = true;
+  loadSubAdmins(); loadAudit();
+  const saAdd = $('saAdd');
+  if (saAdd) saAdd.onclick = async () => {
+    const name = $('saName').value.trim(), pwd = $('saPwd').value;
+    if (name.length < 2 || pwd.length < 6) return alert('账号至少 2 位、密码至少 6 位');
+    try {
+      await api('/api/admin/admins', json('POST', { name, password: pwd, role: $('saRole').value }));
+      $('saName').value = ''; $('saPwd').value = '';
+      loadSubAdmins(); loadAudit();
+    } catch (e) { alert('新增失败：' + e.message); }
+  };
   const files = $('tlFiles');
   $('tlPick').onclick = () => files.click();
   files.onchange = async () => {
@@ -288,16 +327,41 @@ async function loadBooks() {
     const c = catCache.find(x => x.id === id);
     return c ? c.name : ('分类' + id);
   };
-  $('booksTable').innerHTML = d.items.length ? `<table>
-    <tr><th>封面</th><th>书名</th><th>作者</th><th>分类</th><th>章节</th><th>操作</th></tr>
+  $('booksTable').innerHTML = d.items.length ? `<div class="batchbar">
+      <select id="bcatSel">${catCache.map(c => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('')}</select>
+      <button class="mini" id="bcatGo">批量改分类</button>
+      <span class="hint">先勾选左侧书名</span>
+    </div><table>
+    <tr><th>选</th><th>封面</th><th>书名</th><th>作者</th><th>分类</th><th>章节</th><th>操作</th></tr>
     ${d.items.map(b => `<tr>
+      <td><input type="checkbox" class="bkck" value="${b.id}"></td>
       <td><img src="${esc(b.cover || '')}" onerror="this.style.visibility='hidden'"></td>
       <td>${esc(b.title)}</td><td>${esc(b.author || '-')}</td>
       <td>${esc(catName(b.category_id))}</td><td>${b.chapter_count}</td>
       <td>
         <button class="mini" onclick='editBook(${JSON.stringify(JSON.stringify(b))})'>编辑</button>
+        <button class="mini" data-st="${b.id}">数据</button>
         <button class="mini" onclick="delBook(${b.id})">删除</button>
       </td></tr>`).join('')}</table>` : '<div class="hint">还没有书</div>';
+  document.querySelectorAll('#booksTable [data-st]').forEach(b => b.onclick = () => showBookStats(Number(b.dataset.st)));
+  const bg = $('bcatGo');
+  if (bg) bg.onclick = async () => {
+    const ids = [...document.querySelectorAll('.bkck:checked')].map(x => Number(x.value));
+    if (!ids.length) return alert('先在左侧勾选要改分类的书');
+    const cat = Number($('bcatSel').value);
+    try {
+      const r = await api('/api/admin/books/batch-cat', json('POST', { ids, category_id: cat }));
+      alert('已修改 ' + r.count + ' 本'); loadBooks();
+    } catch (e) { alert('失败：' + e.message); }
+  };
+}
+
+async function showBookStats(id) {
+  try {
+    const d = await api('/api/admin/books/' + id + '/stats');
+    alert('《' + d.book.title + '》\n章节：' + d.chapters + '\n在读人数：' + d.readers +
+      '\n评论：' + d.comments + '\n累计阅读：' + d.read_minutes + ' 分钟\n读完率：' + d.finish_rate + '%');
+  } catch (e) { alert('查询失败：' + e.message); }
 }
 
 function editBook(raw) {
@@ -334,9 +398,13 @@ function resetBook() {
   $('b_cat').value = 0; showCover('');
 }
 async function delBook(id) {
-  if (!confirm('确认删除这本书及其全部章节？')) return;
-  await api('/api/admin/books/' + id, { method: 'DELETE' });
-  await loadBooks();
+  if (!confirm('确认删除这本书及其全部章节？删除不可恢复。')) return;
+  const pwd = prompt('危险操作：请再输入一次后台密码确认删除');
+  if (!pwd) return;
+  try {
+    await api('/api/admin/books/' + id, { method: 'DELETE', headers: { 'X-Admin-Pwd': pwd } });
+    await loadBooks();
+  } catch (e) { alert('删除失败：' + e.message); }
 }
 
 $('saveBook').onclick = saveBook;

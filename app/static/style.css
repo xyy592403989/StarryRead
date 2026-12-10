@@ -626,3 +626,22 @@ body.night .pa-note{background:#1b1b1f;border-color:#333;color:#ddd}
 .pa-note+div textarea{width:100%;margin-top:8px}
 .cm-who .cm-pin{color:#ff5a2c;font-size:11px;margin-right:6px;background:#ffeee8;padding:1px 6px;border-radius:6px}
 body.night .cm-who .cm-pin{background:#3a251c}
+
+/* 1.10.0 新增：作者页 / 消息红点 / 消息条目 / 字号滑杆 */
+.au-head{display:flex;align-items:center;gap:12px;padding:16px 14px 10px}
+.au-ava{width:52px;height:52px;border-radius:26px;background:linear-gradient(135deg,#ff8a5c,#ff5a2c);color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700}
+.au-name{font-size:17px;font-weight:700;color:#1c1c22}
+.au-sub{font-size:12.5px;color:#9aa0aa;margin-top:3px}
+body.night .au-name{color:#eee}
+.author-link{background:none;border:0;padding:0;color:#ff5a2c;font-size:inherit}
+.fs-slide{padding:2px 2px 6px}
+.fs-slide input{width:100%}
+.me-ic .dot{position:absolute;transform:translate(18px,-10px);background:#ff3b30;color:#fff;border-radius:9px;min-width:16px;height:16px;line-height:16px;font-size:10px;padding:0 4px;font-weight:600}
+.me-ic{position:relative}
+.nt-item{padding:10px 4px;border-bottom:1px solid #f1f1f4}
+.nt-item.unread{background:#fff7f3}
+body.night .nt-item.unread{background:#241a16}
+.nt-k{font-size:12px;color:#ff5a2c}
+.nt-t{font-size:13.5px;color:#333;margin:3px 0;line-height:1.6}
+.nt-d{font-size:11px;color:#a8adb6}
+body.night .nt-t{color:#ddd}

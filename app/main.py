@@ -58,6 +58,25 @@ def admin_token(pwd=None, day=None):
     return hmac.new(b"novel-site-v1", (pwd + "|" + day).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+PY_INIT = {}
+try:
+    import json as _json
+    PY_INIT = _json.loads((Path(__file__).parent / "data" / "py_initials.json").read_text(encoding="utf-8"))
+except Exception:
+    PY_INIT = {}
+
+
+def py_initials(text):
+    """取中文标题的拼音首字母（如「斗破苍穹」→dpcq），查表实现，不依赖第三方库。"""
+    out = []
+    for ch in (text or ""):
+        if ch.isascii() and ch.isalnum():
+            out.append(ch.lower())
+        elif ch in PY_INIT:
+            out.append(PY_INIT[ch])
+    return "".join(out)
+
+
 def token_valid(tok):
     if not tok:
         return False
@@ -361,6 +380,46 @@ def init_db():
             c.execute("ALTER TABLE comments ADD COLUMN para INTEGER DEFAULT 0")
         if "pinned" not in ccols:
             c.execute("ALTER TABLE comments ADD COLUMN pinned INTEGER DEFAULT 0")
+        scols = [r[1] for r in c.execute("PRAGMA table_info(user_state)").fetchall()]
+        if scols and "last_para" not in scols:
+            c.execute("ALTER TABLE user_state ADD COLUMN last_para INTEGER DEFAULT 0")
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS notices(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT DEFAULT '',
+            text TEXT DEFAULT '',
+            book_id INTEGER DEFAULT 0,
+            chapter_id INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT '',
+            read_at TEXT DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS ix_notice_user ON notices(user_id, id);
+        CREATE TABLE IF NOT EXISTS follows(
+            user_id INTEGER NOT NULL,
+            book_id INTEGER NOT NULL,
+            last_ch INTEGER DEFAULT 0,
+            updated_at TEXT DEFAULT '',
+            PRIMARY KEY(user_id, book_id)
+        );
+        CREATE TABLE IF NOT EXISTS sub_admins(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            pwd_hash TEXT DEFAULT '',
+            role TEXT DEFAULT 'editor',
+            enabled INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS audit_log(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            actor TEXT DEFAULT '',
+            action TEXT DEFAULT '',
+            target TEXT DEFAULT '',
+            ip TEXT DEFAULT '',
+            created_at TEXT DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS ix_audit_time ON audit_log(id DESC);
+        """)
         ucols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
         if "token_ver" not in ucols:
             c.execute("ALTER TABLE users ADD COLUMN token_ver INTEGER DEFAULT 1")
@@ -390,10 +449,65 @@ def init_db():
                 c.execute("DELETE FROM categories WHERE id=?", (r["id"],))
 
 
-def require_admin(x_admin_token: str = Header(default="")):
-    if not token_valid(x_admin_token):
+OWNER_SECRET = b"novel-site-sub-admin"
+
+
+def sub_admin_by_token(tok):
+    """子管理员令牌形如 sub:<id>:<hmac>；校验通过返回账号行。"""
+    try:
+        parts = (tok or "").split(":")
+        if len(parts) != 3 or parts[0] != "sub":
+            return None
+        sid = int(parts[1])
+        with db() as c:
+            r = c.execute("SELECT * FROM sub_admins WHERE id=?", (sid,)).fetchone()
+        if not r or not r["enabled"]:
+            return None
+        want = hmac.new(OWNER_SECRET, ("sub|%d|%s" % (sid, hashlib.sha1((r["pwd_hash"] + r["role"]).encode()).hexdigest())).encode(), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(want, parts[2]):
+            return dict(r)
+    except Exception:
+        return None
+
+
+def admin_role(tok):
+    if token_valid(tok):
+        return "owner"
+    r = sub_admin_by_token(tok)
+    return (r["role"] if r else None)
+
+
+def require_admin(x_admin_token: str = Header(default=""), need: str = "editor"):
+    role = admin_role(x_admin_token)
+    if not role:
         raise HTTPException(status_code=401, detail="未授权，请先登录后台")
-    return True
+    if need == "owner" and role != "owner":
+        raise HTTPException(status_code=403, detail="该操作仅站长账号可执行")
+    return role
+
+
+def audit(request, action, target=""):
+    try:
+        with db() as c:
+            c.execute("INSERT INTO audit_log(actor,action,target,ip,created_at) VALUES(?,?,?,?,?)",
+                      ((request.headers.get("x-admin-token") or "")[:12], action, str(target)[:120],
+                       (client_ip(request) or "")[:40], now()))
+            c.execute("DELETE FROM audit_log WHERE id < (SELECT MAX(id)-2000 FROM audit_log)")
+    except Exception:
+        pass
+
+
+def add_notice(uid, kind, text, book=0, chapter=0):
+    """站内提醒：只对登录用户生效，未登录时无处可推（客户端仅本地红点）。"""
+    try:
+        uid = int(uid or 0)
+        if not uid:
+            return
+        with db() as c:
+            c.execute("INSERT INTO notices(user_id,kind,text,book_id,chapter_id,created_at) VALUES(?,?,?,?,?,?)",
+                      (uid, kind, str(text)[:200], int(book or 0), int(chapter or 0), now()))
+    except Exception:
+        pass
 
 
 def settings_dict():
@@ -663,6 +777,30 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Novel Site", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=600)
 
+RATE_BUCKET = {}
+RATE_LOCK = threading.Lock()
+
+
+@app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    """简单反爬：同一 IP 每分钟最多 240 次 API 请求，超出返回 429。"""
+    path = request.url.path
+    if path.startswith("/api/") and path not in ("/api/health", "/api/tts"):
+        ip = (client_ip(request) or (request.client.host if request.client else "?") or "?")[:40]
+        minute = int(time.time() // 60)
+        with RATE_LOCK:
+            k = (ip, minute)
+            n = RATE_BUCKET.get(k, 0) + 1
+            RATE_BUCKET[k] = n
+            if len(RATE_BUCKET) > 5000:
+                for old in [x for x in RATE_BUCKET if x[1] != minute]:
+                    RATE_BUCKET.pop(old, None)
+        if n > 240:
+            from starlette.responses import JSONResponse
+            return JSONResponse({"detail": "请求过于频繁，请稍后再试"}, status_code=429,
+                                headers={"Retry-After": "60"})
+    return await call_next(request)
+
 
 @app.middleware("http")
 async def no_cache_static(request, call_next):
@@ -688,7 +826,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.9.1"
+APP_VERSION = "1.10.0"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -1516,6 +1654,7 @@ def ads(position: str = "reader_bottom"):
 
 class LoginIn(BaseModel):
     password: str
+    username: str = ""
 
 
 @app.post("/api/admin/login")
@@ -1605,11 +1744,18 @@ def admin_book_update(book_id: int, body: BookIn, x_admin_token: str = Header(de
 
 
 @app.delete("/api/admin/books/{book_id}")
-def admin_book_delete(book_id: int, x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
+def admin_book_delete(book_id: int, request: Request, x_admin_token: str = Header(default=""),
+                      x_admin_pwd: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    # 危险操作二次验证：必须再带一次后台密码
+    if not hmac.compare_digest((x_admin_pwd or ""), admin_password()):
+        raise HTTPException(403, "请再次输入后台密码确认删除")
     with db() as c:
+        title = c.execute("SELECT title FROM books WHERE id=?", (book_id,)).fetchone()
         c.execute("DELETE FROM chapters WHERE book_id=?", (book_id,))
         c.execute("DELETE FROM books WHERE id=?", (book_id,))
+        _CACHE.clear()
+    audit(request, "删除书籍", (title["title"] if title else "") + "#%d" % book_id)
     return {"ok": True}
 
 
@@ -2162,6 +2308,8 @@ async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: in
     payload = []
     for f in files:
         name = _fix_name(f.filename or "未命名.txt")
+        if not name.lower().endswith((".txt", ".epub")):
+            continue
         raw = await f.read()
         if raw:
             payload.append((name, raw))
@@ -2566,7 +2714,7 @@ def comment_like(cid: int, body: DevIn, x_user_token: str = Header(default="")):
     if not dev:
         raise HTTPException(400, "参数不全")
     with db() as c:
-        r = c.execute("SELECT id FROM comments WHERE id=? AND status=1", (cid,)).fetchone()
+        r = c.execute("SELECT id, user_id, content FROM comments WHERE id=? AND status=1", (cid,)).fetchone()
         if not r:
             raise HTTPException(404, "评论不存在")
         had = c.execute("SELECT 1 FROM comment_likes WHERE comment_id=? AND device=?", (cid, dev)).fetchone()
@@ -2579,6 +2727,8 @@ def comment_like(cid: int, body: DevIn, x_user_token: str = Header(default="")):
             c.execute("UPDATE comments SET likes=likes+1 WHERE id=?", (cid,))
             on = 1
         likes = c.execute("SELECT likes FROM comments WHERE id=?", (cid,)).fetchone()[0]
+    if on:
+        add_notice(r["user_id"], "like", "你的评论收到一个赞：" + str(r["content"] or "")[:40])
     return {"ok": True, "liked": on, "likes": likes}
 
 
@@ -2592,13 +2742,16 @@ def comment_reply(cid: int, body: CommentIn, x_user_token: str = Header(default=
     nick = (u["nickname"] if u else (body.nickname or "").strip()) or ("书友" + (body.device or "0000")[-4:])
     nick = re.sub(r"[<>\r\n]", "", nick)[:12]
     with db() as c:
-        r = c.execute("SELECT book_id, chapter_id, status FROM comments WHERE id=?", (cid,)).fetchone()
+        r = c.execute("SELECT book_id, chapter_id, status, user_id FROM comments WHERE id=?", (cid,)).fetchone()
         if not r or not r["status"]:
             raise HTTPException(404, "评论不存在")
         cur = c.execute("INSERT INTO comments(book_id,chapter_id,user_id,device,nickname,content,likes,status,"
                         "reports,parent_id,created_at) VALUES(?,?,?,?,?,?,0,1,0,?,?)",
                         (r["book_id"], r["chapter_id"] or 0, int(u["id"]) if u else 0,
                          (body.device or "")[:40], nick, content, cid, now()))
+    if int(r["user_id"] or 0) != int(u["id"] if u else 0):
+        add_notice(r["user_id"], "reply", nick + " 回复了你：" + content[:40],
+                   r["book_id"], r["chapter_id"] or 0)
     return {"ok": True, "id": cur.lastrowid, "nickname": nick, "content": content}
 
 
@@ -2754,6 +2907,12 @@ def search_suggest(q: str = "", limit: int = 8):
         items = rows(c, "SELECT b.id, b.title, b.author, b.cover FROM books b WHERE (" + PUB_BOOKS + ") "
                         "AND (b.title LIKE ? OR b.author LIKE ?) ORDER BY b.views DESC, b.id DESC LIMIT ?",
                      (kw + "%", kw + "%", limit))
+        # 拼音首字母联想（如 dpcq → 斗破苍穹），纯字母输入才走
+        if not items and kw.isascii() and kw.replace(" ", "").isalpha():
+            low = kw.lower()
+            pool = rows(c, "SELECT b.id, b.title, b.author, b.cover FROM books b WHERE (" + PUB_BOOKS + ") "
+                           "ORDER BY b.views DESC, b.id DESC LIMIT 400")
+            items = [x for x in pool if py_initials(x["title"]).startswith(low)][:limit]
     return {"items": items}
 
 
@@ -2793,16 +2952,19 @@ COVER_CACHE.mkdir(exist_ok=True)
 
 
 @app.get("/api/cover")
-def cover_thumb(u: str = "", w: int = 300):
-    """封面缩略图/同源代理：省流量，也让前端 canvas 生成分享海报不被跨域污染。"""
+def cover_thumb(u: str = "", w: int = 300, fmt: str = "jpg"):
+    """封面缩略图/同源代理：省流量，也让前端 canvas 生成分享海报不被跨域污染。
+    支持 fmt=webp（比 jpg 再省一半流量），老的 jpg 缓存与链接继续可用。"""
     src = (u or "").strip()
     if not src:
         raise HTTPException(404, "no cover")
     w = min(600, max(60, int(w or 300)))
-    key = hashlib.sha1((src + "|" + str(w)).encode("utf-8")).hexdigest()[:20]
-    fp = COVER_CACHE / (key + ".jpg")
+    fmt = "webp" if (fmt or "").lower() == "webp" else "jpg"
+    key = hashlib.sha1((src + "|" + str(w) + "|" + fmt).encode("utf-8")).hexdigest()[:20]
+    fp = COVER_CACHE / (key + "." + fmt)
+    media = "image/webp" if fmt == "webp" else "image/jpeg"
     if fp.exists():
-        return FileResponse(fp, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=2592000"})
+        return FileResponse(fp, media_type=media, headers={"Cache-Control": "public, max-age=2592000"})
     data = None
     try:
         if src.startswith("/"):
@@ -2822,8 +2984,11 @@ def cover_thumb(u: str = "", w: int = 300):
         import io
         im = Image.open(io.BytesIO(data)).convert("RGB")
         im.thumbnail((w, w * 2), Image.LANCZOS)
-        im.save(fp, "JPEG", quality=82)
-        return FileResponse(fp, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=2592000"})
+        if fmt == "webp":
+            im.save(fp, "WEBP", quality=80, method=4)
+        else:
+            im.save(fp, "JPEG", quality=82)
+        return FileResponse(fp, media_type=media, headers={"Cache-Control": "public, max-age=2592000"})
     except Exception:
         return Response(content=data, media_type="image/jpeg")
 
@@ -3022,6 +3187,8 @@ class ProgressIn(BaseModel):
     book: int = 0
     chapter: int = 0
     pct: float = 0
+    para: int = 0
+    page: int = 0
 
 
 @app.post("/api/progress")
@@ -3032,10 +3199,10 @@ def progress_set(body: ProgressIn, x_user_token: str = Header(default="")):
     if not body.book:
         raise HTTPException(400, "参数不全")
     with db() as c:
-        c.execute("INSERT INTO user_state(device,book_id,last_ch,last_pct,updated_at) VALUES(?,?,?,?,?) "
-                  "ON CONFLICT(device,book_id) DO UPDATE SET last_ch=?, last_pct=?, updated_at=?",
-                  ("u%d" % u["id"], body.book, body.chapter or 0, body.pct or 0, now(),
-                   body.chapter or 0, body.pct or 0, now()))
+        c.execute("INSERT INTO user_state(device,book_id,last_ch,last_pct,last_para,updated_at) VALUES(?,?,?,?,?,?) "
+                  "ON CONFLICT(device,book_id) DO UPDATE SET last_ch=?, last_pct=?, last_para=?, updated_at=?",
+                  ("u%d" % u["id"], body.book, body.chapter or 0, body.pct or 0, body.para or 0, now(),
+                   body.chapter or 0, body.pct or 0, body.para or 0, now()))
     return {"ok": True}
 
 
@@ -3045,10 +3212,11 @@ def progress_get(book: int = 0, x_user_token: str = Header(default="")):
     if not u or not book:
         return {"login": bool(u), "last_ch": 0, "last_pct": 0}
     with db() as c:
-        r = c.execute("SELECT last_ch, last_pct, updated_at FROM user_state WHERE device=? AND book_id=?",
+        r = c.execute("SELECT last_ch, last_pct, last_para, updated_at FROM user_state WHERE device=? AND book_id=?",
                       ("u%d" % u["id"], book)).fetchone()
     return {"login": True, "last_ch": (r["last_ch"] if r else 0) or 0,
             "last_pct": (r["last_pct"] if r else 0) or 0,
+            "last_para": (r["last_para"] if r else 0) or 0,
             "at": r["updated_at"] if r else ""}
 
 
@@ -3084,6 +3252,233 @@ def admin_import_job(job: str = "", x_admin_token: str = Header(default="")):
     if not j:
         raise HTTPException(404, "任务不存在")
     return j
+
+
+# ---------------- 1.10.0：全文搜索、作者页、站内提醒、追更、多管理员、审计、批量分类 ----------------
+
+@app.get("/api/search/full")
+def search_full(q: str = "", page: int = 0, size: int = 20):
+    """全书城正文搜索：命中章节 + 片段，按书聚合顺序返回，点进去直接定位到段落。"""
+    kw = (q or "").strip()
+    if not kw:
+        return {"q": kw, "total": 0, "items": [], "has_more": False}
+    size = min(40, max(5, size))
+    page = max(0, page)
+    like = "%" + kw + "%"
+    with db() as c:
+        if len(kw) >= 3:
+            try:
+                ids = [r[0] for r in c.execute(
+                    "SELECT f.rowid FROM chapter_fts f JOIN chapters ch ON ch.id=f.rowid "
+                    "WHERE chapter_fts MATCH ? ORDER BY f.rowid LIMIT 400",
+                    ('"' + kw.replace('"', '""') + '"',)).fetchall()]
+            except Exception:
+                ids = []
+        else:
+            ids = []
+        if ids:
+            qmarks = ",".join("?" * len(ids))
+            chs = rows(c, "SELECT ch.id, ch.book_id, ch.idx, ch.title, ch.content, b.title AS book_title, b.author "
+                          "FROM chapters ch JOIN books b ON b.id=ch.book_id "
+                          "WHERE ch.id IN (" + qmarks + ") AND (" + PUB_BOOKS.replace("b.", "b.") + ") "
+                          "ORDER BY b.views DESC, ch.book_id, ch.idx LIMIT 400", tuple(ids))
+        else:
+            chs = rows(c, "SELECT ch.id, ch.book_id, ch.idx, ch.title, ch.content, b.title AS book_title, b.author "
+                          "FROM chapters ch JOIN books b ON b.id=ch.book_id "
+                          "WHERE ch.content LIKE ? AND (" + PUB_BOOKS + ") "
+                          "ORDER BY b.views DESC, ch.book_id, ch.idx LIMIT 200", (like,))
+    hits = []
+    for ch in chs:
+        txt = ch.pop("content", "") or ""
+        pos = txt.find(kw)
+        if pos < 0:
+            continue
+        start = max(0, pos - 40)
+        snippet = txt[start:pos + len(kw) + 60].replace("\n", " ")
+        para = len([x for x in txt[:pos].split("\n") if x.strip()])
+        hits.append({"book_id": ch["book_id"], "book_title": ch["book_title"], "author": ch["author"],
+                     "chapter_id": ch["id"], "chapter_title": ch["title"], "idx": ch["idx"],
+                     "snippet": ("…" if start else "") + snippet + "…", "pos": pos, "para": para})
+    total = len(hits)
+    paged = hits[page * size:(page + 1) * size]
+    return {"q": kw, "total": total, "items": paged, "has_more": (page + 1) * size < total}
+
+
+@app.get("/api/author")
+def author_page(name: str = "", limit: int = 60):
+    """作者主页：该作者名下所有公开书 + 统计。"""
+    nm = (name or "").strip()
+    if not nm:
+        raise HTTPException(404, "作者不存在")
+    limit = min(100, max(1, limit))
+    with db() as c:
+        items = rows(c, "SELECT b.id, b.title, b.author, b.cover, b.views, b.status, b.intro, "
+                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                        "FROM books b WHERE " + PUB_BOOKS + " AND b.author=? ORDER BY b.views DESC LIMIT ?",
+                     (nm, limit))
+        total_views = c.execute("SELECT COALESCE(SUM(views),0) FROM books WHERE author=?", (nm,)).fetchone()[0]
+        total_books = c.execute("SELECT COUNT(*) FROM books WHERE author=?", (nm,)).fetchone()[0]
+    return {"name": nm, "total_books": total_books, "total_views": total_views, "items": items}
+
+
+@app.get("/api/notices")
+def notice_list(x_user_token: str = Header(default=""), limit: int = 30):
+    """站内提醒（登录用户）：回复、点赞。未登录返回 login=False，前端只显示本地红点。"""
+    u = cur_user(x_user_token)
+    if not u:
+        return {"login": False, "items": [], "unread": 0}
+    limit = min(60, max(5, limit))
+    with db() as c:
+        items = rows(c, "SELECT id, kind, text, book_id, chapter_id, created_at, read_at FROM notices "
+                        "WHERE user_id=? ORDER BY id DESC LIMIT ?", (int(u["id"]), limit))
+        unread = c.execute("SELECT COUNT(*) FROM notices WHERE user_id=? AND read_at=''",
+                           (int(u["id"]),)).fetchone()[0]
+    return {"login": True, "items": items, "unread": unread}
+
+
+@app.post("/api/notices/read")
+def notice_read(x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        return {"ok": False, "login": False}
+    with db() as c:
+        c.execute("UPDATE notices SET read_at=? WHERE user_id=? AND read_at=''", (now(), int(u["id"])))
+    return {"ok": True}
+
+
+class FollowIn(BaseModel):
+    book: int = 0
+    last_ch: int = 0
+
+
+@app.post("/api/follow")
+def follow_set(body: FollowIn, x_user_token: str = Header(default="")):
+    """追更：登录用户把书架里每本书的最新章节记到服务端，有更新时提醒。"""
+    u = cur_user(x_user_token)
+    if not u or not body.book:
+        return {"ok": False, "login": bool(u)}
+    with db() as c:
+        c.execute("INSERT INTO follows(user_id,book_id,last_ch,updated_at) VALUES(?,?,?,?) "
+                  "ON CONFLICT(user_id,book_id) DO UPDATE SET last_ch=MAX(last_ch,?), updated_at=?",
+                  (int(u["id"]), body.book, body.last_ch or 0, now(), body.last_ch or 0, now()))
+    return {"ok": True}
+
+
+@app.get("/api/follow/updates")
+def follow_updates(x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        return {"login": False, "items": [], "count": 0}
+    with db() as c:
+        items = rows(c, "SELECT f.book_id, b.title, b.cover, f.last_ch, "
+                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count, "
+                        "(SELECT MAX(id) FROM chapters WHERE book_id=b.id) AS newest_ch "
+                        "FROM follows f JOIN books b ON b.id=f.book_id WHERE f.user_id=? "
+                        "AND (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) > f.last_ch "
+                        "ORDER BY b.id DESC LIMIT 60", (int(u["id"]),))
+    return {"login": True, "items": items, "count": len(items)}
+
+
+@app.post("/api/admin/sub-login")
+def admin_sub_login(body: LoginIn, request: Request):
+    """二级管理员登录：编辑权限只能改内容，不能删书/恢复备份。"""
+    ip = client_ip(request) or "?"
+    with db() as c:
+        n = c.execute("SELECT COUNT(*) FROM login_fail WHERE ip=? AND ts>?", (ip, time.time() - 600)).fetchone()[0]
+        if n >= 5:
+            raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")
+        r = c.execute("SELECT * FROM sub_admins WHERE name=? AND enabled=1", ((body.username or "").strip(),)).fetchone()
+        pwd = (body.password or "")
+        if not r or not r["pwd_hash"]:
+            c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (ip, time.time()))
+            raise HTTPException(401, "账号或密码错误")
+        if not hmac.compare_digest(hash_pwd(r["name"], pwd), r["pwd_hash"]):
+            c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (ip, time.time()))
+            raise HTTPException(401, "账号或密码错误")
+        c.execute("DELETE FROM login_fail WHERE ip=?", (ip,))
+        sig = hmac.new(OWNER_SECRET, ("sub|%d|%s" % (r["id"], hashlib.sha1((r["pwd_hash"] + r["role"]).encode()).hexdigest())).encode(), hashlib.sha256).hexdigest()
+    return {"token": "sub:%d:%s" % (r["id"], sig), "role": r["role"], "name": r["name"]}
+
+
+@app.get("/api/admin/admins")
+def admin_sub_list(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    with db() as c:
+        return {"items": rows(c, "SELECT id, name, role, enabled, created_at FROM sub_admins ORDER BY id")}
+
+
+class SubAdminIn(BaseModel):
+    name: str = ""
+    password: str = ""
+    role: str = "editor"
+
+
+@app.post("/api/admin/admins")
+def admin_sub_add(body: SubAdminIn, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    name = (body.name or "").strip()[:20]
+    if len(name) < 2 or len(body.password or "") < 6:
+        raise HTTPException(400, "账号至少 2 位、密码至少 6 位")
+    role = "owner" if body.role == "owner" else "editor"
+    with db() as c:
+        try:
+            c.execute("INSERT INTO sub_admins(name,pwd_hash,role,enabled,created_at) VALUES(?,?,?,1,?)",
+                      (name, hash_pwd(name, body.password), role, now()))
+        except sqlite3.IntegrityError:
+            raise HTTPException(400, "账号已存在")
+    audit(request, "新增管理员", name)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/admins/{sid}")
+def admin_sub_del(sid: int, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    with db() as c:
+        c.execute("DELETE FROM sub_admins WHERE id=?", (sid,))
+    audit(request, "删除管理员", str(sid))
+    return {"ok": True}
+
+
+@app.get("/api/admin/audit")
+def admin_audit(x_admin_token: str = Header(default=""), limit: int = 100):
+    require_admin(x_admin_token, "owner")
+    limit = min(300, max(10, limit))
+    with db() as c:
+        return {"items": rows(c, "SELECT id, actor, action, target, ip, created_at FROM audit_log ORDER BY id DESC LIMIT ?",
+                              (limit,))}
+
+
+@app.post("/api/admin/books/batch-cat")
+def admin_batch_cat(body: dict, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    ids = [int(x) for x in (body.get("ids") or [])][:500]
+    cat = int(body.get("category_id") or 0)
+    if not ids:
+        raise HTTPException(400, "没选书")
+    with db() as c:
+        c.executemany("UPDATE books SET category_id=? WHERE id=?", [(cat, i) for i in ids])
+    _CACHE.clear()
+    audit(request, "批量改分类", "%d 本 → %d" % (len(ids), cat))
+    return {"ok": True, "count": len(ids)}
+
+
+@app.get("/api/admin/books/{book_id}/stats")
+def admin_book_stats(book_id: int, x_admin_token: str = Header(default="")):
+    """单书数据：在读、评论、阅读时长、读完率（按最后章节近似）。"""
+    require_admin(x_admin_token)
+    with db() as c:
+        b = c.execute("SELECT id, title, views, status FROM books WHERE id=?", (book_id,)).fetchone()
+        if not b:
+            raise HTTPException(404, "书籍不存在")
+        chapters = c.execute("SELECT COUNT(*) FROM chapters WHERE book_id=?", (book_id,)).fetchone()[0]
+        comments = c.execute("SELECT COUNT(*) FROM comments WHERE book_id=? AND status=1", (book_id,)).fetchone()[0]
+        readers = c.execute("SELECT COUNT(DISTINCT device) FROM user_state WHERE book_id=?", (book_id,)).fetchone()[0]
+        secs = c.execute("SELECT COALESCE(SUM(seconds),0) FROM read_time WHERE book_id=?", (book_id,)).fetchone()[0]
+        done = c.execute("SELECT COUNT(*) FROM user_state s WHERE s.book_id=? AND s.last_ch>=("
+                         "SELECT MAX(id) FROM chapters WHERE book_id=?)", (book_id, book_id)).fetchone()[0]
+    rate = round((done / readers) * 100, 1) if readers else 0
+    return {"book": dict(b), "chapters": chapters, "comments": comments, "readers": readers,
+            "read_minutes": round(secs / 60), "finish_rate": rate}
 
 
 # ---------------- 静态页面 ---------------------------

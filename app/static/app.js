@@ -513,6 +513,15 @@ function syncShelfMeta(list) {
     localStorage.setItem('novel:shelfSig', sig);
     localStorage.setItem('novel:shelfAt', String(Date.now()));
     if (changed) { saveShelf(cur); renderShelf('shelf'); }
+    // 登录用户顺带上报「已看到第几章」，服务端据此算追更更新
+    if (uTok()) {
+      cur.forEach(b => {
+        if (b.chapter_count) {
+          api('/api/follow', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ book: b.id, last_ch: b.chapter_count }) }).catch(() => { });
+        }
+      });
+    }
   }).catch(() => { });
 }
 
@@ -847,6 +856,7 @@ function openSettings(kind) {
     const m = openSheet('外观',
       '<div class="set-list">' + rows + '</div>'
       + '<div class="set-hd-sub" style="margin-top:14px">字号 <span id="fsVal" style="color:#ff5a24">' + getFont() + '</span> px</div>'
+      + '<div class="fs-slide"><input id="fsRange" type="range" min="12" max="30" step="1" value="' + getFont() + '"></div>'
       + '<div class="fs-row" id="fsRow">'
       + [['小', 14], ['标准', 17], ['大', 20], ['特大', 23]].map(x =>
         `<button data-fs="${x[1]}" class="${getFont() === x[1] ? 'on' : ''}">${x[0]}</button>`).join('')
@@ -875,10 +885,14 @@ function openSettings(kind) {
     };
     const vs = document.getElementById('fsVoice');
     if (vs) vs.onclick = () => { closeSheet(); openVoiceSheet(); };
+    const fsRange = document.getElementById('fsRange');
+    if (fsRange) fsRange.oninput = () => { setFont(Number(fsRange.value)); refreshFs(); };
     const refreshFs = () => {
       const v = getFont();
       const val = document.getElementById('fsVal');
       if (val) val.textContent = v;
+      const rg = document.getElementById('fsRange');
+      if (rg) rg.value = String(v);
       m.querySelectorAll('[data-fs]').forEach(b => b.classList.toggle('on', Number(b.getAttribute('data-fs')) === v));
     };
     m.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { setFont(Number(b.getAttribute('data-fs'))); refreshFs(); });
@@ -1046,12 +1060,87 @@ async function openVoiceSettings() {
 }
 
 // ---------- 我的 ----------
+function openNotices() {
+  if (!uTok()) {
+    const m = openSheet('消息中心',
+      '<div class="set-note">回复提醒、点赞提醒需要登录账号才能跨设备收到；没登录时只在本机记一个红点，不会丢，但也推不到手机上。</div>'
+      + '<button class="set-btn" id="ntLogin">去登录 / 注册</button>');
+    m.querySelector('#ntLogin').onclick = () => { closeSheet(); openUserCenter(); };
+    return;
+  }
+  const m = openSheet('消息中心', '<div id="ntBox" class="cm-list"><div class="empty">加载中…</div></div>');
+  api('/api/notices?limit=40').then(d => {
+    const box = m.querySelector('#ntBox');
+    const items = d.items || [];
+    box.innerHTML = items.length ? items.map(x =>
+      '<div class="nt-item' + (x.read_at ? '' : ' unread') + '"><div class="nt-k">' + (x.kind === 'reply' ? '💬 回复' : '♥ 点赞') + '</div>'
+      + '<div class="nt-t">' + esc(x.text) + '</div>'
+      + '<div class="nt-d">' + esc((x.created_at || '').slice(5, 16)) + '</div></div>').join('')
+      : '<div class="empty">还没有新消息</div>';
+    if (!items.length) return;
+    api('/api/notices/read', { method: 'POST', headers: { 'Content-Type': 'application/json' } }).catch(() => { });
+  }).catch(() => { m.querySelector('#ntBox').innerHTML = '<div class="empty">加载失败</div>'; });
+}
+
+function openFollowUpdates() {
+  if (!uTok()) {
+    const m = openSheet('追更提醒', '<div class="set-note">登录后才会记录你每本书看到第几章，有更新时在这里提醒你。</div>'
+      + '<button class="set-btn" id="fuLogin">去登录 / 注册</button>');
+    m.querySelector('#fuLogin').onclick = () => { closeSheet(); openUserCenter(); };
+    return;
+  }
+  const m = openSheet('追更更新', '<div id="fuBox" class="cm-list"><div class="empty">加载中…</div></div>');
+  api('/api/follow/updates').then(d => {
+    const box = m.querySelector('#fuBox');
+    const items = d.items || [];
+    box.innerHTML = items.length ? items.map(x =>
+      '<a class="set-row" href="#/book/' + x.book_id + '" onclick="closeSheet()"><span>' + esc(x.title) + '</span>'
+      + '<i class="val">新增 ' + Math.max(0, (x.chapter_count || 0) - (x.last_ch || 0)) + ' 章 ›</i></a>').join('')
+      : '<div class="empty">书架里的书都追到最新了</div>';
+  }).catch(() => { m.querySelector('#fuBox').innerHTML = '<div class="empty">加载失败</div>'; });
+}
+
+function humanSize(n) {
+  n = Number(n) || 0;
+  if (n > 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+  if (n > 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+
+function openStorage() {
+  const list = offStore.ok() ? offStore.list() : [];
+  const local = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.indexOf('novel:dl:') === 0) {
+      try { const d = JSON.parse(localStorage.getItem(k)); local.push({ bookId: d.bookId, title: d.title, n: (d.chapters || []).length, size: (localStorage.getItem(k) || '').length }); } catch (e) { }
+    }
+  }
+  const m = openSheet('离线存储',
+    '<div class="set-note">已下载整本的书可以直接离线读，不占网络。</div>'
+    + '<div id="stBox">' + ((list.length || local.length) ? '' : '<div class="empty">还没有下载整本书</div>') + '</div>');
+  const box = m.querySelector('#stBox');
+  box.innerHTML = list.map(x =>
+    '<div class="set-row"><span>' + esc(x.title || ('书#' + x.bookId)) + '<small style="color:#9aa0aa"> · ' + ((x.chapters || []).length) + ' 章</small></span>'
+    + '<i class="val"><button class="mini" data-offs="' + x.bookId + '">删除</button></i></div>').join('')
+    + local.map(x =>
+    '<div class="set-row"><span>' + esc(x.title || ('书#' + x.bookId)) + '<small style="color:#9aa0aa"> · ' + x.n + ' 章 · ' + humanSize(x.size) + '</small></span>'
+    + '<i class="val"><button class="mini" data-offl="' + x.bookId + '">删除</button></i></div>').join('');
+  box.querySelectorAll('[data-offs]').forEach(b => b.onclick = () => { offStore.del(b.dataset.offs); __offBooks = null; toast('已删除'); closeSheet(); openStorage(); });
+  box.querySelectorAll('[data-offl]').forEach(b => b.onclick = () => { localStorage.removeItem('novel:dl:' + b.dataset.offl); toast('已删除'); closeSheet(); openStorage(); });
+}
+
 async function renderMine() {
   headerMine();
   window.scrollTo(0, 0);
   await loadUser();
   const hist = getHistory();
   const last = hist[0];
+  let noticeBadge = 0, followBadge = 0;
+  if (uTok()) {
+    try { const n = await api('/api/notices?limit=5'); noticeBadge = n.unread || 0; } catch (e) { }
+    try { const f = await api('/api/follow/updates'); followBadge = f.count || 0; } catch (e) { }
+  }
   const coins = getCoins();
 
   view.innerHTML = `
@@ -1062,6 +1151,9 @@ async function renderMine() {
     </div>
     <div class="me-icons">
       <a class="me-ic" href="#/history">${SV.clock}<span>浏览历史</span></a>
+      <button class="me-ic" id="meNotice">🔔<span>消息中心${noticeBadge ? '<b class="dot">' + noticeBadge + '</b>' : ''}</span></button>
+      <button class="me-ic" id="meFollow">📚<span>追更${followBadge ? '<b class="dot">' + followBadge + '</b>' : ''}</span></button>
+      <button class="me-ic" id="meStore">💾<span>离线存储</span></button>
     </div>
     <div class="set-list">
       ${uTok() ? '<button class="set-row" onclick="go(\'#/mybooks\')"><span>我的书库</span><i class="val">上架 / 管理我的书 ›</i></button>' : ''}
@@ -1087,6 +1179,9 @@ async function renderMine() {
     <div class="dots-row"><i class="on"></i><i></i><i></i></div>
     <div class="feed" id="mineFeed"></div>`;
 
+  const mn = document.getElementById('meNotice'); if (mn) mn.onclick = openNotices;
+  const mf = document.getElementById('meFollow'); if (mf) mf.onclick = openFollowUpdates;
+  const ms = document.getElementById('meStore'); if (ms) ms.onclick = openStorage;
   try {
     const d = await api('/api/recommend?size=8&seed=' + rnd() + disParam());
     const box = document.getElementById('mineFeed');
@@ -1116,7 +1211,7 @@ async function renderBook(id) {
       <div class="cover">${b.cover ? `<img src="${esc(coverThumb(b.cover))}" alt="">` : ''}</div>
       <div class="info">
         <h1>${esc(b.title)}</h1>
-        <div class="au">${esc(b.author || '佚名')} · ${done ? '已完结' : '连载中'}</div>
+        <div class="au"><button class="author-link" onclick="go('#/author/${encodeURIComponent(b.author || '佚名')}')">${esc(b.author || '佚名')} ›</button> · ${done ? '已完结' : '连载中'}</div>
         <div class="tags">
           <span class="tag orange">${b.rating ? b.rating + '分' : '暂无评分'}${b.rating_count ? ' · ' + b.rating_count + '人评' : ''}</span>
           <span class="tag">${heat(b.views)}人在读</span>
@@ -1130,6 +1225,7 @@ async function renderBook(id) {
         ${pcid ? `<a class="btn" href="#/read/${pcid}">${getProgress(b.id) ? '继续阅读' : '开始阅读'}</a>`
           : '<span class="btn" style="opacity:.4">暂无章节</span>'}
         <button class="btn ghost" id="shareBtn" style="flex:none;padding:0 16px">分享</button>
+        <button class="btn ghost" id="dlBookBtn" style="flex:none;padding:0 16px">下载全本</button>
       </div>
     </div>
     <div class="card">
@@ -1173,6 +1269,8 @@ async function renderBook(id) {
   };
   const shareBtn = document.getElementById('shareBtn');
   if (shareBtn) shareBtn.onclick = () => openShareSheet(b);
+  const dlBookBtn = document.getElementById('dlBookBtn');
+  if (dlBookBtn) dlBookBtn.onclick = () => downloadBook(b.id, 'dlBookBtn');
   loadLikeRow(b);
   const fav = document.getElementById('favBtn');
   if (fav) fav.onclick = () => {
@@ -1188,7 +1286,7 @@ let rdNotes = {};
 let rdClock = null;
 let rdPendingLast = false;
 let rdAutoPlayNext = false;
-const tts = { playing: false, page: 0, idx: 0, mode: '', voice: '', follow: true, rate: 1 };
+const tts = { playing: false, page: 0, idx: 0, mode: '', voice: '', follow: true, rate: 1, own: null };
 
 const TTS_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
@@ -1239,16 +1337,17 @@ function setPlayUI() {
   }
   const live = document.getElementById('rdLive');
   if (live) {
-    const solo = tts.playing && !tts.follow;
-    live.style.display = solo ? 'flex' : 'none';
+    const away = !!(tts.playing && tts.own && rd.cid && tts.own.cid !== rd.cid);
+    live.style.display = away ? 'flex' : 'none';
     const tx = document.getElementById('rdLiveTxt');
-    if (tx) tx.textContent = '听书停在第 ' + (tts.page + 1) + ' 页';
+    if (tx) tx.textContent = away ? ('朗读在「' + String(tts.own.title || '另一章') + '」，你看的是「' + String(rd.ctitle || '') + '」') : '';
   }
 }
 
 function stopTts() {
   tts.playing = false;
   tts.follow = true;
+  tts.own = null;
   if (window.AndroidTTS) { try { window.AndroidTTS.stop(); } catch (e) { } }
   if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (e) { } }
   if (ttsAudio) { try { ttsAudio.pause(); } catch (e) { } }
@@ -1295,27 +1394,74 @@ function webSpeakLine(text) {
   speechSynthesis.speak(u);
 }
 
+// 把整章正文拆成句子（带段落下标 pi），给「朗读自己的章节」用
+function ttsSplitText(content) {
+  const out = [];
+  String(content || '').split(/\n+/).forEach((par, pi) => {
+    par.split(/(?<=[。！？!?；;])/).forEach(s => {
+      const t = (s || '').replace(/\s+/g, '').trim();
+      if (t) out.push({ t: t, pi: pi });
+    });
+  });
+  return out;
+}
+
+// 朗读锁定到「当前看的这一章」，之后用户翻多少章都不改变朗读进度
+function ttsOwnFromReader(startPage) {
+  const flat = [];
+  let idx = 0;
+  (rd.sent || []).forEach((pg, p) => {
+    (pg || []).forEach(x => {
+      if (String(x.t || '').trim()) {
+        if (p < (startPage || 0)) idx++;
+        flat.push({ t: x.t, pi: x.pi });
+      }
+    });
+  });
+  tts.own = { cid: rd.cid, bookId: rd.bookId, title: rd.ctitle || '', next: rd.next || 0, lines: flat, idx: idx };
+}
+
+function ttsAdvanceChapter() {
+  const own = tts.own;
+  if (!own) { tts.playing = false; setPlayUI(); return; }
+  if (localStorage.getItem('novel:ttsLoop') === '1' && own.lines && own.lines.length) {
+    own.idx = 0; speakCurrent(); return;      // 单章循环
+  }
+  if (!own.next) { tts.playing = false; setPlayUI(); toast('这本书读完了'); return; }
+  api('/api/chapters/' + own.next).then(d => {
+    if (!tts.playing) return;
+    const ch = (d && d.chapter) || {};
+    const lines = ttsSplitText(ch.content);
+    if (!lines.length) { tts.playing = false; setPlayUI(); toast('下一章没有正文'); return; }
+    tts.own = { cid: ch.id, bookId: ch.book_id || own.bookId, title: ch.title || '', next: (d && d.next_id) || 0,
+      lines: lines, idx: 0 };
+    setPlayUI();
+    speakCurrent();
+  }).catch(() => { toast('下一章加载失败，听书已暂停'); tts.playing = false; setPlayUI(); });
+}
+
 function speakCurrent() {
   if (!tts.playing) return;
-  if (tts.follow && rd.page !== tts.page) { rd.page = tts.page; rdRenderPage(); }
-  const arr = rd.sent[tts.page] || [];
   if (tts.sleepAt && Date.now() > tts.sleepAt) {
     tts.sleepAt = 0; localStorage.setItem('novel:ttsSleep', '0');
     toast('听书定时结束，已停止');
     tts.playing = false; setPlayUI(); return;
   }
-  if (tts.idx >= arr.length) {
-    if (tts.page < rd.pages - 1) { tts.page++; tts.idx = 0; tts.follow = true; return speakCurrent(); }
-    if (localStorage.getItem('novel:ttsLoop') === '1') {
-      tts.page = 0; tts.idx = 0; tts.follow = true; rd.page = 0; rdRenderPage(); return speakCurrent();
-    }
-    tts.playing = false; setPlayUI();
-    if (rd.next) { rdAutoPlayNext = true; location.hash = '#/read/' + rd.next; }
-    else toast('这本读完了');
-    return;
+  if (!tts.own) ttsOwnFromReader(tts.page || 0);
+  const own = tts.own;
+  if (!own) return;
+  if (own.idx >= own.lines.length) return ttsAdvanceChapter();
+  const line = own.lines[own.idx];
+  if (!line || !String(line.t || '').trim()) { own.idx++; return speakCurrent(); }
+  // 只有正在看的就是朗读那一章，才在正文里高亮当前句
+  if (own.cid === rd.cid) {
+    const arr = rd.sent[rd.page] || [];
+    const pos = arr.findIndex(x => Number(x.pi) === Number(line.pi) && String(x.t || '') === line.t);
+    rdHighlight(pos);
+  } else {
+    rdHighlight(-1);
   }
-  if (rd.page === tts.page) rdHighlight(tts.idx);
-  const text = arr[tts.idx].t;
+  const text = line.t;
   if (tts.mode === 'android' && window.AndroidTTS && window.AndroidTTS.speakLine) {
     try { window.AndroidTTS.speakLine(text); } catch (e) { tts.playing = false; setPlayUI(); }
   } else if (tts.mode === 'server') {
@@ -1370,8 +1516,8 @@ function serverSpeakLine(text) {
   try { a.playbackRate = serverRate(); } catch (e) { }
   if (p && p.catch) p.catch(() => { if (tts.playing) window.__ttsLineDone(); });
   // 预取下一句，减少停顿
-  const arr = rd.sent[tts.page] || [];
-  const nx = arr[tts.idx + 1];
+  const arr = (tts.own && tts.own.lines) || rd.sent[tts.page] || [];
+  const nx = arr[(tts.own ? tts.own.idx : tts.idx) + 1];
   if (nx && nx.t) {
     ttsPre = new Audio();
     ttsPre.preload = 'auto';
@@ -1380,7 +1526,12 @@ function serverSpeakLine(text) {
   } else ttsPre = null;
 }
 
-window.__ttsLineDone = function () { if (!tts.playing) return; tts.idx++; speakCurrent(); };
+window.__ttsLineDone = function () {
+  if (!tts.playing) return;
+  if (tts.own) tts.own.idx++;
+  else tts.idx++;
+  speakCurrent();
+};
 window.__ttsDone = window.__ttsLineDone;
 
 function ttsWarmup() {
@@ -1402,6 +1553,7 @@ function startTts(fromPage) {
   if (sm > 0 && (!tts.sleepAt || tts.sleepAt < Date.now())) tts.sleepAt = Date.now() + sm * 60000;
   tts.page = typeof fromPage === 'number' ? fromPage : rd.page;
   tts.idx = 0;
+  ttsOwnFromReader(tts.page);
   setPlayUI();
   speakCurrent();
 }
@@ -1442,6 +1594,8 @@ function startTtsAtPara(pi) {
   tts.playing = true; tts.follow = true;
   tts.page = pg; tts.idx = idx;
   rd.page = pg; rdRenderPage();
+  ttsOwnFromReader(pg);
+  tts.own.idx = idx;
   setPlayUI();
   speakCurrent();
 }
@@ -1454,8 +1608,10 @@ function prefetchChapter(cid) {
 }
 
 function listenFromHere() {
+  // 显式点「从本页听」才把朗读挪到当前这一章这一页
   tts.page = rd.page; tts.idx = 0; tts.follow = true;
   if (!tts.playing) { startTts(rd.page); return; }
+  ttsOwnFromReader(rd.page);
   setPlayUI();
   speakCurrent();
 }
@@ -1691,8 +1847,68 @@ function rdLayout(keepPage) {
   let acc = 0;
   rd.offsets = rd.sent.map(pg => { const st0 = acc; pg.forEach(x => acc += x.t.length); return st0; });
   if (rdPendingLast) { rd.page = rd.pages - 1; rdPendingLast = false; }
+  else if (typeof rdPendingPara === 'number' && rdPendingPara >= 0) {
+    let hit = -1;
+    for (let p = 0; p < rd.sent.length && hit < 0; p++) {
+      if ((rd.sent[p] || []).some(x => Number(x.pi) === rdPendingPara && String(x.t || '').trim())) hit = p;
+    }
+    rd.page = hit >= 0 ? hit : (keepPage ? Math.min(rd.page, rd.pages - 1) : 0);
+    rdPendingPara = -1;
+  }
+  else if (typeof rdPendingPage === 'number' && rdPendingPage >= 0) {
+    rd.page = Math.min(rdPendingPage, rd.pages - 1); rdPendingPage = -1;
+  }
   else rd.page = keepPage ? Math.min(rd.page, rd.pages - 1) : 0;
   rdRenderPage();
+}
+
+// 把页码/段落进度存本地，登录后再同步到服务端（跨设备续读能落到具体段落）
+let rdPosTimer = 0;
+let rdPendingPara = -1, rdPendingPage = -1;
+function scheduleRdPos() {
+  clearTimeout(rdPosTimer);
+  rdPosTimer = setTimeout(saveRdPos, 1500);
+}
+function rdPagePara(page) {
+  const arr = (rd.sent && rd.sent[page]) || [];
+  const first = arr.find(x => x && x.pi != null && String(x.t || '').trim());
+  return first ? Number(first.pi) : -1;
+}
+function saveRdPos() {
+  if (!rd || !rd.cid || !rd.sent || !rd.sent.length) return;
+  const para = rdPagePara(rd.page);
+  try {
+    localStorage.setItem('novel:pg:' + rd.cid, JSON.stringify({ page: rd.page, para: para, at: Date.now() }));
+    if (rd.book && rd.book.id) localStorage.setItem('novel:pos:' + rd.book.id, JSON.stringify({ cid: rd.cid, para: para, at: Date.now() }));
+  } catch (e) { }
+  if (uTok() && rd.book && rd.book.id) {
+    api('/api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ book: rd.book.id, chapter: rd.cid, pct: bmPct(), para: para < 0 ? 0 : para }) }).catch(() => { });
+  }
+}
+function rdJumpPara(pi) {
+  pi = Number(pi);
+  if (!rd.sent || !rd.sent.length) return false;
+  for (let p = 0; p < rd.sent.length; p++) {
+    const hit = (rd.sent[p] || []).some(x => Number(x.pi) === pi && String(x.t || '').trim());
+    if (hit) { rd.page = p; rdRenderPage(); saveRdPos(); return true; }
+  }
+  return false;
+}
+function openParaJump() {
+  const list = (rd.paras || []);
+  if (!list.length) { toast('本章没有可定位的段落'); return; }
+  const m = openSheet('本章段落定位',
+    '<div class="set-note">共 ' + list.length + ' 段，点任意一段直接跳过去</div>'
+    + '<div class="jump-row"><span>跳到第</span><input class="set-in" id="pjNo" type="number" min="1" max="' + list.length + '" placeholder="1-' + list.length + '"><span>段</span>'
+    + '<button class="btn" id="pjGo" style="flex:none;padding:0 14px">跳</button></div>'
+    + '<div class="set-list" id="pjList" style="max-height:46vh;overflow:auto">'
+    + list.map((t, i) => '<button class="set-row" data-pi2="' + i + '"><span>' + (i + 1) + '. ' + esc(t.slice(0, 36)) + (t.length > 36 ? '…' : '') + '</span></button>').join('')
+    + '</div>');
+  const go = pi => { closeSheet(); if (!rdJumpPara(pi)) toast('这一页没找到该段'); };
+  m.querySelectorAll('[data-pi2]').forEach(b => b.onclick = () => go(Number(b.getAttribute('data-pi2'))));
+  const goBtn = m.querySelector('#pjGo');
+  if (goBtn) goBtn.onclick = () => go(Math.max(1, Number(m.querySelector('#pjNo').value || 1)) - 1);
 }
 
 function rdRenderPage() {
@@ -1721,6 +1937,7 @@ function rdRenderPage() {
   if (info) info.textContent = (rd.page + 1) + ' / ' + rd.pages;
   const pno = document.getElementById('rdPageNo');
   if (pno) pno.textContent = (rd.page + 1) + '/' + rd.pages + ' 页';
+  try { scheduleRdPos(); } catch (e) { }
   const slider = document.getElementById('rdSlider');
   if (slider) { slider.max = String(Math.max(1, rd.pages - 1)); slider.value = String(rd.page); }
   const pc = document.getElementById('rdPrevCh'), nc = document.getElementById('rdNextCh');
@@ -1754,7 +1971,12 @@ function rdRenderPage() {
   });
   const ttsBtn = document.getElementById('rdTtsBtn');
   if (ttsBtn) ttsBtn.classList.toggle('on', !!tts.playing);
-  if (rd.page === tts.page && tts.playing) rdHighlight(tts.idx); else rdHighlight(-1);
+  if (tts.playing && tts.own && Number(tts.own.cid) === Number(rd.cid)) {
+    const line = tts.own.lines && tts.own.lines[tts.own.idx];
+    const arr = rd.sent[rd.page] || [];
+    const pos = line ? arr.findIndex(x => Number(x.pi) === Number(line.pi) && String(x.t || '') === line.t) : -1;
+    rdHighlight(pos);
+  } else rdHighlight(-1);
   setPlayUI();
 }
 
@@ -1787,11 +2009,11 @@ function syncReadPct() {
 function rdTurn(delta) {
   if (delta > 0) {
     if (rd.page < rd.pages - 1) { rd.page++; if (tts.playing) tts.follow = false; rdRenderPage(); return; }
-    if (rd.next) { const keep = tts.playing; stopTts(); rdAutoPlayNext = keep; location.hash = '#/read/' + rd.next; return; }
+    if (rd.next) { location.hash = '#/read/' + rd.next; return; }
     toast('已是最后一章');
   } else {
     if (rd.page > 0) { rd.page--; if (tts.playing) tts.follow = false; rdRenderPage(); return; }
-    if (rd.prev) { const keep = tts.playing; stopTts(); rdAutoPlayNext = keep; rdPendingLast = true; location.hash = '#/read/' + rd.prev; return; }
+    if (rd.prev) { rdPendingLast = true; location.hash = '#/read/' + rd.prev; return; }
     toast('已是第一章');
   }
 }
@@ -1800,8 +2022,8 @@ function rdBind() {
   const wrap = document.getElementById('rdWrap');
   if (!wrap) return;
   const prevCh = document.getElementById('rdPrevCh'), nextCh = document.getElementById('rdNextCh');
-  if (prevCh) prevCh.onclick = () => { if (rd.prev) { const keep = tts.playing; stopTts(); rdAutoPlayNext = keep; rdPendingLast = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
-  if (nextCh) nextCh.onclick = () => { if (rd.next) { const keep = tts.playing; stopTts(); rdAutoPlayNext = keep; location.hash = '#/read/' + rd.next; } else toast('已是最后一章'); };
+  if (prevCh) prevCh.onclick = () => { if (rd.prev) { rdPendingLast = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
+  if (nextCh) nextCh.onclick = () => { if (rd.next) { location.hash = '#/read/' + rd.next; } else toast('已是最后一章'); };
   const ttsBtn = document.getElementById('rdTtsBtn');
   if (ttsBtn) ttsBtn.onclick = () => { if (tts.playing) stopTts(); else listenFromHere(); };
   const slider = document.getElementById('rdSlider');
@@ -1941,6 +2163,7 @@ function openJump(cid, bookId) {
     + '<div class="set-list" style="margin-top:10px">'
     + '<button class="set-row" id="jumpPrevCh"><span>上一章</span><i class="val">›</i></button>'
     + '<button class="set-row" id="jumpNextCh"><span>下一章</span><i class="val">›</i></button>'
+    + '<button class="set-row" id="jumpPara"><span>本章段落定位</span><i class="val">跳到第几段 ›</i></button>'
     + '<button class="set-row" id="jumpToc"><span>目录</span><i class="val">›</i></button>'
     + '</div>');
 
@@ -1948,6 +2171,8 @@ function openJump(cid, bookId) {
   const pctVal = m.querySelector('#jumpPctVal');
   const go = p => { rd.page = Math.max(0, Math.min(rd.pages - 1, Number(p) || 0)); rdRenderPage(); closeSheet(); };
   let jumpTo = 0;
+  const pjRow = m.querySelector('#jumpPara');
+  if (pjRow) pjRow.onclick = () => { closeSheet(); setTimeout(openParaJump, 120); };
   pct.oninput = () => {
     const v = Number(pct.value) || 1; pctVal.textContent = v + '%';
     jumpTo = Math.max(0, Math.min(rd.pages - 1, Math.round((v / 100) * (rd.pages - 1))));
@@ -2019,7 +2244,7 @@ async function startBattery() {
 }
 
 async function renderRead(cid) {
-  stopTts();
+  if (!tts.playing) stopTts();     // 听书中途手动翻章：朗读继续按它自己的章节走
   headerBack('阅读');
   header.style.display = 'none';
   document.body.classList.add('reading');
@@ -2044,7 +2269,7 @@ async function renderRead(cid) {
   };
   rd.book = { id: ch.book_id, title: b.title || '', author: b.author || '', cover: b.cover || '' };
   rd.cid = ch.id; rd.ctitle = ch.title || '';
-  tts.page = 0; tts.idx = 0; tts.follow = true;
+  if (!tts.playing) { tts.page = 0; tts.idx = 0; tts.follow = true; }
   view.innerHTML = `
     <div class="reader2">
       <div class="rd-top" id="rdTop">
@@ -2102,14 +2327,22 @@ async function renderRead(cid) {
   if (rdLiveHere) rdLiveHere.onclick = () => listenFromHere();
   const rdLiveBack = document.getElementById('rdLiveBack');
   if (rdLiveBack) rdLiveBack.onclick = () => {
-    if (!tts.playing) return;
-    tts.follow = true; rd.page = tts.page; rdRenderPage(); setPlayUI(); speakCurrent();
+    if (!tts.playing || !tts.own) return;
+    if (Number(tts.own.cid) !== Number(rd.cid)) location.hash = '#/read/' + tts.own.cid;
+    else { setPlayUI(); speakCurrent(); }
   };
   const fsUp = document.getElementById('rdFsUp'), fsDown = document.getElementById('rdFsDown');
   if (fsUp) fsUp.onclick = () => setFont(getFont() + 1);
   if (fsDown) fsDown.onclick = () => setFont(getFont() - 1);
   const rdToc = document.getElementById('rdTocBtn');
   if (rdToc) rdToc.onclick = () => openTocSheet(ch.book_id, ch.id);
+  // 回到本章上次读到的位置（本地优先，登录时用服务端段落兜底）
+  try {
+    const pg = JSON.parse(localStorage.getItem('novel:pg:' + ch.id) || 'null');
+    const pos = JSON.parse(localStorage.getItem('novel:pos:' + ch.book_id) || 'null');
+    if (pg && Number(pg.page) >= 0) { rdPendingPage = Number(pg.page); }
+    else if (pos && Number(pos.cid) === Number(ch.id) && Number(pos.para) >= 0) { rdPendingPara = Number(pos.para); }
+  } catch (e) { }
   prefetchChapter(rd.next);
   loadNotes(ch.book_id, ch.id);
   startReadClock(ch.book_id);
@@ -2122,6 +2355,12 @@ async function renderRead(cid) {
     rd.kw = jump.kw || '';
     if (jump.pos) rdJumpPos(jump.pos);
     else { rdRenderPage(); }
+  }
+  let jp = null;
+  try { jp = JSON.parse(sessionStorage.getItem('novel:jumpPara') || 'null'); } catch (e) { jp = null; }
+  if (jp && Number(jp.cid) === Number(ch.id)) {
+    sessionStorage.removeItem('novel:jumpPara');
+    setTimeout(() => { if (!rdJumpPara(jp.pi)) toast('没找到这一段，已从本章开头显示'); }, 200);
   }
   api('/api/books/' + ch.book_id).then(bd => {
     const bk = bd.book || {};
@@ -2239,7 +2478,7 @@ async function offlineChapter(cid) {
 
 let dlState = {};
 
-async function downloadBook(bookId) {
+async function downloadBook(bookId, btnId) {
   if (!bookId) return;
   bookId = Number(bookId);
   const btn = document.getElementById('rdDlBtn');
@@ -2443,6 +2682,27 @@ async function openBookMore() {
   });
 }
 
+async function renderAuthor(name) {
+  headerBack('作者主页');
+  window.scrollTo(0, 0);
+  let d = { items: [], total_books: 0, total_views: 0 };
+  try { d = await api('/api/author?name=' + encodeURIComponent(name)); } catch (e) { }
+  const list = d.items || [];
+  view.innerHTML = `
+    <div class="au-head">
+      <div class="au-ava">${esc((name || '?').slice(0, 1))}</div>
+      <div class="au-info"><div class="au-name">${esc(name)}</div>
+      <div class="au-sub">作品 ${d.total_books || list.length} 本 · 累计 ${d.total_views || 0} 人在读</div></div>
+    </div>
+    <div class="card list">
+      ${list.length ? list.map(b => `<a class="row" href="#/book/${b.id}">
+        <div class="cover">${coverBlock(b)}</div>
+        <div class="meta"><div class="t">${esc(b.title)}</div>
+        <div class="d"><span class="tag">${esc(b.status || '连载')}</span> ${b.chapter_count || 0} 章 · ${esc((b.intro || '暂无简介').slice(0, 40))}</div></div>
+      </a>`).join('') : '<div class="empty">这位作者还没上架作品</div>'}
+    </div>`;
+}
+
 async function openBookLast(bookId) {
   const cid = getProgress(bookId);
   if (cid) { location.hash = '#/read/' + cid; return; }
@@ -2465,8 +2725,12 @@ function renderSearch(q) {
   headerBack('搜索');
   view.innerHTML = `
     <div class="searchbox">
-      <input id="q" placeholder="搜书名或作者" value="${esc(q)}" autocomplete="off">
+      <input id="q" placeholder="搜书名、作者或正文" value="${esc(q)}" autocomplete="off">
       <button class="btn" id="go">搜索</button>
+    </div>
+    <div class="set-chips" id="smTabs" style="margin:2px 0 8px">
+      <button class="set-chip on" data-sm="book">书名 / 作者</button>
+      <button class="set-chip" data-sm="full">正文全文</button>
     </div>
     <div id="sug" class="sug-list"></div>
     <div id="result"></div>`;
@@ -2481,11 +2745,32 @@ function renderSearch(q) {
       : '';
     sug.querySelectorAll('[data-kw]').forEach(b => b.onclick = () => { input.value = b.getAttribute('data-kw'); sug.innerHTML = ''; run(); });
   };
+  let smode = 'book';
+  document.querySelectorAll('#smTabs [data-sm]').forEach(b => b.onclick = () => {
+    smode = b.getAttribute('data-sm');
+    document.querySelectorAll('#smTabs [data-sm]').forEach(x => x.classList.toggle('on', x === b));
+    if (input.value.trim()) run();
+  });
   const run = async () => {
     const kw = input.value.trim();
     const box = document.getElementById('result');
     if (!kw) { box.innerHTML = '<div class="empty">输入关键词开始搜索</div>'; return; }
     box.innerHTML = '<div class="empty">搜索中…</div>';
+    if (smode === 'full') {
+      const d = await api('/api/search/full?q=' + encodeURIComponent(kw) + '&size=20');
+      if (!d.items || !d.items.length) { box.innerHTML = '<div class="empty">正文里没搜到「' + esc(kw) + '」</div>'; return; }
+      box.innerHTML = '<div class="hint" style="padding:4px 2px 8px">共命中 ' + d.total + ' 处，点一下直接跳过去</div>'
+        + '<div class="card list">' + d.items.map(x =>
+          '<button class="set-row" data-fc="' + x.chapter_id + '" data-fp="' + x.para + '" style="display:block;text-align:left">'
+          + '<div style="font-size:14px;color:#222;margin-bottom:4px"><b>' + esc(x.book_title) + '</b>'
+          + ' <span style="color:#9aa0aa;font-size:12px">' + esc(x.chapter_title) + '</span></div>'
+          + '<div style="font-size:13px;color:#666;line-height:1.6">' + esc(x.snippet) + '</div></button>').join('') + '</div>';
+      box.querySelectorAll('[data-fc]').forEach(b => b.onclick = () => {
+        sessionStorage.setItem('novel:jumpPara', JSON.stringify({ cid: Number(b.getAttribute('data-fc')), pi: Number(b.getAttribute('data-fp')) }));
+        go('#/read/' + b.getAttribute('data-fc'));
+      });
+      return;
+    }
     const d = await api('/api/books?q=' + encodeURIComponent(kw) + '&size=30');
     const online = `<a class="fq-entry" href="https://fanqienovel.com/search?query=${encodeURIComponent(kw)}">
         <span class="fi">番</span>
@@ -2549,6 +2834,7 @@ async function route() {
   }
   try {
     if (parts[0] === 'book' && parts[1]) { setTab('home'); await renderBook(parts[1]); }
+    else if (parts[0] === 'author' && parts[1]) { setTab('home'); await renderAuthor(decodeURIComponent(parts[1])); }
     else if (parts[0] === 'read' && parts[1]) { setTab('home'); await renderRead(parts[1]); }
     else if (parts[0] === 'read-book' && parts[1]) { setTab('mine'); await openBookLast(parts[1]); }
     else if (parts[0] === 'shelf') { setTab('shelf'); await renderShelf('shelf'); }
@@ -2931,6 +3217,7 @@ function openParaComments(book, chapter, pi, text) {
   const m = openSheet('这一段的书友评论',
     '<div class="pa-quote">' + esc(String(text || '').slice(0, 100)) + (String(text || '').length > 100 ? '…' : '') + '</div>'
     + '<button class="pa-listen" id="paListen">🎧 从这一段开始听</button>'
+    + '<button class="pa-note" id="paCopy">📋 复制这一段文字</button>'
     + '<button class="pa-note" id="paNote">✎ 划线并记笔记</button>'
     + '<div id="paNoteBox" style="display:none"><textarea id="paNoteIn" class="set-in" rows="3" placeholder="写点笔记，比如这句的感受、伏笔…"></textarea><button class="set-btn" id="paNoteSave">保存笔记</button></div>'
     + '<div class="cm-write" style="margin-top:8px">'
@@ -2942,6 +3229,13 @@ function openParaComments(book, chapter, pi, text) {
   loadComments(box, book, chapter, 30, 'new', para);
   const paListen = m.querySelector('#paListen');
   if (paListen) paListen.onclick = () => { closeSheet(); startTtsAtPara(Number(pi)); };
+  const paCopy = m.querySelector('#paCopy');
+  if (paCopy) paCopy.onclick = () => {
+    const txt = String(text || (rd.paras && rd.paras[Number(pi)]) || '').trim();
+    if (!txt) return toast('这段没有文字');
+    try { navigator.clipboard.writeText(txt); toast('已复制这一段'); }
+    catch (e) { toast('复制失败，长按文字手动复制'); }
+  };
   const paNote = m.querySelector('#paNote');
   const paNoteBox = m.querySelector('#paNoteBox');
   const paNoteIn = m.querySelector('#paNoteIn');
@@ -3001,7 +3295,8 @@ function openChapterComments(book, chapter, title) {
 }
 
 // ---------- 1.6.19：封面代理 / 榜单 / 书单 / 猜你喜欢 / 分享海报 ----------
-const coverThumb = u => u ? ('/api/cover?u=' + encodeURIComponent(u) + '&w=300') : '';
+const WEBP_OK = (() => { try { return document.createElement('canvas').toDataURL('image/webp').indexOf('data:image/webp') === 0; } catch (e) { return false; } })();
+const coverThumb = u => u ? ('/api/cover?u=' + encodeURIComponent(u) + '&w=300' + (WEBP_OK ? '&fmt=webp' : '')) : '';
 
 async function loadLikeRow(b) {
   const card = document.getElementById('likeCard');
