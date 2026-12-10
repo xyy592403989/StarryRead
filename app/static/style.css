@@ -664,3 +664,19 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 /* 1.13.0 后台小按钮与状态不换行 */
 .adm table td .mini,.adm .mini{white-space:nowrap}
 .adm table th{white-space:nowrap}
+
+/* 1.16.5 阅读插屏广告 + 免广告入口 */
+.rd-ad-free{display:block;width:100%;border:0;background:transparent;color:#8a8378;font-size:13px;text-align:center;padding:2px 0 6px;letter-spacing:.5px}
+.rd-ad-free:active{opacity:.6}
+.rd-ad-mask{position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;padding:20px;animation:rdAdIn .18s ease-out}
+@keyframes rdAdIn{from{opacity:0}to{opacity:1}}
+.rd-ad-box{position:relative;width:min(92vw,420px);max-height:88vh;border-radius:16px;overflow:hidden;background:#111;display:flex;flex-direction:column}
+.rd-ad-head{position:absolute;top:0;left:0;right:0;z-index:3;display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:linear-gradient(180deg,rgba(0,0,0,.55),rgba(0,0,0,0))}
+.rd-ad-head span{color:#fff;font-size:12px;opacity:.8;background:rgba(0,0,0,.25);padding:2px 7px;border-radius:8px}
+.rd-ad-skip{border:0;border-radius:14px;background:rgba(0,0,0,.55);color:#fff;font-size:13px;padding:6px 12px;min-width:96px}
+.rd-ad-skip:disabled{opacity:.75}
+.rd-ad-skip:not(:disabled){background:#ff5a2c}
+.rd-ad-media{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000}
+.rd-ad-media img,.rd-ad-media video{display:block;max-width:100%;max-height:80vh;width:auto;height:auto;object-fit:contain}
+.rd-ad-media video{width:100%;height:auto;background:#000}
+.rd-ad-title{position:absolute;left:0;right:0;bottom:0;padding:22px 14px 12px;color:#fff;font-size:13px;line-height:1.5;background:linear-gradient(0deg,rgba(0,0,0,.65),rgba(0,0,0,0));z-index:3}

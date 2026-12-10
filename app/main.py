@@ -353,6 +353,10 @@ DEFAULT_SETTINGS = {
     "force_update": "0",
     "min_version": "1.0.0",
     "user_reg": "1",
+    "ad_inter_enabled": "0",
+    "ad_inter_every": "6",
+    "ad_free_after": "3",
+    "ad_free_minutes": "30",
 }
 
 
@@ -910,7 +914,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.16.4"
+APP_VERSION = "1.16.5"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -1742,6 +1746,22 @@ def ads(position: str = "reader_bottom"):
         return rows(c, "SELECT id,title,image,link FROM ads WHERE position=? AND enabled=1 ORDER BY sort, id", (position,))
 
 
+@app.get("/api/ads/interstitial")
+def ads_interstitial():
+    """阅读页插屏广告配置：图片/视频、倒计时、看几次免多久。"""
+    cfg = settings_dict()
+    with db() as c:
+        items = rows(c, "SELECT id,title,image,link,media_type,seconds,skip_after FROM ads "
+                        "WHERE position='reader_interstitial' AND enabled=1 ORDER BY sort, id")
+    return {
+        "enabled": cfg.get("ad_inter_enabled", "0") == "1",
+        "every": max(1, int(cfg.get("ad_inter_every", "6") or 6)),
+        "free_after": max(1, int(cfg.get("ad_free_after", "3") or 3)),
+        "free_minutes": max(1, int(cfg.get("ad_free_minutes", "30") or 30)),
+        "items": items,
+    }
+
+
 # ---------------- 后台 ---------------------------
 
 class LoginIn(BaseModel):
@@ -2002,6 +2022,9 @@ class AdIn(BaseModel):
     link: str = ""
     sort: int = 0
     enabled: int = 1
+    media_type: str = "image"
+    seconds: int = 5
+    skip_after: int = 5
 
 
 @app.get("/api/admin/ads")
@@ -2015,8 +2038,9 @@ def admin_ads(x_admin_token: str = Header(default="")):
 def admin_ad_add(body: AdIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     with db() as c:
-        cur = c.execute("INSERT INTO ads(position,title,image,link,sort,enabled) VALUES(?,?,?,?,?,?)",
-                        (body.position, body.title, body.image, body.link, body.sort, body.enabled))
+        cur = c.execute("INSERT INTO ads(position,title,image,link,sort,enabled,media_type,seconds,skip_after) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (body.position, body.title, body.image, body.link, body.sort, body.enabled,
+                         body.media_type, body.seconds, body.skip_after))
     return {"id": cur.lastrowid}
 
 
@@ -2024,8 +2048,9 @@ def admin_ad_add(body: AdIn, x_admin_token: str = Header(default="")):
 def admin_ad_update(ad_id: int, body: AdIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     with db() as c:
-        c.execute("UPDATE ads SET position=?,title=?,image=?,link=?,sort=?,enabled=? WHERE id=?",
-                  (body.position, body.title, body.image, body.link, body.sort, body.enabled, ad_id))
+        c.execute("UPDATE ads SET position=?,title=?,image=?,link=?,sort=?,enabled=?,media_type=?,seconds=?,skip_after=? WHERE id=?",
+                  (body.position, body.title, body.image, body.link, body.sort, body.enabled,
+                   body.media_type, body.seconds, body.skip_after, ad_id))
     return {"ok": True}
 
 
@@ -2233,6 +2258,33 @@ async def admin_upload(file: UploadFile = File(...), x_admin_token: str = Header
         raise HTTPException(400, "图片不能超过 10MB")
     # 1.12.0 上传即压缩；1.14.0 改到线程里跑，避免大图卡住事件循环
     name = await asyncio.to_thread(_compress_upload, raw, ext)
+    return {"url": f"/uploads/{name}"}
+
+
+AD_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".webm", ".mov", ".m4v"}
+
+
+@app.post("/api/admin/ad/upload")
+async def admin_ad_upload(file: UploadFile = File(...), x_admin_token: str = Header(default="")):
+    """广告素材上传：图片走压缩转 webp，视频原样保存到 uploads。"""
+    require_admin(x_admin_token)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in AD_EXTS:
+        raise HTTPException(400, "只允许 jpg/png/gif/webp/mp4/webm/mov/m4v")
+    raw = await file.read()
+    if len(raw) > 80 * 1024 * 1024:
+        raise HTTPException(400, "广告素材不能超过 80MB")
+    if ext in {".mp4", ".webm", ".mov", ".m4v"}:
+        name = "ad_" + uuid.uuid4().hex + ext
+        (UPLOAD_DIR / name).write_bytes(raw)
+    else:
+        name = await asyncio.to_thread(_compress_upload, raw, ext)
+        new = "ad_" + name
+        try:
+            os.replace(UPLOAD_DIR / name, UPLOAD_DIR / new)
+        except Exception:
+            new = name
+        name = new
     return {"url": f"/uploads/{name}"}
 
 

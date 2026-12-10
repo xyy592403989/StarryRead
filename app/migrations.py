@@ -1,5 +1,5 @@
 """数据库版本迁移：每次启动只跑还没执行过的步骤，解决「新库/老库字段不一致」。"""
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _cols(c, table):
@@ -48,7 +48,13 @@ def _v3(c):
     """)
 
 
-MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3)]
+def _v4(c):
+    """1.16：阅读页插屏广告字段。"""
+    _add(c, "ads", "media_type", "TEXT DEFAULT 'image'")
+    _add(c, "ads", "seconds", "INTEGER DEFAULT 5")
+    _add(c, "ads", "skip_after", "INTEGER DEFAULT 5")
+
+MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3), (4, "阅读插屏广告", _v4)]
 
 
 def apply_migrations(c):
