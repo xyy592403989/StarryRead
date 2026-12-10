@@ -405,13 +405,84 @@ async function loadBooks() {
 }
 
 
+// 定时上架：用年/月/日/时/分下拉选择，避免手动输入格式错误
+let __pubBound = false;
+function initPubAt() {
+  const y = $('b_pubY'), m = $('b_pubM'), d = $('b_pubD'), h = $('b_pubH'), mi = $('b_pubMi');
+  if (!y || __pubBound) return;
+  __pubBound = true;
+  const now = new Date();
+  y.innerHTML = '<option value="">立即上架</option>'
+    + Array.from({ length: 41 }, (_, i) => 1990 + i).map(v => '<option value="' + v + '">' + v + ' 年</option>').join('');
+  m.innerHTML = Array.from({ length: 12 }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + ' 月</option>').join('');
+  h.innerHTML = Array.from({ length: 24 }, (_, i) => '<option value="' + i + '">' + String(i).padStart(2, '0') + ' 时</option>').join('');
+  mi.innerHTML = Array.from({ length: 60 }, (_, i) => '<option value="' + i + '">' + String(i).padStart(2, '0') + ' 分</option>').join('');
+  const fillDays = keep => {
+    const yy = Number(y.value || now.getFullYear()), mm = Number(m.value || 1);
+    const n = new Date(yy, mm, 0).getDate();
+    const old = keep ? Number(d.value || 1) : 1;
+    d.innerHTML = Array.from({ length: n }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + ' 日</option>').join('');
+    d.value = String(Math.min(n, Math.max(1, old)));
+  };
+  const sync = () => {
+    const on = !!y.value;
+    [m, d, h, mi].forEach(el => { el.disabled = !on; });
+    if (!on) { $('b_pubPreview').textContent = '立即上架'; return; }
+    if (!m.value) m.value = '1';
+    if (!h.value) h.value = '8';
+    if (!mi.value) mi.value = '0';
+    fillDays(true);
+    $('b_pubPreview').textContent = '将于 ' + pubatValue() + ' 上架';
+  };
+  y.onchange = () => {
+    if (y.value) {
+      const same = Number(y.value) === now.getFullYear();
+      m.value = String(same ? now.getMonth() + 1 : 1);
+      d.value = String(same ? now.getDate() : 1);
+      h.value = String(same ? now.getHours() : 8);
+      mi.value = String(same ? now.getMinutes() : 0);
+      fillDays(false);
+    }
+    sync();
+  };
+  [m, d, h, mi].forEach(el => { el.onchange = () => { if (el === m) fillDays(true); sync(); }; });
+  sync();
+}
+function pubatValue() {
+  const y = $('b_pubY');
+  if (!y || !y.value) return '';
+  const p = n => String(n).padStart(2, '0');
+  return y.value + '-' + p($('b_pubM').value || 1) + '-' + p($('b_pubD').value || 1)
+    + ' ' + p($('b_pubH').value || 0) + ':' + p($('b_pubMi').value || 0);
+}
+function pubatSet(str) {
+  initPubAt();
+  const y = $('b_pubY');
+  if (!y) return;
+  const mt = String(str || '').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (!mt || Number(mt[1]) < 1990 || Number(mt[1]) > 2030) {
+    y.value = ''; $('b_pubM').value = ''; $('b_pubH').value = ''; $('b_pubMi').value = '';
+    y.onchange && y.onchange();
+    $('b_pubPreview').textContent = '立即上架';
+    return;
+  }
+  y.value = mt[1]; $('b_pubM').value = String(Number(mt[2])); $('b_pubH').value = String(Number(mt[4])); $('b_pubMi').value = String(Number(mt[5]));
+  y.onchange && y.onchange();
+  $('b_pubM').value = String(Number(mt[2])); $('b_pubH').value = String(Number(mt[4])); $('b_pubMi').value = String(Number(mt[5]));
+  $('b_pubD').value = String(Number(mt[3]));
+  $('b_pubM').onchange && $('b_pubM').onchange();
+  $('b_pubD').value = String(Number(mt[3]));
+  $('b_pubPreview').textContent = pubatValue() ? ('将于 ' + pubatValue() + ' 上架') : '立即上架';
+}
+initPubAt();
+
 function editBook(raw) {
   const b = typeof raw === 'string' ? JSON.parse(raw) : raw;
   $('b_id').value = b.id; $('b_title').value = b.title; $('b_author').value = b.author || '';
   $('b_cat').value = b.category_id || 0; $('b_status').value = b.status || '连载';
   $('b_cover').value = b.cover || ''; $('b_intro').value = b.intro || '';
   $('b_tags').value = b.tags || '';
-  const pa = $('b_pubat'); if (pa) pa.value = b.publish_at || '';
+  pubatSet(b.publish_at || '');
   showCover(b.cover || '');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -421,7 +492,7 @@ async function saveBook() {
     title: $('b_title').value.trim(), author: $('b_author').value.trim(),
     category_id: Number($('b_cat').value || 0), cover: $('b_cover').value.trim(),
     intro: $('b_intro').value.trim(), status: $('b_status').value, tags: $('b_tags').value.trim(),
-    publish_at: ($('b_pubat') ? $('b_pubat').value.trim() : '')
+    publish_at: pubatValue()
   };
   if (!body.title) { $('bookMsg').textContent = '书名不能为空'; return; }
   try {
@@ -438,7 +509,7 @@ async function saveBook() {
 function resetBook() {
   $('b_id').value = ''; $('b_title').value = ''; $('b_author').value = '';
   $('b_cover').value = ''; $('b_intro').value = ''; $('b_status').value = '连载'; $('b_tags').value = '';
-  if ($('b_pubat')) $('b_pubat').value = '';
+  pubatSet('');
   $('b_cat').value = 0; showCover('');
 }
 async function delBook(id) {
@@ -1070,7 +1141,34 @@ async function loadTagOps() {
 
 
 // ---------- 广告管理 ----------
-let __ads = [], __adsBound = false;
+let __ads = [], __adsBound = false, __adEditId = 0;
+function adFormReset() {
+  __adEditId = 0;
+  $('adPos').value = 'reader_interstitial';
+  $('adKind').value = 'image';
+  $('adTitle').value = ''; $('adUrl').value = ''; $('adLink').value = '';
+  $('adSec').value = '5'; $('adSkip').value = '5'; $('adSort').value = '0';
+  $('adOn').checked = true;
+  $('adAdd').textContent = '添加广告';
+  $('adCancel').style.display = 'none';
+  $('adAddMsg').textContent = '';
+}
+function adFormEdit(ad) {
+  __adEditId = Number(ad.id);
+  $('adPos').value = ad.position || 'reader_interstitial';
+  $('adKind').value = (ad.media_type || 'image') === 'video' ? 'video' : 'image';
+  $('adTitle').value = ad.title || '';
+  $('adUrl').value = ad.image || '';
+  $('adLink').value = ad.link || '';
+  $('adSec').value = String(ad.seconds || 5);
+  $('adSkip').value = String(ad.skip_after || 5);
+  $('adSort').value = String(ad.sort || 0);
+  $('adOn').checked = Number(ad.enabled) ? true : false;
+  $('adAdd').textContent = '保存修改';
+  $('adCancel').style.display = 'inline-block';
+  $('adAddMsg').textContent = '正在编辑广告 #' + ad.id;
+  $('adUrl').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
 function initAds() {
   if (!__adsBound) {
     __adsBound = true;
@@ -1116,21 +1214,36 @@ function initAds() {
         enabled: $('adOn').checked ? 1 : 0,
       };
       try {
-        await api('/api/admin/ads', json('POST', body));
-        $('adAddMsg').textContent = '已添加';
-        $('adUrl').value = ''; $('adTitle').value = ''; $('adLink').value = '';
+        if (__adEditId) {
+          await api('/api/admin/ads/' + __adEditId, json('PUT', body));
+          $('adAddMsg').textContent = '修改已保存';
+        } else {
+          await api('/api/admin/ads', json('POST', body));
+          $('adAddMsg').textContent = '已添加';
+        }
+        adFormReset();
         loadAdList();
-      } catch (e) { $('adAddMsg').textContent = '添加失败：' + e.message; }
+      } catch (e) { $('adAddMsg').textContent = '保存失败：' + e.message; }
     };
+    $('adCancel').onclick = () => adFormReset();
     $('adList').onclick = async e => {
       const b = e.target.closest('button[data-ad-act]');
       if (!b) return;
       const id = Number(b.getAttribute('data-ad-id'));
       const ad = __ads.find(x => Number(x.id) === id);
       if (!ad) return;
-      if (b.getAttribute('data-ad-act') === 'del') {
+      const act = b.getAttribute('data-ad-act');
+      if (act === 'edit') {
+        adFormEdit(ad);
+        return;
+      }
+      if (act === 'del') {
         if (!confirm('删除这条广告？')) return;
-        try { await api('/api/admin/ads/' + id, { method: 'DELETE' }); loadAdList(); } catch (err) { alert(err.message); }
+        try {
+          await api('/api/admin/ads/' + id, { method: 'DELETE' });
+          if (__adEditId === id) adFormReset();
+          loadAdList();
+        } catch (err) { alert(err.message); }
       } else {
         try {
           await api('/api/admin/ads/' + id, json('PUT', {
@@ -1170,7 +1283,8 @@ async function loadAdList() {
         + '<td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(ad.image || '') + '</td>'
         + '<td>' + Number(ad.seconds || 5) + 's / ' + Number(ad.skip_after || 0) + 's</td>'
         + '<td>' + (Number(ad.enabled) ? '<span style="color:#12a150">启用</span>' : '<span style="color:#999">停用</span>') + '</td>'
-        + '<td><button class="mini" data-ad-act="toggle" data-ad-id="' + ad.id + '">' + (Number(ad.enabled) ? '停用' : '启用') + '</button> '
+        + '<td><button class="mini" data-ad-act="edit" data-ad-id="' + ad.id + '">编辑</button> '
+        + '<button class="mini" data-ad-act="toggle" data-ad-id="' + ad.id + '">' + (Number(ad.enabled) ? '停用' : '启用') + '</button> '
         + '<button class="mini" data-ad-act="del" data-ad-id="' + ad.id + '" style="color:#d4380d">删除</button></td></tr>').join('')
       + '</tbody></table>';
   } catch (e) { $('adList').innerHTML = '<div class="hint">加载失败：' + esc(e.message) + '</div>'; }

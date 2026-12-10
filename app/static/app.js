@@ -1234,6 +1234,7 @@ async function renderBook(id) {
 
 // ---------- 阅读：左右翻页 + 听书 ----------
 let rd = { page: 0, pages: 1, sent: [], prev: 0, next: 0, paras: [], bookId: 0 };
+var rdNavLock = false, rdRenderSeq = 0;
 let rdNotes = {};
 let rdClock = null;
 let rdPendingLast = false;
@@ -1686,7 +1687,8 @@ function rdShowAd(ad, cfg) {
       <div class="rd-ad-box">
         <div class="rd-ad-head"><span>广告</span><button class="rd-ad-skip" id="rdAdSkip" disabled>请稍候</button></div>
         <div class="rd-ad-media">${isVideo
-          ? '<video id="rdAdVideo" src="' + esc(ad.image) + '" playsinline webkit-playsinline x5-playsinline autoplay></video>'
+          ? '<video id="rdAdVideo" src="' + esc(ad.image) + '" playsinline webkit-playsinline x5-playsinline autoplay muted loop></video>'
+            + '<button class="rd-ad-play" id="rdAdPlay">点击播放广告</button>'
           : '<img src="' + esc(ad.image) + '" alt="">'}
         </div>
         ${ad.title ? '<div class="rd-ad-title">' + esc(ad.title) + '</div>' : ''}
@@ -1705,19 +1707,34 @@ function rdShowAd(ad, cfg) {
     skip.onclick = () => { if (!skip.disabled) finish(); };
     if (isVideo) {
       const v = mask.querySelector('#rdAdVideo');
-      v.onended = finish;
-      v.onclick = () => { if (v.paused) v.play().catch(() => { }); };
-      v.play().catch(() => { });
+      const playBtn = mask.querySelector('#rdAdPlay');
+      let watched = 0, last = 0, playing = false, ending = false;
+      const showPlay = () => { if (playBtn) playBtn.style.display = 'flex'; };
+      const tryPlay = () => {
+        const p = v.play();
+        if (p && p.catch) p.catch(() => { showPlay(); });
+      };
+      v.onplaying = () => { playing = true; last = performance.now(); if (playBtn) playBtn.style.display = 'none'; };
+      v.onpause = () => { if (!done) { playing = false; last = 0; } };
+      v.onwaiting = () => { playing = false; last = 0; };
+      v.onclick = () => { if (v.paused) tryPlay(); };
+      if (playBtn) playBtn.onclick = tryPlay;
+      tryPlay();
       timer = setInterval(() => {
-        const cur = v.currentTime || 0;
-        if (cur >= waitSec || v.ended) {
+        if (playing) {
+          const now = performance.now();
+          if (last) watched += (now - last) / 1000;
+          last = now;
+        }
+        const left = Math.max(0, Math.ceil(waitSec - watched));
+        if (watched >= waitSec) {
           skip.disabled = false; skip.textContent = '关闭继续';
           clearInterval(timer);
-          if (v.ended) finish();
+          if (!ending) { ending = true; setTimeout(finish, 350); }
         } else {
-          skip.textContent = Math.ceil(waitSec - cur) + ' 秒';
+          skip.textContent = '剩余 ' + left + ' 秒';
         }
-      }, 300);
+      }, 200);
     } else {
       let left = waitSec;
       skip.textContent = left + ' 秒后可跳过';
@@ -1729,31 +1746,31 @@ function rdShowAd(ad, cfg) {
     }
   });
 }
-async function rdAdGate() {
-  const cfg = await rdAdLoad();
-  if (!cfg.enabled || !(cfg.items || []).length) return true;
+function rdAdBeforeTurn(done) {
+  const cfg = rdAdCfg;
+  if (!cfg || !cfg.enabled || !(cfg.items || []).length) return done();
   const st = rdAdSt();
-  if (Number(st.freeUntil || 0) > Date.now()) return true;
+  if (Number(st.freeUntil || 0) > Date.now()) return done();
   st.turns = Number(st.turns || 0) + 1;
-  if (st.turns < cfg.every) { rdAdSt(st); return true; }
-  st.turns = 0; rdAdSt(st);
-  if (rdAdBusy) return false;
+  if (st.turns < cfg.every) { rdAdSt(st); return done(); }
+  st.turns = 0;
+  const ad = cfg.items[(Number(st.idx || 0)) % cfg.items.length];
+  st.idx = Number(st.idx || 0) + 1;
+  rdAdSt(st);
   rdAdBusy = true;
-  try {
-    const ad = cfg.items[(Number(st.idx || 0)) % cfg.items.length];
-    st.idx = Number(st.idx || 0) + 1; rdAdSt(st);
-    await rdShowAd(ad, cfg);
+  rdShowAd(ad, cfg).then(() => {
     const s2 = rdAdSt();
     s2.watches = Number(s2.watches || 0) + 1;
     if (s2.watches >= cfg.free_after) {
       s2.freeUntil = Date.now() + cfg.free_minutes * 60000;
       s2.watches = 0;
       toast('已免广告 ' + cfg.free_minutes + ' 分钟');
+      try { initReaderAdEntry(); } catch (e) { }
     }
     rdAdSt(s2);
-  } finally { rdAdBusy = false; }
-  return true;
+  }).finally(() => { rdAdBusy = false; done(); });
 }
+
 function initReaderAdEntry() {
   const btn = document.getElementById('rdAdFree');
   if (!btn) return;
@@ -1779,17 +1796,35 @@ function initReaderAdEntry() {
   });
 }
 
-async function rdTurn(delta) {
+function rdGoForward() {
+  if (rd.page < rd.pages - 1) {
+    rd.page++;
+    if (tts.playing) tts.follow = false;
+    rdRenderPage();
+    return;
+  }
+  if (rd.next) { rdNavLock = true; location.hash = '#/read/' + rd.next; return; }
+  toast('已是最后一章');
+}
+function rdGoBack() {
+  if (rd.page > 0) {
+    rd.page--;
+    if (tts.playing) tts.follow = false;
+    rdRenderPage();
+    return;
+  }
+  if (rd.prev) { rdPendingLast = true; rdNavLock = true; location.hash = '#/read/' + rd.prev; return; }
+  toast('已是第一章');
+}
+function rdTurn(delta) {
+  // 连点保护：上一页/下一页翻页期间、广告展示期间、跨章加载期间都不重复处理
+  if (rdAdBusy || rdNavLock) return;
   rd.dir = delta > 0 ? 1 : -1;
   if (delta > 0) {
-    if (rd.page < rd.pages - 1 || rd.next) { if (!(await rdAdGate())) return; }
-    if (rd.page < rd.pages - 1) { rd.page++; if (tts.playing) tts.follow = false; rdRenderPage(); return; }
-    if (rd.next) { location.hash = '#/read/' + rd.next; return; }
-    toast('已是最后一章');
+    if (rd.page >= rd.pages - 1 && !rd.next) { toast('已是最后一章'); return; }
+    rdAdBeforeTurn(() => { if (!rdAdBusy && !rdNavLock) rdGoForward(); });
   } else {
-    if (rd.page > 0) { rd.page--; if (tts.playing) tts.follow = false; rdRenderPage(); return; }
-    if (rd.prev) { rdPendingLast = true; location.hash = '#/read/' + rd.prev; return; }
-    toast('已是第一章');
+    rdGoBack();
   }
 }
 
@@ -1797,8 +1832,8 @@ function rdBind() {
   const wrap = document.getElementById('rdWrap');
   if (!wrap) return;
   const prevCh = document.getElementById('rdPrevCh'), nextCh = document.getElementById('rdNextCh');
-  if (prevCh) prevCh.onclick = () => { if (rd.prev) { rdPendingLast = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
-  if (nextCh) nextCh.onclick = () => { if (rd.next) { location.hash = '#/read/' + rd.next; } else toast('已是最后一章'); };
+  if (prevCh) prevCh.onclick = () => { if (rdAdBusy || rdNavLock) return; if (rd.prev) { rdPendingLast = true; rdNavLock = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
+  if (nextCh) nextCh.onclick = () => { if (rdAdBusy || rdNavLock) return; if (rd.next) { rdNavLock = true; location.hash = '#/read/' + rd.next; } else toast('已是最后一章'); };
   const ttsBtn = document.getElementById('rdTtsBtn');
   if (ttsBtn) ttsBtn.onclick = () => { if (tts.playing) stopTts(); else listenFromHere(); };
   const slider = document.getElementById('rdSlider');
@@ -2021,6 +2056,7 @@ async function startBattery() {
 }
 
 async function renderRead(cid) {
+  const seq = ++rdRenderSeq;
   if (!tts.playing) stopTts();     // 听书中途手动翻章：朗读继续按它自己的章节走
   headerBack('阅读');
   header.style.display = 'none';
@@ -2032,9 +2068,16 @@ async function renderRead(cid) {
     if (pre[cid]) { d = pre[cid]; delete pre[cid]; }
     else d = await api('/api/chapters/' + cid);
   } catch (e) {
+    if (seq !== rdRenderSeq) return;
     d = await offlineChapter(cid);
-    if (!d) { toast('网络不可用，且这本书还没有离线缓存'); history.back(); return; }
+    if (seq !== rdRenderSeq) return;
+    if (!d) {
+      rdNavLock = false;
+      toast(navigator.onLine === false ? '网络不可用，且这本书还没有离线缓存' : '章节加载失败，请稍后重试');
+      return;
+    }
   }
+  if (seq !== rdRenderSeq) return;
   const ch = d.chapter, b = d.book || {};
   track('read', ch.book_id, ch.id);
   setProgress(ch.book_id, ch.id);
@@ -2104,6 +2147,7 @@ async function renderRead(cid) {
   if (pg0) { pg0.classList.add('imm'); pg0.setAttribute('data-bar', '0'); }
   rdLayout(false);
   rdBind();
+  rdNavLock = false;
   initReaderAdEntry();
   if (!localStorage.getItem('novel:tipsShown')) {
     localStorage.setItem('novel:tipsShown', '1');

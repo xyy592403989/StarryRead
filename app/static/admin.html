@@ -124,7 +124,16 @@
           <div><label>分类</label><select id="b_cat"></select></div>
           <div><label>状态</label><select id="b_status"><option>连载</option><option>完结</option></select></div>
           <div style="min-width:240px"><label>标签（空格或逗号分隔，最多 6 个）</label><input id="b_tags" placeholder="都市 爽文 悬疑"></div>
-          <div style="min-width:200px"><label>定时上架（留空立即）</label><input id="b_pubat" placeholder="2026-12-12 08:00"></div>
+          <div style="min-width:330px"><label>定时上架（不选年份＝立即上架）</label>
+            <div class="pubat">
+              <select id="b_pubY" title="年"></select>
+              <select id="b_pubM" title="月"></select>
+              <select id="b_pubD" title="日"></select>
+              <select id="b_pubH" title="时"></select>
+              <select id="b_pubMi" title="分"></select>
+            </div>
+            <div class="hint" id="b_pubPreview" style="margin-top:4px">立即上架</div>
+          </div>
         </div>
         <label>封面图片 <span class="hint" style="display:inline">（留空保存时自动上网找同名书籍的封面）</span></label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -465,7 +474,7 @@
             <span>排序</span><input id="adSort" type="number" value="0" style="width:64px">
             <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="adOn" checked> 启用</label>
           </div>
-          <div class="btnline"><button class="btn2" id="adAdd">添加广告</button><span class="ok" id="adAddMsg"></span></div>
+          <div class="btnline"><button class="btn2" id="adAdd">添加广告</button><button class="btn2 gray" id="adCancel" style="display:none">取消编辑</button><span class="ok" id="adAddMsg"></span></div>
         </div>
         <div id="adList" style="margin-top:12px"></div>
       </div>
