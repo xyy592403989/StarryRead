@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private String pendingPass = "";
 
     private WebView web;
+    private UiBridge uiBridge;
     private SharedPreferences sp;
 
     // 连不上服务器时的兜底界面，避免外网打开白屏
@@ -221,6 +222,13 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 hideError();
+                // 原生桥不可用时，连接页会直接加载服务器 URL；这里补存地址，保证下次启动不再回连接页
+                try {
+                    if (url != null && (url.startsWith("http://") || url.startsWith("https://")) && !url.startsWith("file://")) {
+                        String old = sp.getString(KEY_URL, "");
+                        if (old == null || old.isEmpty()) sp.edit().putString(KEY_URL, url).apply();
+                    }
+                } catch (Exception ignored) { }
             }
 
             @Override
@@ -271,7 +279,9 @@ public class MainActivity extends Activity {
         web.setHapticFeedbackEnabled(false);
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
         web.addJavascriptInterface(new OfflineBridge(), "AndroidStore");
-        web.addJavascriptInterface(new UiBridge(), "UiNative");
+        uiBridge = new UiBridge();
+        web.addJavascriptInterface(uiBridge, "UiNative");
+        web.addJavascriptInterface(new NativeBridge(this), "UiNative2");
         verifyPendingUpdate();
 
         initMediaSession();
@@ -1069,6 +1079,28 @@ public class MainActivity extends Activity {
                 return "{}";
             }
         }
+    }
+
+    /** 第二套原生桥：个别 WebView 对 file:// 页面不暴露 UiNative 时，页面可改用 UiNative2。 */
+    public static class NativeBridge {
+        private final MainActivity a;
+        NativeBridge(MainActivity a) { this.a = a; }
+
+        @JavascriptInterface
+        public void connect(String url, String user, String pass, boolean remember) {
+            if (a.uiBridge != null) a.uiBridge.connect(url, user, pass, remember);
+        }
+
+        @JavascriptInterface
+        public void discoverServers() {
+            if (a.uiBridge != null) a.uiBridge.discoverServers();
+        }
+
+        @JavascriptInterface
+        public String getServer() { return a.uiBridge == null ? "" : a.uiBridge.getServer(); }
+
+        @JavascriptInterface
+        public String savedUser() { return a.uiBridge == null ? "" : a.uiBridge.savedUser(); }
     }
 
     private long dirSize(File f) {

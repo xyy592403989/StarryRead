@@ -3065,8 +3065,24 @@ window.shelfAllOn = shelfAllOn;
 const UTOK_KEY = 'user:token';
 const FN_SKIP_KEY = 'novel:guest';
 
+function nativeBridge() {
+  const a = window.UiNative, b = window.UiNative2;
+  if (a && typeof a.connect === 'function') return a;
+  if (b && typeof b.connect === 'function') return b;
+  return a || b || null;
+}
+function nativeHas(name) {
+  return [window.UiNative, window.UiNative2].some(x => x && typeof x[name] === 'function');
+}
+function nativeCall(name, ...args) {
+  const list = [window.UiNative, window.UiNative2].filter(x => x && typeof x[name] === 'function');
+  if (!list.length) return false;
+  list[0][name](...args);
+  return true;
+}
+
 function fnServerName() {
-  try { if (window.UiNative && window.UiNative.getServer) return (window.UiNative.getServer() || '').replace(/^https?:\/\//, ''); } catch (e) { }
+  try { if (nativeHas('getServer')) { const v = nativeCall ? [window.UiNative, window.UiNative2].filter(x => x && typeof x.getServer === 'function')[0].getServer() : ''; return (v || '').replace(/^https?:\/\//, ''); } } catch (e) { }
   return location.host;
 }
 
@@ -3111,7 +3127,7 @@ function openFnosLogin(prefillUser) {
     if (!raw) return fnGateError('请填写服务器地址');
     if (!/^https?:\/\//i.test(raw)) raw = (location.protocol === 'https:' ? 'https://' : 'http://') + raw;
     try {
-      if (window.UiNative && window.UiNative.connect) { window.UiNative.connect(raw, '', '', false); return; }
+      if (nativeHas('connect')) { nativeCall('connect', raw, '', '', false); return; }
     } catch (e) { }
     location.href = raw;
   };
@@ -3120,6 +3136,7 @@ function openFnosLogin(prefillUser) {
 
   const disc = document.getElementById('fnDiscover');
   const found = document.getElementById('fnFound');
+  if (disc && !nativeHas('discoverServers')) disc.style.display = 'none';
   let discDone = false;
   const stopDisc = () => { discDone = true; if (disc) { disc.disabled = false; disc.textContent = '发现局域网内服务器'; } };
   window.__onDiscovery = list => {
@@ -3139,8 +3156,8 @@ function openFnosLogin(prefillUser) {
     });
   };
   if (disc) disc.onclick = () => {
-    if (!window.UiNative || !window.UiNative.discoverServers) {
-      return fnGateError('网页端不能自动搜索局域网，请手动填地址；用手机 App 可一键搜索');
+    if (!nativeHas('discoverServers')) {
+      return;
     }
     discDone = false; fnGateError('');
     disc.disabled = true; disc.textContent = '正在搜索…';
@@ -3847,8 +3864,8 @@ window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
   // APK 连接页传过来的飞牛账号（只在内存里交接一次，不写 localStorage）
   let fnTicket = null;
   try {
-    if (window.UiNative && window.UiNative.takeLoginTicket) {
-      const raw = window.UiNative.takeLoginTicket();
+    if (nativeHas('takeLoginTicket')) {
+      const raw = nativeCall ? [window.UiNative, window.UiNative2].filter(x => x && typeof x.takeLoginTicket === 'function')[0].takeLoginTicket() : '';
       if (raw) fnTicket = JSON.parse(raw);
     }
   } catch (e) { }
@@ -3856,7 +3873,6 @@ window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
     try { await fnosLoginSubmit(fnTicket.user, fnTicket.password); }
     catch (e) { openFnosLogin(fnTicket.user); fnGateError(e.message || '飞牛账号登录失败'); }
   }
-  if (!uTok() && localStorage.getItem(FN_SKIP_KEY) !== '1' && !document.getElementById('fnGate')) openFnosLogin();
 
   window.addEventListener('hashchange', route);
   await route();

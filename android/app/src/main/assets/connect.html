@@ -43,43 +43,57 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
   <img class="logo" src="icon.png" alt="">
   <h1 class="name">星空书城</h1>
   <p class="sub">连接你的飞牛 NAS</p>
-  <input class="input" id="server" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="局域网 IP / 域名 / FN Connect 地址">
-  <input class="input" id="user" placeholder="飞牛账号（可留空，进站后再登录）" autocomplete="username">
-  <input class="input" id="pwd" type="password" placeholder="飞牛密码" autocomplete="current-password">
-  <div class="row">
-    <label><input type="checkbox" id="remember" checked> 记住账号</label>
-    <label><span style="margin-right:6px">HTTPS 安全访问</span><span class="switch"><input type="checkbox" id="https"><span class="slider"></span></span></label>
-  </div>
-  <button class="btn" id="go">连接并登录</button>
+  <input class="input" id="server" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="局域网 IP / 反向代理域名 / FN Connect 地址">
+  <button class="btn" id="go">连接进入</button>
   <button class="scan-link" id="scan">发现局域网内服务器</button>
   <div class="found" id="found"></div>
   <div class="err" id="err"></div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
-function splitServer(v){
-  v = (v || '').trim().replace(/\/+$/, '');
-  let https = $('https').checked;
-  if (/^https:\/\//i.test(v)) { https = true; v = v.replace(/^https:\/\//i, ''); }
-  else if (/^http:\/\//i.test(v)) { https = false; v = v.replace(/^http:\/\//i, ''); }
-  return (https ? 'https://' : 'http://') + v;
+function normalizeServer(v){
+  v = (v || '').trim().replace(/\/+$/,'');
+  if (/^https:\/\//i.test(v)) return v;
+  if (/^http:\/\//i.test(v)) return v;
+  // 局域网 IP 默认 http；域名/FN Connect 默认 https
+  const host = v.split('/')[0].split(':')[0];
+  const local = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /^\d+(\.\d+){3}$/.test(host);
+  return (local ? 'http://' : 'https://') + v;
 }
 function showErr(msg){ const e=$('err'); e.style.color='#ff7b8d'; e.textContent=msg||''; e.style.display=msg?'block':'none'; }
+function bridge(){
+  const a=window.UiNative, b=window.UiNative2;
+  if (a && typeof a.connect==='function') return a;
+  if (b && typeof b.connect==='function') return b;
+  return a || b || null;
+}
+function bridgeHas(name){
+  return [window.UiNative, window.UiNative2].some(x => x && typeof x[name]==='function');
+}
+function bridgeCall(name){
+  const args=[].slice.call(arguments,1);
+  const list=[window.UiNative, window.UiNative2].filter(x=>x && typeof x[name]==='function');
+  if(!list.length) return false;
+  list[0][name].apply(list[0], args);
+  return true;
+}
 (function init(){
   try{
-    const s = (window.UiNative && UiNative.getServer) ? UiNative.getServer() : '';
-    if (s){ $('server').value = s.replace(/^https?:\/\//,''); $('https').checked = /^https:/i.test(s); }
-    const u = (window.UiNative && UiNative.savedUser) ? UiNative.savedUser() : '';
-    if (u) $('user').value = u;
+    let s='', u='';
+    if (bridgeHas('getServer')) s = bridgeCall('getServer') || '';
+    if (!s) s = localStorage.getItem('sr:server') || '';
+    if (bridgeHas('savedUser')) u = bridgeCall('savedUser') || '';
+    if (s){ $('server').value = s.replace(/^https?:\/\//,''); }
+    if (u) { /* 连接页不再需要账号 */ }
   }catch(e){}
+  // 没有原生发现接口就不显示入口，避免点了只报错
+  if (!bridgeHas('discoverServers')) { $('scan').style.display='none'; }
 })();
-$('https').addEventListener('change', () => {
-  if ($('https').checked) $('pwd').setAttribute('placeholder','飞牛密码（HTTPS）');
-});
 let scanDone = false;
 window.__onDiscovery = list => {
   scanDone = true;
   const btn=$('scan'), box=$('found');
+  if(!btn||!box) return;
   btn.disabled=false; btn.textContent='发现局域网内服务器';
   list = Array.isArray(list) ? list : [];
   if (!list.length) {
@@ -91,29 +105,33 @@ window.__onDiscovery = list => {
   box.innerHTML=list.map(x => '<button data-h="'+String(x.host||'').replace(/"/g,'')+'" data-p="'+String(x.port||8090)+'"><b>'+String(x.name||'星空书城').replace(/</g,'&lt;')+'</b><span>'+String(x.host||'')+':'+String(x.port||8090)+'</span></button>').join('');
   box.querySelectorAll('button[data-h]').forEach(b => b.onclick = () => {
     $('server').value = b.getAttribute('data-h') + ':' + b.getAttribute('data-p');
+    box.style.display='none';
   });
 };
-$('scan').addEventListener('click', () => {
-  if (!window.UiNative || !UiNative.discoverServers) return showErr('当前版本不支持自动搜索，请手动填写');
+if ($('scan')) $('scan').addEventListener('click', () => {
+  if (!bridgeHas('discoverServers')) return;
   scanDone=false; showErr('');
   const btn=$('scan'); btn.disabled=true; btn.textContent='正在搜索…';
   $('found').style.display='none'; $('found').innerHTML='';
-  try { UiNative.discoverServers(); } catch(e) { scanDone=true; btn.disabled=false; btn.textContent='发现局域网内服务器'; showErr('搜索失败：'+e); }
+  try { bridgeCall('discoverServers'); } catch(e) { scanDone=true; btn.disabled=false; btn.textContent='发现局域网内服务器'; showErr('搜索失败：'+e); }
   setTimeout(() => { if (!scanDone) { scanDone=true; btn.disabled=false; btn.textContent='发现局域网内服务器'; const box=$('found'); box.style.display='block'; box.innerHTML='<div class="tip">搜索超时，请手动填地址。</div>'; } }, 5000);
 });
 $('go').addEventListener('click', () => {
   const host = ($('server').value || '').trim();
-  if (!host) return showErr('请填写飞牛 NAS 的服务器地址');
-  const base = splitServer(host);
-  if (!/^https?:\/\/[^\s\/]+(?::\d+)?$/i.test(base)) return showErr('地址格式不对，例如 192.168.1.99:8090');
-  const u = ($('user').value || '').trim();
-  const p = ($('pwd').value || '');
-  const remember = $('remember').checked;
+  if (!host) return showErr('请填写服务器地址');
+  const base = normalizeServer(host);
+  if (!/^https?:\/\/[^\s\/]+(?::\d+)?$/i.test(base)) return showErr('地址格式不对，例如 192.168.1.99:8090 或 https://你的域名');
+  showErr('');
   try {
-    if (!window.UiNative || !UiNative.connect) return showErr('当前版本不支持连接，请更新 APK');
-    $('go').disabled = true; $('go').textContent = '正在连接…'; showErr('');
-    UiNative.connect(base, u, p, remember);
-  } catch(e) { showErr('连接失败：' + e); $('go').disabled=false; $('go').textContent='连接并登录'; }
+    if (bridgeHas('connect')) {
+      bridgeCall('connect', base, '', '', false);
+      // 给原生 800ms；如果页面还停在这里，说明原生没接住，直接走网页加载
+      setTimeout(() => { if (document.visibilityState === 'visible' && location.href.indexOf('connect.html') >= 0) location.href = base; }, 800);
+      return;
+    }
+  } catch(e) { }
+  try { localStorage.setItem('sr:server', base); } catch(e) { }
+  location.href = base;
 });
 </script>
 </body>

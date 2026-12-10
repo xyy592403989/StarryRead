@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.3
+version=1.19.4
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.3：连接/登录页精简，登录按钮下只留“发现局域网内服务器”；服务器地址可手填或自动发现；飞牛管理员自动站长。
+changelog=1.19.4：连接页只填地址即可进入，不再要飞牛账号密码；局域网/反代/FN Connect 均可；未登录可直接看书，书架/收藏到“我的”里注册登录。
