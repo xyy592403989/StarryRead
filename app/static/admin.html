@@ -123,6 +123,7 @@
           <div><label>分类</label><select id="b_cat"></select></div>
           <div><label>状态</label><select id="b_status"><option>连载</option><option>完结</option></select></div>
           <div style="min-width:240px"><label>标签（空格或逗号分隔，最多 6 个）</label><input id="b_tags" placeholder="都市 爽文 悬疑"></div>
+          <div style="min-width:200px"><label>定时上架（留空立即）</label><input id="b_pubat" placeholder="2026-12-12 08:00"></div>
         </div>
         <label>封面图片 <span class="hint" style="display:inline">（留空保存时自动上网找同名书籍的封面）</span></label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -268,6 +269,8 @@
         <h3>书友评论 <span class="hint" style="display:inline">（隐藏后前台立即不显示，删除不可恢复）</span></h3>
         <div class="btnline" style="margin:0 0 10px">
           <button class="btn2 gray" id="cmRefresh">刷新</button>
+          <button class="btn2 gray" id="cmPending">只看待审</button>
+          <button class="btn2 gray" id="cmAll">全部</button>
           <span class="hint" id="cmTotal" style="margin:0"></span>
         </div>
         <div id="cmTable"></div>
@@ -360,6 +363,19 @@
         <div id="funList" class="hint">先选一本书</div>
       </div>
       <div class="panel">
+        <h3>转化漏斗（按设备去重）</h3>
+        <div class="btnline" style="margin:0 0 10px">
+          <select id="convBook"></select>
+          <button class="mini" id="convGo">查看</button>
+        </div>
+        <div id="convBox" class="hint">选书或看全站</div>
+      </div>
+      <div class="panel">
+        <h3>搜索热度 / 零结果词</h3>
+        <div class="btnline" style="margin:0 0 10px"><button class="mini" id="swGo">刷新（近 90 天）</button></div>
+        <div id="swBox" class="hint">点刷新看数据</div>
+      </div>
+      <div class="panel">
         <h3>最多人在读</h3>
         <div id="stHot"></div>
       </div>
@@ -372,6 +388,12 @@
         <div class="btnline"><button class="btn2" id="bkNow">立即备份</button>
           <button class="btn2 gray" id="bkDelta">增量备份</button></div>
         <div id="bkList" style="margin-top:10px"></div>
+      </div>
+      <div class="panel">
+        <h3>评论敏感词</h3>
+        <div class="hint" style="margin:0 0 8px">逗号分隔；命中即进待审核，不直接显示</div>
+        <textarea id="badWords" style="min-height:70px"></textarea>
+        <div class="btnline"><button class="btn2" id="badSave">保存</button><span class="ok" id="badMsg"></span></div>
       </div>
       <div class="panel">
         <h3>批量导入</h3>
@@ -447,7 +469,7 @@
 </div>
   </main>
 </div>
-<script src="/static/admin.js"></script>
+<script src="/static/admin.js?v=__VER__"></script>
 
 
 </body>

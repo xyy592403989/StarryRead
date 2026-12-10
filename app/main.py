@@ -166,7 +166,8 @@ def book_visible(book, tok=""):
     return user_public(owner)
 
 
-PUB_BOOKS = "COALESCE(b.public,1)=1 AND (COALESCE(b.owner_id,0)=0 OR COALESCE(b.owner_id,0) IN (SELECT id FROM users WHERE public=1))"
+PUB_BOOKS = ("COALESCE(b.public,1)=1 AND (COALESCE(b.publish_at,'')='' OR b.publish_at<=datetime('now','localtime')) "
+             "AND (COALESCE(b.owner_id,0)=0 OR COALESCE(b.owner_id,0) IN (SELECT id FROM users WHERE public=1))")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories(
@@ -264,8 +265,21 @@ CREATE TABLE IF NOT EXISTS reg_log(
 CREATE INDEX IF NOT EXISTS ix_reg_ip ON reg_log(ip, ts);
 CREATE TABLE IF NOT EXISTS search_log(
     kw TEXT DEFAULT '',
+    hits INTEGER DEFAULT -1,
     ts REAL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT DEFAULT '',
+    book_id INTEGER DEFAULT 0,
+    chapter_id INTEGER DEFAULT 0,
+    device TEXT DEFAULT '',
+    user_id INTEGER DEFAULT 0,
+    day TEXT DEFAULT '',
+    created_at TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_event_book ON events(book_id, kind);
+CREATE INDEX IF NOT EXISTS ix_event_day ON events(day);
 CREATE INDEX IF NOT EXISTS ix_search_kw ON search_log(kw);
 CREATE TABLE IF NOT EXISTS collections(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -320,6 +334,7 @@ CREATE INDEX IF NOT EXISTS ix_login_fail ON login_fail(ip, ts);
 
 DEFAULT_SETTINGS = {
     "site_name": "番茄书城",
+    "comment_badwords": "加微信,加QQ,代写,刷单,博彩,办证,色情,贷款,返利,私聊",
     "site_notice": "本站内容由站长自行上传，仅用于内部演示",
     "icp": "",
     "splash_enabled": "0",
@@ -401,6 +416,11 @@ def init_db():
         if "pinned" not in ccols:
             c.execute("ALTER TABLE comments ADD COLUMN pinned INTEGER DEFAULT 0")
         bcols = [r[1] for r in c.execute("PRAGMA table_info(books)").fetchall()]
+        if "publish_at" not in bcols:
+            c.execute("ALTER TABLE books ADD COLUMN publish_at TEXT DEFAULT ''")
+        scols = [r[1] for r in c.execute("PRAGMA table_info(search_log)").fetchall()]
+        if "hits" not in scols:
+            c.execute("ALTER TABLE search_log ADD COLUMN hits INTEGER DEFAULT -1")
         if "public" not in bcols:
             c.execute("ALTER TABLE books ADD COLUMN public INTEGER DEFAULT 1")
         chcols = [r[1] for r in c.execute("PRAGMA table_info(chapters)").fetchall()]
@@ -559,6 +579,7 @@ def rows(c, sql, params=()):
 
 
 _CACHE = {}
+_RESTORING = False
 
 
 def cache_get(key):
@@ -826,6 +847,10 @@ RATE_LOCK = threading.Lock()
 async def rate_limit(request: Request, call_next):
     """简单反爬：同一 IP 每分钟最多 240 次 API 请求，超出返回 429。"""
     path = request.url.path
+    if _RESTORING and request.method in ("POST", "PUT", "DELETE") and path != "/api/health":
+        from starlette.responses import JSONResponse
+        return JSONResponse({"detail": "正在恢复数据，请稍后再试"}, status_code=503,
+                            headers={"Retry-After": "10"})
     if path.startswith("/api/") and path not in ("/api/health", "/api/tts"):
         ip = (client_ip(request) or (request.client.host if request.client else "?") or "?")[:40]
         minute = int(time.time() // 60)
@@ -847,8 +872,23 @@ async def rate_limit(request: Request, call_next):
 async def no_cache_static(request, call_next):
     resp = await call_next(request)
     path = request.url.path
-    if path.startswith("/static/") or path in ("/", "/index.html"):
-        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    if path.startswith("/static/"):
+        # 带 ?v= 的资源视为指纹化，长缓存；其余每次校验
+        if request.query_params.get("v"):
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    elif path in ("/", "/index.html"):
+        resp.headers["Cache-Control"] = "no-store"
+    # 基础安全头（CSP 允许内联脚本/样式，本站为单页内联架构）
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    if resp.headers.get("content-type", "").startswith("text/html"):
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; "
+            "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+            "connect-src 'self' https:; font-src 'self' data:; frame-ancestors 'self'")
     return resp
 
 
@@ -867,7 +907,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.13.1"
+APP_VERSION = "1.14.0"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -1381,15 +1421,19 @@ def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
             where.append("(title LIKE ? OR author LIKE ?)")
             params += [f"%{q.strip()}%", f"%{q.strip()}%"]
         w = (" WHERE " + " AND ".join(where)) if where else ""
+        total = c.execute("SELECT COUNT(*) FROM books b" + w, params).fetchone()[0]
+        order, extra = "b.views DESC, b.id DESC", []
+        if q.strip():
+            order = "CASE WHEN b.title=? THEN 0 WHEN b.title LIKE ? THEN 1 ELSE 2 END, b.views DESC, b.id DESC"
+            extra = [q.strip(), q.strip() + "%"]
         if q.strip():
             try:
-                c.execute("INSERT INTO search_log(kw, ts) VALUES(?,?)", (q.strip()[:30], time.time()))
+                c.execute("INSERT INTO search_log(kw, hits, ts) VALUES(?,?,?)", (q.strip()[:30], int(total), time.time()))
             except Exception:
                 pass
-        total = c.execute("SELECT COUNT(*) FROM books b" + w, params).fetchone()[0]
         items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
-                        "FROM books b" + w + " ORDER BY b.views DESC, b.id DESC LIMIT ? OFFSET ?",
-                     params + [size, (page - 1) * size])
+                        "FROM books b" + w + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                     params + extra + [size, (page - 1) * size])
     out = {"total": total, "page": page, "size": size, "items": items}
     if not q.strip():
         cache_set(ck, out, 45)
@@ -1737,6 +1781,16 @@ def change_password(body: PasswordIn):
     return {"ok": True, "token": admin_token(nw)}
 
 
+def norm_tags(raw: str) -> str:
+    """标签统一成空格分隔、去重、最多 6 个。"""
+    parts = [x.strip() for x in re.split(r"[,，、\s]+", raw or "") if x.strip()]
+    out, seen = [], set()
+    for x in parts:
+        if x not in seen:
+            seen.add(x); out.append(x[:10])
+    return " ".join(out[:6])
+
+
 class BookIn(BaseModel):
     title: str
     author: str = ""
@@ -1745,6 +1799,7 @@ class BookIn(BaseModel):
     intro: str = ""
     status: str = "连载"
     tags: str = ""
+    publish_at: str = ""   # 定时上架，留空立即
 
 
 @app.get("/api/admin/books")
@@ -1767,10 +1822,10 @@ def admin_book_create(body: BookIn, x_admin_token: str = Header(default="")):
     if not cover:
         cover = auto_cover(body.title, body.author)
     with db() as c:
-        cur = c.execute("INSERT INTO books(title,author,category_id,cover,intro,status,tags,created_at,updated_at) "
-                        "VALUES(?,?,?,?,?,?,?,?,?)",
+        cur = c.execute("INSERT INTO books(title,author,category_id,cover,intro,status,tags,publish_at,created_at,updated_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (body.title, body.author, body.category_id, cover, body.intro, body.status,
-                         (body.tags or "").strip()[:60], now(), now()))
+                         norm_tags(body.tags), (body.publish_at or "").strip()[:19], now(), now()))
         return {"id": cur.lastrowid, "cover": cover}
 
 
@@ -1782,9 +1837,9 @@ def admin_book_update(book_id: int, body: BookIn, x_admin_token: str = Header(de
         if not cur:
             raise HTTPException(404, "书籍不存在")
         cover = (body.cover or "").strip() or (cur["cover"] or "")
-        c.execute("UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,tags=?,updated_at=? WHERE id=?",
+        c.execute("UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,tags=?,publish_at=?,updated_at=? WHERE id=?",
                   (body.title, body.author, body.category_id, cover, body.intro, body.status,
-                   (body.tags or "").strip()[:60], now(), book_id))
+                   norm_tags(body.tags), (body.publish_at or "").strip()[:19], now(), book_id))
     return {"ok": True, "cover": cover}
 
 
@@ -1983,6 +2038,12 @@ class SettingsIn(BaseModel):
     values: dict
 
 
+@app.get("/api/admin/settings")
+def admin_settings_get(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    return {"values": settings_dict()}
+
+
 @app.put("/api/admin/settings")
 def admin_settings(body: SettingsIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
@@ -2136,12 +2197,20 @@ async def admin_restore(file: UploadFile = File(...), x_admin_token: str = Heade
         raise HTTPException(400, "不是有效的备份 zip")
     if "app.db" not in z.namelist():
         raise HTTPException(400, "备份包里没有 app.db")
-    if DB_PATH.exists():
-        (DATA_DIR / ("app.db.before-restore-%s" % time.strftime("%Y%m%d%H%M%S"))).write_bytes(DB_PATH.read_bytes())
-    DB_PATH.write_bytes(z.read("app.db"))
-    for n in z.namelist():
-        if n.startswith("uploads/") and not n.endswith("/"):
-            (UPLOAD_DIR / Path(n).name).write_bytes(z.read(n))
+    global _RESTORING
+    _RESTORING = True
+    try:
+        try: make_backup("before-restore")
+        except Exception: pass
+        if DB_PATH.exists():
+            (DATA_DIR / ("app.db.before-restore-%s" % time.strftime("%Y%m%d%H%M%S"))).write_bytes(DB_PATH.read_bytes())
+        DB_PATH.write_bytes(z.read("app.db"))
+        for n in z.namelist():
+            if n.startswith("uploads/") and not n.endswith("/"):
+                (UPLOAD_DIR / Path(n).name).write_bytes(z.read(n))
+    finally:
+        _RESTORING = False
+    _CACHE.clear()
     return {"ok": True, "at": now()}
 
 
@@ -2154,9 +2223,13 @@ async def admin_upload(file: UploadFile = File(...), x_admin_token: str = Header
     raw = await file.read()
     if len(raw) > 10 * 1024 * 1024:
         raise HTTPException(400, "图片不能超过 10MB")
-    # 1.12.0：上传即压缩，统一转 webp，长边 800，封面 100KB 左右
+    # 1.12.0 上传即压缩；1.14.0 改到线程里跑，避免大图卡住事件循环
+    name = await asyncio.to_thread(_compress_upload, raw, ext)
+    return {"url": f"/uploads/{name}"}
+
+
+def _compress_upload(raw: bytes, ext: str) -> str:
     try:
-        import io
         from PIL import Image
         im = Image.open(io.BytesIO(raw)).convert("RGB")
         im.thumbnail((800, 1200))
@@ -2165,7 +2238,7 @@ async def admin_upload(file: UploadFile = File(...), x_admin_token: str = Header
     except Exception:
         name = uuid.uuid4().hex + ext
         (UPLOAD_DIR / name).write_bytes(raw)
-    return {"url": f"/uploads/{name}"}
+    return name
 
 
 # ---------------- 书籍文件导入（本地上传 / 扫描文件夹） ----------------
@@ -2764,11 +2837,16 @@ def comment_add(body: CommentIn, x_user_token: str = Header(default="")):
                     raise HTTPException(429, "发得太快了，%d 秒后再试" % int(30 - dt))
             except ValueError:
                 pass
+        words = [w.strip() for w in (settings_dict().get("comment_badwords") or "").split(",") if w.strip()]
+        bad = any(w in content for w in words)
         cur = c.execute("INSERT INTO comments(book_id,chapter_id,user_id,device,nickname,content,likes,status,para,created_at) "
-                        "VALUES(?,?,?,?,?,?,0,1,?,?)",
+                        "VALUES(?,?,?,?,?,?,0,?,?,?)",
                         (body.book, body.chapter or 0, int(u["id"]) if u else 0,
-                         (body.device or "")[:40], nick, content, int(body.para or 0), now()))
+                         (body.device or "")[:40], nick, content, 0 if bad else 1,
+                         int(body.para or 0), now()))
         bid = cur.lastrowid
+    if bad:
+        return {"ok": True, "pending": True, "msg": "含敏感词，已提交人工审核"}
     return {"ok": True, "id": bid, "nickname": nick, "content": content}
 
 
@@ -3632,8 +3710,8 @@ def tag_page(name: str = "", page: int = 1, size: int = 20):
     where = "(" + PUB_BOOKS + ")"
     params = []
     for n in names:
-        where += " AND b.tags LIKE ?"
-        params.append("%" + n + "%")
+        where += " AND (' '||replace(replace(b.tags,',',' '),'，',' ')||' ') LIKE ?"
+        params.append("% " + n + " %")
     with db() as c:
         total = c.execute("SELECT COUNT(*) FROM books b WHERE " + where, params).fetchone()[0]
         items = rows(c, "SELECT b.* FROM books b WHERE " + where + " ORDER BY b.views DESC LIMIT ? OFFSET ?",
@@ -3704,22 +3782,33 @@ BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def make_backup(tag="auto"):
-    """SQLite 在线备份（不会锁库），文件名带时间与来源。"""
-    name = "backup-%s-%s.db" % (time.strftime("%Y%m%d-%H%M%S"), tag)
+    """整站备份：SQLite 在线快照 + uploads 封面，打进一个 zip。"""
+    name = "backup-%s-%s.zip" % (time.strftime("%Y%m%d-%H%M%S"), tag)
     dst = BACKUP_DIR / name
+    tmp = BACKUP_DIR / ("tmp-%d.db" % int(time.time() * 1000))
     src = sqlite3.connect(str(DB_PATH), timeout=20)
-    tgt = sqlite3.connect(str(dst))
+    tgt = sqlite3.connect(str(tmp))
     try:
         src.backup(tgt)
     finally:
         tgt.close(); src.close()
+    try:
+        with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+            z.write(str(tmp), "app.db")
+            for f in sorted(UPLOAD_DIR.rglob("*")):
+                if f.is_file():
+                    z.write(str(f), "uploads/" + f.relative_to(UPLOAD_DIR).as_posix())
+    finally:
+        try: tmp.unlink()
+        except Exception: pass
     try:
         with db() as c:
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('backup_last_at',?)", (now(),))
     except Exception:
         pass
     # 只保留最近 14 份
-    olds = sorted(BACKUP_DIR.glob("backup-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+    olds = sorted(list(BACKUP_DIR.glob("backup-*.zip")) + list(BACKUP_DIR.glob("backup-*.db")),
+                  key=lambda p: p.stat().st_mtime, reverse=True)
     for p in olds[14:]:
         try: p.unlink()
         except Exception: pass
@@ -3738,10 +3827,11 @@ def admin_backup_now(request: Request, x_admin_token: str = Header(default="")):
 def admin_backups(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     items = []
-    for p in sorted(list(BACKUP_DIR.glob("backup-*.db")) + list(BACKUP_DIR.glob("delta-*.sql")),
+    for p in sorted(list(BACKUP_DIR.glob("backup-*.zip")) + list(BACKUP_DIR.glob("backup-*.db")) + list(BACKUP_DIR.glob("delta-*.sql")),
                     key=lambda x: x.stat().st_mtime, reverse=True):
         st = p.stat()
-        items.append({"name": p.name, "size": st.st_size, "kind": "delta" if p.suffix == ".sql" else "full",
+        items.append({"name": p.name, "size": st.st_size,
+                      "kind": "delta" if p.suffix == ".sql" else ("full" if p.suffix == ".zip" else "legacy"),
                       "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))})
     return {"items": items}
 
@@ -3762,30 +3852,77 @@ def admin_backup_restore(name: str, request: Request, x_admin_token: str = Heade
     p = BACKUP_DIR / Path(name).name
     if not p.exists():
         raise HTTPException(404, "备份不存在")
-    if p.suffix.lower() == ".sql":
-        with db() as c:
-            c.execute("PRAGMA busy_timeout=8000")
-            for stmt in p.read_text(encoding="utf-8").split(";"):
-                line = "\n".join(x for x in stmt.splitlines() if not x.strip().startswith("--")).strip()
-                if line:
-                    c.execute(line)
-    else:
-        src = sqlite3.connect(str(p), timeout=20)
-        with db() as c:
-            src.backup(c)
-        src.close()
+    global _RESTORING
+    _RESTORING = True
+    try:
+        # 恢复前先做一份当前整站快照，误恢复可回退
+        try: make_backup("before-restore")
+        except Exception: pass
+        if p.suffix.lower() == ".sql":
+            with db() as c:
+                c.execute("PRAGMA busy_timeout=8000")
+                for stmt in p.read_text(encoding="utf-8").split(";"):
+                    line = "\n".join(x for x in stmt.splitlines() if not x.strip().startswith("--")).strip()
+                    if line:
+                        c.execute(line)
+        elif p.suffix.lower() == ".zip":
+            z = zipfile.ZipFile(p)
+            tmp = BACKUP_DIR / ("restore-%d.db" % int(time.time() * 1000))
+            tmp.write_bytes(z.read("app.db"))
+            src = sqlite3.connect(str(tmp), timeout=20)
+            with db() as c:
+                src.backup(c)
+            src.close()
+            try: tmp.unlink()
+            except Exception: pass
+            for n in z.namelist():
+                if n.startswith("uploads/") and not n.endswith("/"):
+                    (UPLOAD_DIR / Path(n).name).write_bytes(z.read(n))
+        else:
+            src = sqlite3.connect(str(p), timeout=20)
+            with db() as c:
+                src.backup(c)
+            src.close()
+    finally:
+        _RESTORING = False
     _CACHE.clear()
     audit(request, "恢复备份", name)
     return {"ok": True, "name": name}
+
+
+def cleanup_old_data():
+    """1.14.0：定期清理过期行为数据 + TTS/封面缓存 + WAL checkpoint，避免库和磁盘无限膨胀。"""
+    now_ts = time.time()
+    day_365 = time.strftime("%Y-%m-%d", time.localtime(now_ts - 365 * 86400))
+    day_180 = time.strftime("%Y-%m-%d", time.localtime(now_ts - 180 * 86400))
+    try:
+        with db() as c:
+            c.execute("DELETE FROM audit_log WHERE created_at<?",
+                      (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now_ts - 180 * 86400)),))
+            c.execute("DELETE FROM read_time WHERE day<?", (day_365,))
+            c.execute("DELETE FROM search_log WHERE ts<?", (now_ts - 90 * 86400,))
+            c.execute("DELETE FROM events WHERE day<?", (day_180,))
+            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except Exception:
+        pass
+    # TTS 缓存最多 2000 个文件，超了删最旧的
+    try:
+        files = sorted([p for p in TTS_DIR.glob("*") if p.is_file()], key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in files[2000:]:
+            p.unlink()
+    except Exception:
+        pass
 
 
 def _daily_backup_loop():
     while True:
         try:
             today = time.strftime("%Y%m%d")
-            got = any(p.name.startswith("backup-" + today) for p in BACKUP_DIR.glob("backup-*.db"))
+            got = any(p.name.startswith("backup-" + today)
+                      for p in list(BACKUP_DIR.glob("backup-*.zip")) + list(BACKUP_DIR.glob("backup-*.db")))
             if not got:
                 make_backup("daily")
+            cleanup_old_data()
         except Exception:
             pass
         time.sleep(1800)
@@ -4011,8 +4148,8 @@ def tag_ops_public():
             where = "(" + PUB_BOOKS + ")"
             params = []
             for t in tags[:4]:
-                where += " AND b.tags LIKE ?"
-                params.append("%" + t + "%")
+                where += " AND (' '||replace(replace(b.tags,',',' '),'，',' ')||' ') LIKE ?"
+                params.append("% " + t + " %")
             books = rows(c, "SELECT b.id, b.title, b.author, b.cover FROM books b WHERE " + where +
                          " ORDER BY b.views DESC LIMIT 6", params)
             if books:
@@ -4046,6 +4183,97 @@ def admin_tag_ops_get(x_admin_token: str = Header(default="")):
     return {"items": items}
 
 
+# ================= 1.14.0：行为事件 / 转化漏斗 / 搜索热度 =================
+class EventIn(BaseModel):
+    kind: str = ""
+    book: int = 0
+    chapter: int = 0
+    device: str = ""
+
+
+EVENT_KINDS = {"detail", "read", "shelf", "follow", "share", "comment"}
+
+
+@app.post("/api/event")
+def event_add(body: EventIn, request: Request, x_user_token: str = Header(default="")):
+    """前端埋点：详情/进章/加书架/关注/分享/评论，按设备+天去重。"""
+    kind = (body.kind or "").strip().lower()
+    if kind not in EVENT_KINDS:
+        return {"ok": False}
+    dev = (request.headers.get("x-device") or body.device or "").strip()[:40]
+    if not dev:
+        return {"ok": False}
+    u = cur_user(x_user_token)
+    day = time.strftime("%Y-%m-%d")
+    try:
+        with db() as c:
+            dup = c.execute("SELECT 1 FROM events WHERE kind=? AND book_id=? AND device=? AND day=? LIMIT 1",
+                            (kind, int(body.book or 0), dev, day)).fetchone()
+            if dup:
+                return {"ok": True, "dup": True}
+            c.execute("INSERT INTO events(kind,book_id,chapter_id,device,user_id,day,created_at) "
+                      "VALUES(?,?,?,?,?,?,?)",
+                      (kind, int(body.book or 0), int(body.chapter or 0), dev,
+                       int(u["id"]) if u else 0, day, now()))
+    except Exception:
+        return {"ok": False}
+    return {"ok": True}
+
+
+@app.get("/api/admin/conversion")
+def admin_conversion(book: int = 0, days: int = 30, x_admin_token: str = Header(default="")):
+    """转化漏斗：浏览 → 详情 → 读正文 → 加书架 → 关注。"""
+    require_admin(x_admin_token)
+    days = max(1, min(180, days))
+    since = time.strftime("%Y-%m-%d", time.localtime(time.time() - (days - 1) * 86400))
+    with db() as c:
+        flt = " AND book_id=?" if book else ""
+        pms = ([book] if book else []) + [since]
+        cnt = {}
+        for k in ("detail", "read", "shelf", "follow"):
+            if k == "follow":
+                cnt[k] = c.execute("SELECT COUNT(DISTINCT user_id) FROM follows" +
+                                   (" WHERE book_id=?" if book else ""), ([book] if book else [])).fetchone()[0]
+            else:
+                cnt[k] = c.execute("SELECT COUNT(DISTINCT device) FROM events WHERE kind=?" + flt + " AND day>=?",
+                                   [k] + pms).fetchone()[0]
+        if book:
+            views = c.execute("SELECT views FROM books WHERE id=?", (book,)).fetchone()
+            views = int(views["views"] or 0) if views else 0
+        else:
+            views = c.execute("SELECT COALESCE(SUM(views),0) FROM books").fetchone()[0]
+        detail = max(cnt["detail"], cnt["read"])
+        stages = [
+            {"key": "view", "name": "曝光/浏览", "n": int(views)},
+            {"key": "detail", "name": "进详情", "n": cnt["detail"]},
+            {"key": "read", "name": "读正文", "n": cnt["read"]},
+            {"key": "shelf", "name": "加书架", "n": cnt["shelf"]},
+            {"key": "follow", "name": "关注", "n": cnt["follow"]},
+        ]
+        base = max(1, int(views))
+        for i, st in enumerate(stages):
+            st["rate"] = round(st["n"] * 100.0 / base, 1)
+            if i:
+                prev = max(1, stages[i - 1]["n"])
+                st["step"] = round(st["n"] * 100.0 / prev, 1)
+    return {"days": days, "items": stages}
+
+
+@app.get("/api/admin/search-words")
+def admin_search_words(days: int = 90, x_admin_token: str = Header(default="")):
+    """搜索词热度 + 零结果词，用来补书/调标签。"""
+    require_admin(x_admin_token)
+    since = time.time() - max(1, min(365, days)) * 86400
+    with db() as c:
+        top = rows(c, "SELECT kw, COUNT(*) AS n, SUM(CASE WHEN hits=0 THEN 1 ELSE 0 END) AS zero "
+                      "FROM search_log WHERE ts>? AND LENGTH(kw)>=1 GROUP BY kw ORDER BY n DESC LIMIT 40",
+                   (since,))
+        zero = rows(c, "SELECT kw, COUNT(*) AS n FROM search_log WHERE ts>? AND hits=0 AND LENGTH(kw)>=2 "
+                       "GROUP BY kw ORDER BY n DESC LIMIT 30", (since,))
+        total = c.execute("SELECT COUNT(*) FROM search_log WHERE ts>?", (since,)).fetchone()[0]
+    return {"total": total, "top": top, "zero": zero}
+
+
 # ---------------- 静态页面 ---------------------------
 
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
@@ -4062,5 +4290,7 @@ def index_page():
 
 @app.get("/admin")
 def admin_page():
-    return FileResponse(BASE / "static" / "admin.html")
+    html = (BASE / "static" / "admin.html").read_text(encoding="utf-8")
+    html = html.replace("__VER__", APP_VERSION)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 

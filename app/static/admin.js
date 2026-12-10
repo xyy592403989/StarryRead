@@ -51,7 +51,7 @@ document.querySelectorAll('.tabs button').forEach(btn => {
     $('tab-' + btn.dataset.tab).style.display = 'block';
     if (btn.dataset.tab === 'chapters') initChapters();
     if (btn.dataset.tab === 'about') loadAbout();
-    if (btn.dataset.tab === 'stats') { loadStats(); loadRetention(); fillFunBooks(); }
+    if (btn.dataset.tab === 'stats') { loadStats(); loadRetention(); fillFunBooks(); loadConversion(); loadSearchWords(); }
     if (btn.dataset.tab === 'tools') { bindTools(); loadBackups(); }
   };
 });
@@ -115,6 +115,16 @@ function bindTools() {
   if (toolsBound) return;
   toolsBound = true;
   loadSubAdmins(); loadAudit();
+  const bw = $('badWords');
+  if (bw) {
+    api('/api/admin/settings').then(d => { bw.value = (d.values && d.values.comment_badwords) || ''; }).catch(() => { });
+    $('badSave').onclick = async () => {
+      try {
+        await api('/api/admin/settings', json('PUT', { values: { comment_badwords: bw.value.trim() } }));
+        $('badMsg').textContent = '已保存';
+      } catch (e) { $('badMsg').textContent = '保存失败：' + e.message; }
+    };
+  }
   const saAdd = $('saAdd');
   if (saAdd) saAdd.onclick = async () => {
     const name = $('saName').value.trim(), pwd = $('saPwd').value;
@@ -400,6 +410,7 @@ function editBook(raw) {
   $('b_cat').value = b.category_id || 0; $('b_status').value = b.status || '连载';
   $('b_cover').value = b.cover || ''; $('b_intro').value = b.intro || '';
   $('b_tags').value = b.tags || '';
+  const pa = $('b_pubat'); if (pa) pa.value = b.publish_at || '';
   showCover(b.cover || '');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -408,7 +419,8 @@ async function saveBook() {
   const body = {
     title: $('b_title').value.trim(), author: $('b_author').value.trim(),
     category_id: Number($('b_cat').value || 0), cover: $('b_cover').value.trim(),
-    intro: $('b_intro').value.trim(), status: $('b_status').value, tags: $('b_tags').value.trim()
+    intro: $('b_intro').value.trim(), status: $('b_status').value, tags: $('b_tags').value.trim(),
+    publish_at: ($('b_pubat') ? $('b_pubat').value.trim() : '')
   };
   if (!body.title) { $('bookMsg').textContent = '书名不能为空'; return; }
   try {
@@ -425,6 +437,7 @@ async function saveBook() {
 function resetBook() {
   $('b_id').value = ''; $('b_title').value = ''; $('b_author').value = '';
   $('b_cover').value = ''; $('b_intro').value = ''; $('b_status').value = '连载'; $('b_tags').value = '';
+  if ($('b_pubat')) $('b_pubat').value = '';
   $('b_cat').value = 0; showCover('');
 }
 async function delBook(id) {
@@ -646,17 +659,19 @@ async function loadCollections() {
 }
 
 // ---------- 评论 / 用户 ----------
-let cmPage = 1, usPage = 1;
+let cmPage = 1, usPage = 1, cmStatus = -1;
 
-async function loadCommentsAdmin(page) {
+async function loadCommentsAdmin(page, status) {
   cmPage = page || cmPage;
+  if (status !== undefined) cmStatus = status;
   try {
-    const d = await api('/api/admin/comments?page=' + cmPage + '&size=20');
+    const d = await api('/api/admin/comments?page=' + cmPage + '&size=20&status=' + cmStatus);
     $('cmTotal').textContent = '共 ' + d.total + ' 条';
-    $('cmTable').innerHTML = d.items.length ? ('<table><tr><th>书</th><th>昵称</th><th>内容</th><th>赞</th><th>时间</th><th>操作</th></tr>'
+    $('cmTable').innerHTML = d.items.length ? ('<table><tr><th>书</th><th>昵称</th><th>内容</th><th>赞</th><th>时间</th><th>状态</th><th>操作</th></tr>'
       + d.items.map(c => '<tr><td>' + esc(c.book_title || ('#' + c.book_id)) + '</td><td>' + esc(c.nickname || '')
         + '</td><td style="max-width:340px">' + esc(c.content) + (c.status ? '' : ' <b style="color:#d4380d">[已隐藏]</b>')
         + '</td><td>' + (c.likes || 0) + '</td><td>' + esc((c.created_at || '').slice(5, 16)) + '</td>'
+        + '<td>' + (c.status ? '已显示' : '<b style="color:#d4380d">待审/隐藏</b>') + '</td>'
         + '<td><button class="mini" data-h="' + c.id + '">' + (c.status ? '隐藏' : '显示') + '</button> '
         + '<button class="mini" data-p="' + c.id + '">' + (c.pinned ? '取消置顶' : '置顶') + '</button> '
         + '<button class="mini" data-d="' + c.id + '">删除</button></td></tr>').join('') + '</table>')
@@ -737,6 +752,8 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   const r0b = document.getElementById('clRefresh'); if (r0b) r0b.onclick = () => loadCollections();
   const r1 = document.getElementById('cmRefresh'); if (r1) r1.onclick = () => loadCommentsAdmin(1);
+  const r1a = document.getElementById('cmPending'); if (r1a) r1a.onclick = () => loadCommentsAdmin(1, 0);
+  const r1b = document.getElementById('cmAll'); if (r1b) r1b.onclick = () => loadCommentsAdmin(1, -1);
   const r2 = document.getElementById('usRefresh'); if (r2) r2.onclick = () => loadUsersAdmin(1);
 });
 
@@ -960,6 +977,34 @@ async function loadRetention() {
       <div style="font-size:12px;color:#999">${c[0]}</div><div style="font-size:22px;font-weight:700;color:#ff5a24;margin-top:2px">${c[1]}</div></div>`).join('');
     $('retDays').innerHTML = (d.daily || []).map(x => `${x.day} · 读者 ${x.readers} 人 · ${Math.round((x.seconds || 0) / 60)} 分钟`).join('<br>') || '暂无数据';
   } catch (e) { $('retCards').innerHTML = '<div class="hint">留存读取失败：' + esc(e.message) + '</div>'; }
+}
+
+async function loadConversion() {
+  const sel = $('convBook');
+  if (sel && !sel.options.length) {
+    const d = await api('/api/admin/books?size=500').catch(() => ({ items: [] }));
+    sel.innerHTML = '<option value="0">全站</option>' + d.items.map(b => `<option value="${b.id}">${esc(b.title)}</option>`).join('');
+    $('convGo').onclick = loadConversion;
+    sel.onchange = loadConversion;
+  }
+  const id = Number((sel && sel.value) || 0);
+  try {
+    const d = await api('/api/admin/conversion?days=30&book=' + id);
+    $('convBox').innerHTML = '<table><tr><th>阶段</th><th>人数</th><th>占浏览</th><th>上一步转化</th></tr>' +
+      d.items.map((x, i) => `<tr><td>${esc(x.name)}</td><td>${x.n}</td><td>${x.rate}%</td><td>${i ? x.step + '%' : '—'}</td></tr>`).join('') +
+      '</table><div class="hint">近 30 天，按设备去重；曝光取书籍累计浏览量。</div>';
+  } catch (e) { $('convBox').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }
+}
+
+async function loadSearchWords() {
+  try {
+    const d = await api('/api/admin/search-words?days=90');
+    const top = (d.top || []).map(x => `${esc(x.kw)} ×${x.n}${x.zero ? '（零结果 ' + x.zero + '）' : ''}`).join('　·　') || '暂无';
+    const zero = (d.zero || []).map(x => `${esc(x.kw)} ×${x.n}`).join('　·　') || '无';
+    $('swBox').innerHTML = `<div>总搜索 ${d.total} 次</div><div style="margin-top:6px">热门：${top}</div>
+      <div style="margin-top:6px;color:#c0392b">零结果：${zero}</div>`;
+    const b = $('swGo'); if (b) b.onclick = loadSearchWords;
+  } catch (e) { $('swBox').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }
 }
 
 async function fillFunBooks() {

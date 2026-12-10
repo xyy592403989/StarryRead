@@ -774,6 +774,43 @@ public class MainActivity extends Activity {
     }
 
     public class UiBridge {
+        /** 安卓 13+ 主动申请通知权限（首次开听书/追更时调用）。 */
+        @JavascriptInterface
+        public void askNotifyPermission() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                            != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1001);
+                    }
+                } catch (Exception e) { }
+            });
+        }
+
+        /** 追更本地通知：打开 App 时有新章节就弹一条。 */
+        @JavascriptInterface
+        public void notifyUpdate(final String title, final String text) {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                            != PackageManager.PERMISSION_GRANTED) return;
+                    android.app.Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                            ? new android.app.Notification.Builder(MainActivity.this, TTS_CHANNEL)
+                            : new android.app.Notification.Builder(MainActivity.this);
+                    b.setSmallIcon(getApplicationInfo().icon)
+                            .setContentTitle(title == null ? "番茄书城" : title)
+                            .setContentText(text == null ? "" : text)
+                            .setAutoCancel(true);
+                    Intent open = new Intent(MainActivity.this, MainActivity.class);
+                    b.setContentIntent(PendingIntent.getActivity(MainActivity.this, 1, open,
+                            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0)));
+                    android.app.NotificationManager nm =
+                            (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                    if (nm != null) nm.notify(7712, b.build());
+                } catch (Exception e) { }
+            });
+        }
+
         /** 阅读页全屏：隐藏状态栏/导航栏，退出阅读恢复。 */
         @JavascriptInterface
         public void immersive(final boolean on) {

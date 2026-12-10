@@ -104,6 +104,34 @@ const api = async (path, opt) => {
   return r.json();
 };
 
+function track(kind, book, chapter) {
+  if (OFFLINE) return;
+  try {
+    fetch('/api/event', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device': getDevice() },
+      body: JSON.stringify({ kind: kind, book: Number(book) || 0, chapter: Number(chapter) || 0, device: getDevice() }),
+      keepalive: true
+    }).catch(() => { });
+  } catch (e) { }
+}
+
+function checkPushNotify() {
+  try {
+    if (window.UiNative && window.UiNative.askNotifyPermission) window.UiNative.askNotifyPermission();
+  } catch (e) { }
+  if (!uTok() || !window.UiNative || !window.UiNative.notifyUpdate) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if ((localStorage.getItem('novel:pushAt') || '') === today) return;
+  api('/api/follow/updates').then(d => {
+    const n = Number(d.count || 0);
+    if (n > 0) {
+      const total = (d.items || []).reduce((a, x) => a + Math.max(0, (x.chapter_count || 0) - (x.last_ch || 0)), 0);
+      try { window.UiNative.notifyUpdate('追更更新', n + ' 本书有新章节，共 ' + total + ' 章'); } catch (e) { }
+    }
+    localStorage.setItem('novel:pushAt', today);
+  }).catch(() => { });
+}
+
 const toast = msg => {
   const d = document.createElement('div');
   d.className = 'toast'; d.textContent = msg;
@@ -193,6 +221,7 @@ function addShelf(book) {
     cover: book.cover || '', chapter_count: book.chapter_count || 0,
     status: book.status || '连载', ts: Date.now() });
   saveShelf(l.slice(0, 200));
+  track('shelf', book.id);
 }
 function removeShelf(id) { saveShelf(getShelf().filter(b => Number(b.id) !== Number(id))); }
 
@@ -1308,6 +1337,7 @@ async function renderBook(id) {
   window.scrollTo(0, 0);
   const d = await api('/api/books/' + id);
   const b = d.book, chs = d.chapters || [];
+  track('detail', b.id);
   const done = String(b.status || '') === '完结';
   const firstCid = chs[0] ? chs[0].id : 0;
   let pcid = getProgress(b.id) || firstCid;
@@ -1632,6 +1662,18 @@ function ttsUrl(text) {
   if (c.engine === 'local' && c.model) u += '&model=' + encodeURIComponent(c.model);
   return u;
 }
+const TTS_CACHE_NAME = 'novel-tts-v1';
+function ttsCacheWarm(text) {
+  if (!('caches' in window)) return;
+  const url = ttsUrl(text);
+  try {
+    caches.open(TTS_CACHE_NAME).then(c => c.match(url)).then(hit => {
+      if (hit) return;
+      return fetch(url).then(r => { if (r.ok) return caches.open(TTS_CACHE_NAME).then(c => c.put(url, r.clone())); }).catch(() => { });
+    }).catch(() => { });
+  } catch (e) { }
+}
+
 function serverSpeakLine(text) {
   const t = (text || '').trim();
   if (!t) { window.__ttsLineDone(); return; }
@@ -1657,6 +1699,7 @@ function serverSpeakLine(text) {
     ttsPre.preload = 'auto';
     ttsPre.dataset.txt = nx.t;
     ttsPre.src = ttsUrl(nx.t);
+    ttsCacheWarm(nx.t);
   } else ttsPre = null;
 }
 
@@ -2196,6 +2239,8 @@ function rdBind() {
   if (searchBtn) searchBtn.onclick = () => { if (OFFLINE) return toast('离线模式不能搜索正文'); openBookSearch(rd.book.id); };
   const moreBtn = document.getElementById('rdMoreBtn');
   if (moreBtn) moreBtn.onclick = () => openBookMore();
+  const findBtn = document.getElementById('rdFindBtn');
+  if (findBtn) findBtn.onclick = () => openFindSheet();
   syncReaderShelf();
   const fromHere = document.getElementById('rdFromHere');
   if (fromHere) fromHere.onclick = listenFromHere;
@@ -2419,6 +2464,7 @@ async function renderRead(cid) {
     if (!d) { toast('网络不可用，且这本书还没有离线缓存'); history.back(); return; }
   }
   const ch = d.chapter, b = d.book || {};
+  track('read', ch.book_id, ch.id);
   setProgress(ch.book_id, ch.id);
   pushHistory(b, ch.title, ch.id);
   if (uTok()) { api('/api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ book: ch.book_id, chapter: ch.id, pct: 0 }) }).catch(() => { }); }
@@ -2440,6 +2486,7 @@ async function renderRead(cid) {
         <button class="rd-tb rd-fs" id="rdFsDown" aria-label="字号减">A-</button>
         <button class="rd-tb rd-fs" id="rdFsUp" aria-label="字号加">A+</button>
         <span class="rd-sp"></span>
+        <button class="rd-tb" id="rdFindBtn" aria-label="章内查找">🔍</button>
         <button class="rd-tb" id="rdMoreBtn" aria-label="更多">⋮</button>
       </div>
       <h2 id="rdTitleBtn" class="rd-title" title="点击跳转">${esc(hantOn() ? toHant(ch.title) : ch.title)}<span class="rd-jump-ic">↕</span></h2>
@@ -2783,6 +2830,36 @@ function openHotParas() {
       else toast('这一段在别的页');
     };
   });
+}
+
+function rdFindJump(kw, dir) {
+  kw = (kw || '').trim();
+  if (!kw || !rd.sent || !rd.sent.length) return false;
+  const start = Number(rd.findPos || 0);
+  const order = [];
+  for (let i = 0; i < rd.sent.length; i++) order.push(i);
+  let pages = dir < 0 ? order.slice().reverse() : order;
+  for (const p of pages) {
+    const txt = (rd.sent[p] || []).map(x => x.t || '').join('');
+    if (txt.indexOf(kw) >= 0) { rd.page = p; rd.kw = kw; rd.findPos = p; rdRenderPage(); return true; }
+  }
+  return false;
+}
+
+function openFindSheet() {
+  const m = openSheet('本章内查找',
+    '<div class="set-note">输入关键词，只在当前这一章里找，命中会跳到对应页并高亮。</div>'
+    + '<input id="fdKw" placeholder="输入关键词" value="' + esc(rd.kw || '') + '" style="width:100%;box-sizing:border-box">'
+    + '<div class="btnline" style="display:flex;gap:8px;margin-top:10px">'
+    + '<button class="set-btn" id="fdPrev">上一个</button><button class="set-btn" id="fdNext">下一个</button></div>');
+  const go = dir => {
+    const kw = (m.querySelector('#fdKw').value || '').trim();
+    if (!kw) { toast('先输入关键词'); return; }
+    if (rdFindJump(kw, dir)) { toast('第 ' + (rd.page + 1) + ' 页' + (dir < 0 ? ' 向前' : '') + ' 找到'); }
+    else toast('这一章没有找到「' + kw + '」');
+  };
+  m.querySelector('#fdNext').onclick = () => go(1);
+  m.querySelector('#fdPrev').onclick = () => go(-1);
 }
 
 async function openBookMore() {
@@ -3708,4 +3785,5 @@ window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
   if (site.site_name) document.title = site.site_name;
   window.addEventListener('hashchange', route);
   await route();
+  checkPushNotify();
 })();
