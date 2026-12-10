@@ -21,6 +21,13 @@ jobs:
           pip install "fastapi>=0.115,<0.120" "uvicorn[standard]>=0.30,<0.36"             "python-multipart>=0.0.9" "websocket-client>=1.8,<2"             "cryptography>=45,<52" "httpx>=0.27,<1" "beautifulsoup4>=4.13,<5" "soupsieve>=2.6,<3" pytest
       - name: 跑安全回归
         run: pytest -q tests/test_security.py
+      - name: 版本号一致性检查
+        run: |
+          A=$(grep -m1 'APP_VERSION =' app/main.py | sed -E 's/.*"([0-9.]+)".*/\1/')
+          F=$(grep -m1 '^version=' fpk/manifest | cut -d= -f2)
+          N=$(grep -m1 'versionName' android/app/build.gradle.kts | sed -E 's/.*"([0-9.]+)".*/\1/')
+          echo "APP_VERSION=$A fpk=$F android=$N"
+          test "$A" = "$F" -a "$A" = "$N" || (echo "版本号不一致，请同步 app/main.py、fpk/manifest、android versionName"; exit 1)
 
   fpk:
     name: 飞牛 FPK
