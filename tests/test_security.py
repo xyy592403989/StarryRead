@@ -171,3 +171,15 @@ def test_author_can_create_book_on_current_schema():
     # 默认待审/不公开：作者本人能看到，未登录看不到
     assert client.get("/api/books/%d" % bid, headers=tok).status_code == 200
     assert client.get("/api/books/%d" % bid).status_code == 404
+
+
+def test_admin_delete_user_cascades():
+    r = client.post("/api/user/register", json={"username": "待删除用户", "password": "deletepass123", "nickname": "待删除"})
+    assert r.status_code == 200, r.text
+    uid = r.json()["user"]["id"]
+    assert client.get("/api/admin/users", headers=_admin_headers()).json()["total"] >= 1
+    r = client.delete("/api/admin/users/%s" % uid, headers=_admin_headers())
+    assert r.status_code == 200, r.text
+    with sqlite3.connect(main.DB_PATH) as c:
+        assert c.execute("SELECT COUNT(*) FROM users WHERE id=?", (uid,)).fetchone()[0] == 0
+        assert c.execute("SELECT COUNT(*) FROM notices WHERE user_id=?", (uid,)).fetchone()[0] == 0

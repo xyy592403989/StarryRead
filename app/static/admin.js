@@ -841,7 +841,7 @@ async function loadUsersAdmin(page) {
         + '<td>' + (u.comments || 0) + '</td><td>' + esc((u.created_at || '').slice(0, 10)) + '</td>'
         + '<td><button class="mini" data-p="' + u.id + '" data-v="' + (u.public ? 0 : 1) + '">' + (u.public ? '已公开·点此关闭' : '仅自己·点此公开') + '</button></td>'
         + '<td><button class="mini" data-e="' + u.id + '" data-v="' + (u.enabled ? 0 : 1) + '">' + (u.enabled ? '正常·点此停用' : '已停用·点此恢复') + '</button> '
-        + ((localStorage.getItem('novel:adminRole') || 'owner') === 'owner' ? '<button class="mini" data-pw="' + u.id + '">重置密码</button>' : '') + '</td></tr>').join('') + '</table>')
+        + ((localStorage.getItem('novel:adminRole') || 'owner') === 'owner' ? '<button class="mini" data-pw="' + u.id + '">重置密码</button> <button class="mini" data-del="' + u.id + '">删除</button>' : '') + '</td></tr>').join('') + '</table>')
       : '<div class="hint">还没有人注册</div>';
     document.querySelectorAll('#usTable [data-p]').forEach(b => {
       b.onclick = async () => {
@@ -861,6 +861,14 @@ async function loadUsersAdmin(page) {
       b.onclick = async () => {
         try { await api('/api/admin/users/' + b.dataset.e + '/enable', json('POST', { on: Number(b.dataset.v) })); loadUsersAdmin(); }
         catch (e) { $('usMsg').textContent = '操作失败：' + e.message; }
+      };
+    });
+    document.querySelectorAll('#usTable [data-del]').forEach(b => {
+      b.onclick = async () => {
+        const name = (b.closest('tr') && b.closest('tr').children[0] ? b.closest('tr').children[0].textContent : '该用户');
+        if (!confirm('删除用户「' + name + '」？其书籍、评论、书架和阅读记录会一起删除，且不可恢复。')) return;
+        try { await api('/api/admin/users/' + b.dataset.del, { method: 'DELETE' }); $('usMsg').textContent = '已删除：' + name; loadUsersAdmin(); }
+        catch (e) { $('usMsg').textContent = '删除失败：' + e.message; }
       };
     });
   } catch (e) { $('usTable').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }

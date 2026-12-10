@@ -1084,7 +1084,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.19.13"
+APP_VERSION = "1.19.14"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -3307,6 +3307,31 @@ def admin_user_enable(uid: int, body: PublicIn, x_admin_token: str = Header(defa
     with db() as c:
         c.execute("UPDATE users SET enabled=? WHERE id=?", (1 if body.on else 0, uid))
     return {"ok": True}
+
+
+@app.delete("/api/admin/users/{uid}")
+def admin_user_delete(uid: int, x_admin_token: str = Header(default="")):
+    """删除注册用户，并清理其书籍、章节、评论、书架和阅读记录。"""
+    require_admin(x_admin_token)
+    with db() as c:
+        u = c.execute("SELECT id,username FROM users WHERE id=?", (uid,)).fetchone()
+        if not u:
+            raise HTTPException(404, "用户不存在")
+        book_ids = [int(r[0]) for r in c.execute("SELECT id FROM books WHERE owner_id=?", (uid,)).fetchall()]
+        if book_ids:
+            q = ",".join("?" * len(book_ids))
+            c.execute("DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE book_id IN (%s))" % q, book_ids)
+            c.execute("DELETE FROM comments WHERE book_id IN (%s)" % q, book_ids)
+            c.execute("DELETE FROM chapter_reads WHERE book_id IN (%s)" % q, book_ids)
+            c.execute("DELETE FROM chapters WHERE book_id IN (%s)" % q, book_ids)
+            c.execute("DELETE FROM collection_books WHERE book_id IN (%s)" % q, book_ids)
+            c.execute("DELETE FROM books WHERE id IN (%s)" % q, book_ids)
+        c.execute("DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE user_id=?)", (uid,))
+        c.execute("DELETE FROM comments WHERE user_id=?", (uid,))
+        for table in ("notices", "follows", "shelf_cloud", "read_time", "chapter_notes", "events"):
+            c.execute("DELETE FROM %s WHERE user_id=?" % table, (uid,))
+        c.execute("DELETE FROM users WHERE id=?", (uid,))
+    return {"ok": True, "books": len(book_ids)}
 
 
 # ---------------- 榜单 / 搜索联想 / 书单 / 封面缩略图 （1.6.19） ---------------------------
