@@ -697,7 +697,7 @@ document.addEventListener('click', e => {
   }
 }, true);
 
-// ---------- 设置面板：外观 / 用户管理 / 语音配置 / 关于应用 ----------
+// ---------- 设置面板：外观 / 语音配置 / 关于应用 ----------
 const isAndroid = () => { try { return !!window.AndroidTTS; } catch (e) { return false; } };
 const engineLabel = k => ({ auto: '自动（本地优先）', local: '本地离线引擎', edge: 'Edge 在线语音', baidu: '在线合成' }[k] || '自动（本地优先）');
 let ttsOptsCache = null;
@@ -740,7 +740,6 @@ function clientVer() {
   try { if (window.AndroidTTS && window.AndroidTTS.appVersion) return String(window.AndroidTTS.appVersion() || '') || ''; } catch (e) { }
   return '';
 }
-function needPwdChange() { return String(site.need_pwd_change || '') === '1'; }
 
 function openSettings(kind) {
   kind = kind || 'menu';
@@ -748,7 +747,6 @@ function openSettings(kind) {
     openSheet('设置',
       '<div class="set-list">'
       + '<button class="set-row" onclick="openSettings(\'look\')"><span>外观</span><i class="val">' + esc(themeName(getTheme())) + ' ›</i></button>'
-      + '<button class="set-row" onclick="openSettings(\'user\')"><span>用户管理</span><i class="val">修改登录密码 ›</i></button>'
       + '<button class="set-row" onclick="openSettings(\'voice\')"><span>语音配置</span><i class="val">' + esc(engineLabel(ttsCfg().engine)) + ' ›</i></button>'
       + '<button class="set-row" onclick="openSettings(\'taste\')"><span>不感兴趣管理</span><i class="val">' + (getDislike().length ? getDislike().length + ' 本 ›' : '›') + '</i></button>'
       + '<button class="set-row" onclick="openSettings(\'about\')"><span>关于应用</span><i class="val">›</i></button>'
@@ -835,32 +833,6 @@ function openSettings(kind) {
       m.querySelectorAll('[data-pm]').forEach(x => x.classList.toggle('on', x === b));
       toast('段距已调整');
     });
-    return;
-  }
-
-  if (kind === 'user') {
-    const m = openSheet('用户管理',
-      '<div class="set-hd-sub">修改登录密码</div>'
-      + '<input class="set-in" id="pwOld" type="password" placeholder="原密码（默认 admin）">'
-      + '<input class="set-in" id="pwNew" type="password" placeholder="新密码（至少 8 位）">'
-      + '<input class="set-in" id="pwNew2" type="password" placeholder="再输一次新密码">'
-      + '<button class="set-btn" id="pwSave">保存新密码</button>'
-      + '<div class="set-note">密码用于网页端和手机端登录后台（/admin）。'
-      + (needPwdChange() ? '<b class="set-warn">当前后台密码过弱或仍是默认密码，客户拿到域名就能进后台，请先改掉。</b>' : '') + '</div>');
-    document.getElementById('pwSave').onclick = async () => {
-      const o = document.getElementById('pwOld').value.trim();
-      const n1 = document.getElementById('pwNew').value.trim();
-      const n2 = document.getElementById('pwNew2').value.trim();
-      if (!o || !n1) return toast('请填写原密码和新密码');
-      if (n1.length < 8) return toast('新密码至少 8 位');
-      if (n1 !== n2) return toast('两次输入的新密码不一致');
-      try {
-        const r = await api('/api/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old: o, new: n1 }) });
-        if (r.token) { try { localStorage.setItem('novel:admin', r.token); } catch (e) { } }
-        closeSheet();
-        toast('密码已修改，下次用新密码登录');
-      } catch (e) { toast(e.detail || e.message || '修改失败，请检查原密码'); }
-    };
     return;
   }
 
@@ -1232,7 +1204,6 @@ async function renderMine() {
       ${uTok() && isAuthor() ? '<button class="set-row" onclick="go(\'#/mybooks\')"><span>我的书库</span><i class="val">上传 / 管理我的书 ›</i></button>' : ''}
       <button class="set-row" onclick="openSettings('look')"><span>外观</span><i class="val">${esc(themeName(getTheme()))} ›</i></button>
       <button class="set-row" onclick="showReaderTips()"><span>阅读手势说明</span><i class="val">›</i></button>
-      <button class="set-row" onclick="openSettings('user')"><span>用户管理</span><i class="val">修改登录密码 ›</i></button>
       <button class="set-row" onclick="openSettings('voice')"><span>语音配置</span><i class="val">${esc(engineLabel(ttsCfg().engine))} ›</i></button>
       <button class="set-row" onclick="openSettings('taste')"><span>不感兴趣管理</span><i class="val">${getDislike().length ? getDislike().length + ' 本 ›' : '›'}</i></button>
       <button class="set-row" onclick="openSettings('about')"><span>关于应用</span><i class="val">›</i></button>
@@ -2957,6 +2928,28 @@ async function doAuth(mode, role) {
   }
 }
 
+function openUserPwd() {
+  const m = openSheet('修改登录密码',
+    '<input class="set-in" id="upOld" type="password" placeholder="原密码">'
+    + '<input class="set-in" id="upNew" type="password" placeholder="新密码（至少 8 位）">'
+    + '<input class="set-in" id="upNew2" type="password" placeholder="再输一次新密码">'
+    + '<button class="set-btn" id="upSave">保存新密码</button>'
+    + '<div class="set-note">这里改的是读者账号登录密码，不是后台管理员密码。改完当前登录不会掉线。</div>');
+  m.querySelector('#upSave').onclick = async () => {
+    const o = m.querySelector('#upOld').value.trim();
+    const n1 = m.querySelector('#upNew').value.trim();
+    const n2 = m.querySelector('#upNew2').value.trim();
+    if (!o || !n1) return toast('请填写原密码和新密码');
+    if (n1.length < 8) return toast('新密码至少 8 位');
+    if (n1 !== n2) return toast('两次输入的新密码不一致');
+    try {
+      const r = await api('/api/user/pwd', { method: 'POST', body: JSON.stringify({ old: o, new: n1 }) });
+      if (r.token) { try { localStorage.setItem(UTOK_KEY, r.token); } catch (e) { } }
+      closeSheet(); toast('密码已修改，下次用新密码登录');
+    } catch (e) { toast(e.detail || e.message || '修改失败，请检查原密码'); }
+  };
+}
+
 async function openUserCenter() {
   const d = await loadUser(true);
   if (!d) { openAuth('login'); return; }
@@ -2967,6 +2960,7 @@ async function openUserCenter() {
     + '<div class="set-list">'
     + (isAuthor() ? '<button class="set-row" id="ucBooks"><span>我的书库</span><i class="val">上传 / 管理我的书 ›</i></button>' : '')
     + (isAdmin() ? '<button class="set-row" id="ucAdmin"><span>管理后台</span><i class="val">站长权限 ›</i></button>' : '')
+    + '<button class="set-row" id="ucPwd"><span>修改登录密码</span><i class="val">›</i></button>'
     + '<button class="set-row" id="ucOut"><span>退出登录</span><i class="val">›</i></button>'
     + '</div>'
     + '<div class="set-note">' + (isAuthor() ? '作者上传的书要先提交站长审核，审核通过后才会出现在书城。' : '读者账号只能看书、评论，没有上传入口。') + '</div>');
@@ -2974,6 +2968,8 @@ async function openUserCenter() {
   if (ucBooks) ucBooks.onclick = () => { closeSheet(); go('#/mybooks'); };
   const ucAdmin = m.querySelector('#ucAdmin');
   if (ucAdmin) ucAdmin.onclick = () => { closeSheet(); location.href = '/admin'; };
+  const ucPwd = m.querySelector('#ucPwd');
+  if (ucPwd) ucPwd.onclick = () => { closeSheet(); openUserPwd(); };
   const ucPub = m.querySelector('#ucPub');
   if (ucPub) ucPub.onclick = async () => {
     try {
