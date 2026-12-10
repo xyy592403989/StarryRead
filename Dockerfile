@@ -7,7 +7,9 @@ COPY app/ /app/
 RUN pip install --no-cache-dir \
     "fastapi>=0.115,<0.120" \
     "uvicorn[standard]>=0.30,<0.36" \
-    "python-multipart>=0.0.9"
+    "python-multipart>=0.0.9" \
+    "websocket-client>=1.8,<2" \
+    "cryptography>=45,<52"
 
 ENV DATA_DIR=/data \
     ADMIN_PASSWORD=tomato123 \

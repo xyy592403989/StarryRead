@@ -54,8 +54,12 @@ public class MainActivity extends Activity {
 
     private static final String PREF = "novelbox";
     private static final String KEY_URL = "server_url";
+    private static final String KEY_USER = "server_user";
     private static final String KEY_SKIP_VER = "skip_version";
-    private static final String DEFAULT_URL = BuildConfig.PUBLIC_URL;
+    // 不再内置固定服务器地址；首次启动进「连接飞牛」页，由用户自己填局域网/反代地址
+    private static final String CONNECT_PAGE = "file:///android_asset/connect.html";
+    private String pendingUser = "";
+    private String pendingPass = "";
 
     private WebView web;
     private SharedPreferences sp;
@@ -266,14 +270,14 @@ public class MainActivity extends Activity {
         initTts();
         sp.edit().remove(KEY_SKIP_VER).apply();
 
-        // 首次安装直接用 APK 里写死的默认地址，不再让用户确认；想换地址可在「设置 → 服务器地址」改
+        // 首次安装不写死地址：先让用户填局域网 IP 或自己的反代域名
         String url = sp.getString(KEY_URL, "");
         if (url == null || url.isEmpty()) {
-            url = DEFAULT_URL;
-            sp.edit().putString(KEY_URL, url).apply();
+            web.loadUrl(CONNECT_PAGE);
+        } else {
+            web.loadUrl(url);
+            checkUpdate(url);
         }
-        web.loadUrl(url);
-        checkUpdate(url);
     }
 
     // ---------- 版本检查 ----------
@@ -282,6 +286,10 @@ public class MainActivity extends Activity {
     }
 
     private void checkUpdate(final String base, final boolean manual) {
+        if (base == null || base.isEmpty()) {
+            if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this, "请先填写服务器地址", android.widget.Toast.LENGTH_SHORT).show());
+            return;
+        }
         if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this, "正在检查更新…", android.widget.Toast.LENGTH_SHORT).show());
         new Thread(() -> {
             try {
@@ -438,8 +446,8 @@ public class MainActivity extends Activity {
                         .setMessage("下载到的安装包是 " + otherVer + "，比要更新的 " + ver + " 旧，没有继续安装。\n"
                                 + "点「重新下载」再试一次；还是不对就用浏览器打开发布页手动装。")
                         .setPositiveButton("重新下载", (d, w) -> {
-                            String base = sp.getString(KEY_URL, DEFAULT_URL);
-                            checkUpdate(base);
+                            String base = sp.getString(KEY_URL, "");
+                            if (!base.isEmpty()) checkUpdate(base);
                         })
                         .setNegativeButton("取消", null)
                         .show();
@@ -914,14 +922,14 @@ public class MainActivity extends Activity {
         /** 网页端点「检查更新」时手动触发一次版本检查 */
         @JavascriptInterface
         public void checkUpdateNow() {
-            String base = sp.getString(KEY_URL, DEFAULT_URL);
+            String base = sp.getString(KEY_URL, "");
             MainActivity.this.runOnUiThread(() -> checkUpdate(base, true));
         }
 
         /** 供网页端「设置 → 服务器地址」读取当前地址 */
         @JavascriptInterface
         public String getServer() {
-            return sp.getString(KEY_URL, DEFAULT_URL);
+            return sp.getString(KEY_URL, "");
         }
 
         /** 供网页端「设置 → 服务器地址」保存并重连（支持外网反代 https 地址） */
@@ -931,12 +939,62 @@ public class MainActivity extends Activity {
             String u0 = url.trim();
             while (u0.endsWith("/")) u0 = u0.substring(0, u0.length() - 1);
             final String u = u0;
-            if (u.isEmpty()) return;
+            if (u.isEmpty()) {
+                sp.edit().remove(KEY_URL).apply();
+                runOnUiThread(() -> { hideError(); web.loadUrl(CONNECT_PAGE); });
+                return;
+            }
             sp.edit().putString(KEY_URL, u).apply();
             runOnUiThread(() -> {
                 hideError();
                 web.loadUrl(u);
             });
+        }
+
+        /** 连接页：保存地址并把飞牛账号一次性交给网页登录，密码不落盘 */
+        @JavascriptInterface
+        public void connect(String url, String user, String pass, boolean remember) {
+            if (url == null) return;
+            String u = url.trim();
+            while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+            if (u.isEmpty()) return;
+            sp.edit().putString(KEY_URL, u).apply();
+            if (remember && user != null && !user.isEmpty()) sp.edit().putString(KEY_USER, user).apply();
+            else sp.edit().remove(KEY_USER).apply();
+            pendingUser = user == null ? "" : user.trim();
+            pendingPass = pass == null ? "" : pass;
+            runOnUiThread(() -> {
+                hideError();
+                web.loadUrl(u);
+                checkUpdate(u);
+            });
+        }
+
+        /** 网页启动时取一次账号密码；取完即清空内存，不写进 localStorage */
+        @JavascriptInterface
+        public String takeLoginTicket() {
+            if (pendingUser.isEmpty() || pendingPass.isEmpty()) return "";
+            try {
+                JSONObject o = new JSONObject();
+                o.put("user", pendingUser);
+                o.put("password", pendingPass);
+                return o.toString();
+            } catch (Exception e) {
+                return "";
+            } finally {
+                pendingUser = "";
+                pendingPass = "";
+            }
+        }
+
+        @JavascriptInterface
+        public String savedUser() {
+            return sp.getString(KEY_USER, "");
+        }
+
+        @JavascriptInterface
+        public void openServerSettings() {
+            runOnUiThread(MainActivity.this::showServerDialog);
         }
     }
 
@@ -957,8 +1015,12 @@ public class MainActivity extends Activity {
 
     // ---------- 连接失败兜底 ----------
     private void reloadCurrent() {
-        String u = sp.getString(KEY_URL, DEFAULT_URL);
+        String u = sp.getString(KEY_URL, "");
         hideError();
+        if (u == null || u.isEmpty()) {
+            if (web != null) web.loadUrl(CONNECT_PAGE);
+            return;
+        }
         if (web != null) web.loadUrl(u);
         checkUpdate(u);
     }
@@ -992,8 +1054,8 @@ public class MainActivity extends Activity {
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         input.setSingleLine(true);
-        input.setHint("http://192.168.1.99:8090");
-        input.setText(sp.getString(KEY_URL, DEFAULT_URL));
+        input.setHint("192.168.1.99:8090 或 https://你的域名");
+        input.setText(sp.getString(KEY_URL, ""));
         box.addView(input);
 
         new AlertDialog.Builder(this)
@@ -1002,7 +1064,12 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .setPositiveButton("保存并打开", (d, w) -> {
                     String u = input.getText().toString().trim();
-                    if (u.isEmpty()) u = DEFAULT_URL;
+                    if (u.isEmpty()) {
+                        sp.edit().remove(KEY_URL).apply();
+                        hideError();
+                        web.loadUrl(CONNECT_PAGE);
+                        return;
+                    }
                     if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
                     while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
                     sp.edit().putString(KEY_URL, u).apply();

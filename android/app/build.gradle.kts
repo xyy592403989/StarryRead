@@ -10,10 +10,10 @@ android {
         applicationId = "top.dtswyzy.novelbox"
         minSdk = 21
         targetSdk = 34
-        versionCode = 108
-        versionName = "1.18.2"
-        // 首次安装默认连的服务器地址，可在 gradle.properties 里改 PUBLIC_URL
-        val publicUrl = (project.findProperty("PUBLIC_URL") as String?) ?: "http://192.168.1.99:8090"
+        versionCode = 109
+        versionName = "1.19.0"
+        // 首次安装不再内置服务器地址，由用户在连接页填写
+        val publicUrl = (project.findProperty("PUBLIC_URL") as String?) ?: ""
         buildConfigField("String", "PUBLIC_URL", "\"$publicUrl\"")
     }
 

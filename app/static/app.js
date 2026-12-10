@@ -2839,6 +2839,85 @@ window.shelfAllOn = shelfAllOn;
 
 // ---------- 账号：注册 / 登录 / 我的书库 / 评论 ----------
 const UTOK_KEY = 'user:token';
+const FN_SKIP_KEY = 'novel:guest';
+
+function fnServerName() {
+  try { if (window.UiNative && window.UiNative.getServer) return (window.UiNative.getServer() || '').replace(/^https?:\/\//, ''); } catch (e) { }
+  return location.host;
+}
+
+function fnCloseGate() {
+  const el = document.getElementById('fnGate');
+  if (el) el.remove();
+}
+
+function fnGateError(msg) {
+  const el = document.getElementById('fnErr');
+  if (el) { el.textContent = msg || ''; el.style.display = msg ? 'block' : 'none'; }
+}
+
+function openFnosLogin(prefillUser) {
+  if (document.getElementById('fnGate')) return;
+  const mask = document.createElement('div');
+  mask.id = 'fnGate';
+  mask.className = 'fn-mask';
+  mask.innerHTML = '<div class="fn-card">'
+    + '<div class="fn-logo">番</div>'
+    + '<div class="fn-name">番茄书城</div>'
+    + '<div class="fn-sub">用飞牛账号登录</div>'
+    + '<div class="fn-server"><span>服务器</span><b id="fnSrv">' + esc(fnServerName()) + '</b>'
+    + '<button id="fnSwitch">切换</button></div>'
+    + '<input class="fn-input" id="fnUser" placeholder="飞牛账号 / 用户名" autocomplete="username" value="' + esc(prefillUser || '') + '">'
+    + '<input class="fn-input" id="fnPwd" type="password" placeholder="飞牛密码" autocomplete="current-password">'
+    + '<button class="fn-btn" id="fnGo">登录</button>'
+    + '<div class="fn-err" id="fnErr"></div>'
+    + '<div class="fn-links"><button id="fnLocal">本站账号登录</button><button id="fnSkip">先逛逛</button></div>'
+    + '<div class="fn-note">账号密码只用于向你的飞牛 NAS 校验，不会保存。没有飞牛账号，可用本站账号登录。</div>'
+    + '</div>';
+  document.body.appendChild(mask);
+  const sw = document.getElementById('fnSwitch');
+  if (window.UiNative && window.UiNative.openServerSettings) {
+    sw.onclick = () => { try { window.UiNative.openServerSettings(); } catch (e) { } };
+  } else {
+    sw.style.display = 'none';
+  }
+  document.getElementById('fnGo').onclick = async () => {
+    const u = (document.getElementById('fnUser').value || '').trim();
+    const p = (document.getElementById('fnPwd').value || '');
+    if (!u || !p) return fnGateError('飞牛账号和密码都要填');
+    const btn = document.getElementById('fnGo');
+    btn.disabled = true; btn.textContent = '正在连接飞牛…'; fnGateError('');
+    try {
+      await fnosLoginSubmit(u, p);
+      fnCloseGate();
+      try { localStorage.removeItem(FN_SKIP_KEY); } catch (e) { }
+      toast('飞牛账号登录成功');
+      route();
+    } catch (e) {
+      fnGateError(e.message || '登录失败');
+    } finally {
+      btn.disabled = false; btn.textContent = '登录';
+    }
+  };
+  document.getElementById('fnPwd').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('fnGo').click(); });
+  document.getElementById('fnLocal').onclick = () => { fnCloseGate(); openAuth('login'); };
+  document.getElementById('fnSkip').onclick = () => { try { localStorage.setItem(FN_SKIP_KEY, '1'); } catch (e) { } fnCloseGate(); };
+}
+
+async function fnosLoginSubmit(u, p) {
+  const r = await fetch('/api/fnos/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device': getDevice() },
+    body: JSON.stringify({ username: u, password: p })
+  });
+  let d = {};
+  try { d = await r.json(); } catch (e) { }
+  if (!r.ok) throw new Error(d.detail || (r.status === 401 ? '飞牛账号或密码不对' : '飞牛登录失败'));
+  try { localStorage.setItem(UTOK_KEY, d.token); } catch (e) { }
+  uInfo = null;
+  await loadUser(true);
+  try { shelfCloudPull(true); } catch (e) { }
+  return d;
+}
 function uTok() { try { return localStorage.getItem(UTOK_KEY) || ''; } catch (e) { return ''; } }
 let uInfo = null, uPromise = null;
 const avatarChar = () => ((uInfo && uInfo.user && uInfo.user.nickname) || '番').slice(0, 1);
@@ -2871,6 +2950,7 @@ function openAuth(mode, regRole) {
       + '<button class="set-chip' + (rr === 'reader' ? ' on' : '') + '" data-r="reader">读者注册</button>'
       + '<button class="set-chip' + (rr === 'author' ? ' on' : '') + '" data-r="author">作者注册</button>'
       + '</div>' : '')
+    + (!isReg && site.fnos_login !== '0' ? '<button class="fn-entry" id="auFn">用飞牛 fnOS 账号登录</button>' : '')
     + '<input class="set-in" id="auUser" placeholder="用户名（2-20 位，中文/字母/数字）" autocomplete="username">'
     + '<input class="set-in" id="auNick" placeholder="昵称（注册用，可留空）" style="display:' + (isReg ? '' : 'none') + '">'
     + '<input class="set-in" id="auPwd" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">'
@@ -2883,6 +2963,8 @@ function openAuth(mode, regRole) {
     c.onclick = () => { const r2 = c.getAttribute('data-r'); closeSheet(); openAuth('reg', r2); };
   });
   document.getElementById('auGo').onclick = () => doAuth(tab, rr);
+  const fnEntry = document.getElementById('auFn');
+  if (fnEntry) fnEntry.onclick = () => { closeSheet(); openFnosLogin(); };
 }
 
 async function doAuth(mode, role) {
@@ -3453,6 +3535,7 @@ function renderOfflineShelf() {
 
 window.renderMyBooks = renderMyBooks;
 window.openAuth = openAuth;
+window.openFnosLogin = openFnosLogin;
 window.openUserCenter = openUserCenter;
 window.openBookComments = openBookComments;
 window.openBookForm = openBookForm;
@@ -3481,6 +3564,21 @@ window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
   setInterval(() => { if (localStorage.getItem('novel:nightAuto') === '1') applyTheme(); }, 60000);
   try { site = await api('/api/site'); } catch (e) { }
   if (site.site_name) document.title = site.site_name;
+
+  // APK 连接页传过来的飞牛账号（只在内存里交接一次，不写 localStorage）
+  let fnTicket = null;
+  try {
+    if (window.UiNative && window.UiNative.takeLoginTicket) {
+      const raw = window.UiNative.takeLoginTicket();
+      if (raw) fnTicket = JSON.parse(raw);
+    }
+  } catch (e) { }
+  if (fnTicket && fnTicket.user && fnTicket.password) {
+    try { await fnosLoginSubmit(fnTicket.user, fnTicket.password); }
+    catch (e) { openFnosLogin(fnTicket.user); fnGateError(e.message || '飞牛账号登录失败'); }
+  }
+  if (!uTok() && localStorage.getItem(FN_SKIP_KEY) !== '1' && !document.getElementById('fnGate')) openFnosLogin();
+
   window.addEventListener('hashchange', route);
   await route();
   checkPushNotify();

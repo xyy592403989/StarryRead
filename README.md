@@ -57,7 +57,7 @@ fpk/
 
 ## 四、安卓 APK
 
-`android/` 是一个 WebView 壳：首次启动弹窗填服务器地址（默认 `http://NAS_IP:8090`），之后直接进站点；长按页面可再次修改地址。
+`android/` 是一个 WebView 壳：首次启动进入「连接飞牛」页，自己填局域网 IP 或反代域名（不再内置固定地址）；可以同时填飞牛账号，进站后自动用 fnOS 账号登录。
 
 - GitHub Actions：推送后自动编译，产物在 Actions 的 `novelbox-apk` artifact；打 `v*` tag 会自动发 Release
 - 本地编译：Android Studio 打开 `android/` 目录，或 `cd android && gradle assembleRelease`
@@ -136,3 +136,4 @@ server {
 - 语音配置：本地离线引擎（可选本地模型库中的 piper 模型）或 Edge 在线语音（9 个中文音色）
 - 关于应用：简介与作者信息
 - 设置 → 服务器地址：Android 端可直接改地址并重连（支持外网 https 反代）
+- 登录：支持飞牛 fnOS 账号直接登录（账号密码只用于向你的 NAS 校验，不保存）；也保留本站读者/作者账号

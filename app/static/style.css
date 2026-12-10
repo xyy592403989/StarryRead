@@ -700,3 +700,29 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 .rd-top #rdDlBtn{margin-left:10px;min-width:42px}
 .rd-top #rdSearchBtn{margin-left:2px}
 .rd-top .rd-tb{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+
+/* 飞牛 fnOS 账号登录（手机首屏 / 登录弹层共用） */
+.fn-mask{position:fixed;inset:0;z-index:9999;background:#050506;display:flex;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top) + 18px) 22px calc(env(safe-area-inset-bottom) + 18px);overflow:auto}
+.fn-card{width:100%;max-width:420px;text-align:center;color:#fff}
+.fn-logo{width:118px;height:118px;margin:0 auto 20px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 35% 30%,#ff6b6b 0,#e51d3a 52%,#7d0016 100%);box-shadow:0 12px 40px rgba(229,29,58,.35);
+  font-size:38px;font-weight:800;color:#fff;letter-spacing:1px}
+.fn-name{font-size:28px;font-weight:800;letter-spacing:1px;margin-bottom:6px}
+.fn-sub{font-size:13px;color:#9b9ba5;margin-bottom:26px}
+.fn-server{display:flex;align-items:center;gap:8px;background:#141416;border:1px solid #26262b;border-radius:14px;padding:12px 14px;margin-bottom:14px;text-align:left}
+.fn-server span{font-size:12px;color:#8f8f98;flex:none}
+.fn-server b{font-size:13px;font-weight:500;color:#e8e8ec;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.fn-server button{border:0;background:none;color:#ff5d72;font-size:12px;padding:2px 4px;flex:none}
+.fn-input{display:block;width:100%;box-sizing:border-box;height:52px;margin-bottom:12px;padding:0 18px;border-radius:26px;border:1px solid #2c2c31;
+  background:#1b1b1f;color:#fff;font-size:15px;outline:none}
+.fn-input::placeholder{color:#777782}
+.fn-input:focus{border-color:#e51d3a;box-shadow:0 0 0 3px rgba(229,29,58,.16)}
+.fn-btn{width:100%;height:52px;margin-top:8px;border:0;border-radius:26px;background:#fff;color:#111;font-size:16px;font-weight:700}
+.fn-btn:disabled{opacity:.6}
+.fn-err{display:none;margin-top:12px;color:#ff7b8d;font-size:13px;line-height:1.5;text-align:left;padding:0 8px}
+.fn-links{display:flex;justify-content:center;gap:26px;margin-top:22px}
+.fn-links button{border:0;background:none;color:#b6b6c0;font-size:13px;padding:6px}
+.fn-note{margin-top:18px;color:#686872;font-size:11px;line-height:1.7;padding:0 12px}
+.fn-entry{display:block;width:100%;box-sizing:border-box;margin:0 0 12px;padding:12px 14px;border:1px solid #ffd6dc;background:#fff5f7;
+  color:#d9143a;border-radius:12px;font-size:13px;font-weight:600}
+body.night .fn-entry{background:#2a1519;border-color:#5a202a;color:#ff7085}
