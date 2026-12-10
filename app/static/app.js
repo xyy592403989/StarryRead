@@ -2745,14 +2745,9 @@ function renderSearch(q) {
       return;
     }
     const d = await api('/api/books?q=' + encodeURIComponent(kw) + '&size=30');
-    const online = `<a class="fq-entry" href="https://fanqienovel.com/search?query=${encodeURIComponent(kw)}">
-        <span class="fi">番</span>
-        <div class="meta"><div class="t">番茄小说 · 在线搜「${esc(kw)}」</div>
-        <div class="d">本站没有？直接去番茄官方书库搜索并阅读</div></div>
-        <span class="arrow">›</span></a>`;
-    box.innerHTML = (d.items.length
+    box.innerHTML = d.items.length
       ? `<div class="card list">${d.items.map(rowCard).join('')}</div>`
-      : '<div class="empty">本站还没有这本书，下面可以试试书源</div>') + online;
+      : '<div class="empty">本站书库还没有这本书，正在从书源里找…</div>';
     loadSourceSearch(kw);
   };
   sug.innerHTML = ''; showHot();
@@ -2842,9 +2837,18 @@ async function loadSourceSearch(kw) {
   try {
     const d = await api('/api/source/search?q=' + encodeURIComponent(kw));
     if (!d.items || !d.items.length) {
-      box.innerHTML = (d.errors && d.errors.length)
-        ? '<div class="hint" style="padding:8px 2px">书源暂时没有结果（' + esc(d.errors[0].error || '') + '）</div>'
-        : '<div class="hint" style="padding:8px 2px">书源里也没有找到「' + esc(kw) + '」</div>';
+      const st = d.stats || {};
+      const errs = d.errors || [];
+      const dnsN = errs.filter(e => e.kind === 'dns').length;
+      let tip = '书源里没有找到「' + esc(kw) + '」';
+      if (dnsN && dnsN >= (st.checked || 0)) {
+        tip = '所有书源域名都解析失败（' + dnsN + ' 个），请检查 NAS 容器网络或 DNS';
+      } else if (errs.length && (st.ok || 0) > 0) {
+        tip = '已尝试 ' + st.checked + ' 个书源，其中 ' + errs.length + ' 个请求失败，没有匹配结果';
+      } else if (!errs.length) {
+        tip = '已搜索 ' + (st.ok || 0) + ' 个书源，没有这本书';
+      }
+      box.innerHTML = '<div class="hint" style="padding:8px 2px">' + tip + '</div>';
       return;
     }
     box.innerHTML = '<div class="sug-hd" style="padding:8px 2px">书源结果 · ' + d.items.length + ' 本</div>'
@@ -2865,18 +2869,61 @@ async function loadSourceSearch(kw) {
 async function renderSourceBook(sid, url) {
   headerBack('书源详情');
   view.innerHTML = '<div class="empty">正在读取书源…</div>';
-  const d = await api('/api/source/book?source_id=' + sid + '&url=' + encodeURIComponent(url));
+  let d = null;
+  try {
+    d = await api('/api/source/book?source_id=' + sid + '&url=' + encodeURIComponent(url));
+  } catch (e) {
+    view.innerHTML = `<div class="empty">这个源暂时打不开（${esc(e.message || '')}）<br><br>
+      <button class="btn" id="swFromErr" style="max-width:200px;margin:0 auto">换个书源试试</button></div>`;
+    const b = document.getElementById('swFromErr');
+    if (b) b.onclick = () => pickAlternative(sid, url, '', '');
+    return;
+  }
   view.innerHTML = `<div style="padding:18px 16px 8px;display:flex;gap:14px">
       ${d.cover ? `<img src="${esc(d.cover)}" alt="" style="width:92px;height:122px;object-fit:cover;border-radius:8px;flex:none">` : ''}
       <div style="min-width:0">
         <div style="font-size:22px;font-weight:700;line-height:1.3">${esc(d.name || '未命名')}</div>
         <div style="font-size:13px;color:#888;margin-top:8px">${esc(d.author || '佚名')} · 来源：${esc(d.source_name || '')}</div>
         <div style="font-size:12px;color:#999;margin-top:6px">${(d.chapters || []).length} 章</div>
+        <button class="mini" id="swBtn" style="margin-top:8px">换源</button>
       </div></div>
     <div style="padding:0 16px 12px;font-size:13px;color:#666;line-height:1.8">${esc(d.intro || '')}</div>
     <div class="card list" style="margin:8px 16px 18px">
       ${(d.chapters || []).length ? d.chapters.map((c, i) => `<a class="set-row" style="display:block;text-decoration:none;color:#333" href="#/source-read?sid=${sid}&u=${encodeURIComponent(c.url)}&b=${encodeURIComponent(url)}&i=${i}">${esc(c.title)}</a>`).join('') : '<div class="empty">这个源没有解析到目录</div>'}
     </div>`;
+  const sw = document.getElementById('swBtn');
+  if (sw) sw.onclick = () => pickAlternative(sid, url, d.name || '', d.author || '');
+}
+
+async function pickAlternative(sid, url, name, author) {
+  if (!name) {
+    const v = prompt('要换哪本书？输入书名');
+    if (!v) return;
+    name = v.trim();
+  }
+  toast('正在找其他书源…');
+  try {
+    const d = await api('/api/source/alternatives?name=' + encodeURIComponent(name) + '&author=' + encodeURIComponent(author || '') + '&source_id=' + sid + '&url=' + encodeURIComponent(url || ''));
+    const items = d.items || [];
+    if (!items.length) { toast('没有找到其他书源'); return; }
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:999;display:flex;align-items:flex-end';
+    box.innerHTML = `<div style="background:#fff;width:100%;max-height:70vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px 16px calc(14px + env(safe-area-inset-bottom))">
+      <div style="font-size:15px;font-weight:600;margin-bottom:10px">换个书源（${items.length} 个）</div>
+      ${items.map((x, i) => `<button class="set-row" data-alt="${i}" style="display:block;width:100%;text-align:left;border:0;background:none;padding:10px 0;border-bottom:1px solid #f2f2f4">
+        <div style="font-size:14px;color:#222">${esc(x.name)}</div>
+        <div style="font-size:12px;color:#999;margin-top:2px">${esc(x.author || '佚名')} · ${esc(x.source_name || '')}</div></button>`).join('')}
+      <button class="btn ghost" id="altCancel" style="margin-top:12px">取消</button></div>`;
+    document.body.appendChild(box);
+    box.querySelectorAll('[data-alt]').forEach(b => b.onclick = () => {
+      const x = items[Number(b.getAttribute('data-alt'))];
+      box.remove();
+      location.hash = '#/source-book?sid=' + x.source_id + '&u=' + encodeURIComponent(x.url);
+    });
+    const cancel = box.querySelector('#altCancel');
+    if (cancel) cancel.onclick = () => box.remove();
+    box.onclick = e => { if (e.target === box) box.remove(); };
+  } catch (e) { toast('换源失败：' + e.message); }
 }
 
 function goSourceRead(sid, u, b, i) {
@@ -2891,19 +2938,30 @@ function goSourceRead(sid, u, b, i) {
 async function renderSourceRead(sid, u, b, i) {
   headerBack('书源阅读');
   view.innerHTML = '<div class="empty">正在读取正文…</div>';
-  const d = await api('/api/source/chapter?source_id=' + sid + '&url=' + encodeURIComponent(u) + '&book_url=' + encodeURIComponent(b) + '&index=' + i);
+  let d = null;
+  try {
+    d = await api('/api/source/chapter?source_id=' + sid + '&url=' + encodeURIComponent(u) + '&book_url=' + encodeURIComponent(b) + '&index=' + i);
+  } catch (e) {
+    view.innerHTML = `<div class="empty">这一章没读出来（${esc(e.message || '')}）<br><br>
+      <button class="btn" id="swReadErr" style="max-width:200px;margin:0 auto">换个书源试试</button></div>`;
+    const btn = document.getElementById('swReadErr');
+    if (btn) btn.onclick = () => pickAlternative(sid, b, '', '');
+    return;
+  }
   const paras = (d.content || '').split(/\n+/).filter(x => x.trim());
-  view.innerHTML = `<div style="padding:16px 18px 90px">
+  view.innerHTML = `<div style="padding:16px 18px 110px">
       <div style="font-size:15px;color:#888;margin-bottom:12px">${esc(d.title || '')}</div>
       <div class="source-content" style="font-size:${getFont()}px;line-height:${getLH()};color:#1d1d1f">${paras.map(x => `<p style="margin:0 0 ${getPM()}em">${esc(x)}</p>`).join('') || '<div class="empty">这个源没有解析到正文（可能需登录或规则不支持）</div>'}</div>
     </div>
-    <div style="position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #eee;display:flex;gap:10px;z-index:20">
+    <div style="position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #eee;display:flex;gap:8px;z-index:20">
       <button class="btn ghost" id="srcPrev" style="flex:1" ${d.prev_url ? '' : 'disabled'}>上一章</button>
+      <button class="btn ghost" id="srcSwitch" style="flex:none;padding:0 14px">换源</button>
       <button class="btn" id="srcNext" style="flex:1" ${d.next_url ? '' : 'disabled'}>下一章</button>
     </div>`;
-  const prev = document.getElementById('srcPrev'), next = document.getElementById('srcNext');
+  const prev = document.getElementById('srcPrev'), next = document.getElementById('srcNext'), sw = document.getElementById('srcSwitch');
   if (prev && d.prev_url) prev.onclick = () => goSourceRead(sid, d.prev_url, b, Math.max(0, i - 1));
   if (next && d.next_url) next.onclick = () => goSourceRead(sid, d.next_url, b, i + 1);
+  if (sw) sw.onclick = () => pickAlternative(sid, b, '', '');
 }
 
 async function route() {

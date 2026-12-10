@@ -25,8 +25,21 @@ async function api(path, opt = {}) {
 }
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+// 危险操作的二次密码：本次登录只输一次，之后自动复用（刷新/关闭标签页即失效）
+const PWD_KEY = 'novel:adminpwd';
+function saveAdminPwd(p) { if (p) sessionStorage.setItem(PWD_KEY, p); }
+function clearAdminPwd() { sessionStorage.removeItem(PWD_KEY); }
+function askAdminPwd() {
+  let p = sessionStorage.getItem(PWD_KEY) || '';
+  if (p) return p;
+  p = (window.prompt('请输入后台密码确认（本次登录只输一次）') || '').trim();
+  if (p) saveAdminPwd(p);
+  return p;
+}
+
 function logout() {
   token = '';
+  clearAdminPwd();
   localStorage.removeItem('novel:admin');
   localStorage.removeItem('novel:adminRole');
   $('main').style.display = 'none';
@@ -54,6 +67,7 @@ $('loginBtn').onclick = async () => {
     localStorage.setItem('novel:adminRole', (d.role || 'owner'));
     token = d.token;
     localStorage.setItem('novel:admin', token);
+    if (!uname) saveAdminPwd(pwd);   // 站长登录密码即后台密码，删除时不再重复输入
     boot();
   } catch (e) { $('loginErr').textContent = '登录失败：' + e.message; }
 };
@@ -402,9 +416,10 @@ async function loadBooks() {
       <button class="mini" id="bstGo">批量改状态</button>
       <button class="mini" id="bstPub">批量上架</button>
       <button class="mini" id="bstDown">批量下架</button>
-      <span class="hint">先勾选左侧书名</span>
+      <button class="mini" id="bstDel" style="color:#e23b3b;border-color:#f3c6c6">批量删除</button>
+      <span class="hint" id="bkPickInfo">先勾选左侧书名</span>
     </div><table>
-    <tr><th>选</th><th>封面</th><th>书名</th><th>作者</th><th>分类</th><th>章节</th><th>操作</th></tr>
+    <tr><th><input type="checkbox" id="bkAll" title="全选本页"></th><th>封面</th><th>书名</th><th>作者</th><th>分类</th><th>章节</th><th>操作</th></tr>
     ${d.items.map(b => `<tr>
       <td><input type="checkbox" class="bkck" value="${b.id}"></td>
       <td><img src="${esc(b.cover || '')}" onerror="this.style.visibility='hidden'"></td>
@@ -421,6 +436,21 @@ async function loadBooks() {
     if (b) editBook(b);
   });
   const pick = () => [...document.querySelectorAll('.bkck:checked')].map(x => Number(x.value));
+  const syncPick = () => {
+    const n = pick().length;
+    const info = $('bkPickInfo');
+    if (info) info.textContent = n ? ('已选 ' + n + ' 本') : '先勾选左侧书名';
+    const all = $('bkAll');
+    const total = document.querySelectorAll('.bkck').length;
+    if (all) { all.checked = n > 0 && n === total; all.indeterminate = n > 0 && n < total; }
+  };
+  const allBox = $('bkAll');
+  if (allBox) allBox.onchange = () => {
+    document.querySelectorAll('.bkck').forEach(x => { x.checked = allBox.checked; });
+    syncPick();
+  };
+  document.querySelectorAll('.bkck').forEach(x => x.onchange = syncPick);
+  syncPick();
   const bst = async (body) => {
     try { const r = await api('/api/admin/books/batch-status', json('POST', body)); alert('已处理 ' + r.count + ' 本'); loadBooks(); }
     catch (e) { alert('失败：' + e.message); }
@@ -439,6 +469,23 @@ async function loadBooks() {
     const ids = pick(); if (!ids.length) return alert('先勾选书籍');
     if (!confirm('下架后前台看不到，确定下架 ' + ids.length + ' 本？')) return;
     api('/api/admin/books/batch-public', json('POST', { ids, public: 0 })).then(r => { alert('已下架 ' + r.count + ' 本'); loadBooks(); }).catch(e => alert('失败：' + e.message));
+  };
+  const bdel = $('bstDel');
+  if (bdel) bdel.onclick = async () => {
+    const ids = pick(); if (!ids.length) return alert('先勾选要删除的书');
+    if (!confirm('确定删除选中的 ' + ids.length + ' 本书及其全部章节？删除不可恢复。')) return;
+    const pwd = askAdminPwd();
+    if (!pwd) return;
+    bdel.disabled = true; bdel.textContent = '删除中…';
+    try {
+      const r = await api('/api/admin/books/batch-del', { method: 'POST', headers: { 'X-Admin-Pwd': pwd, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+      saveAdminPwd(pwd);
+      alert('已删除 ' + r.count + ' 本');
+      loadBooks();
+    } catch (e) {
+      if (/密码/.test(e.message || '')) clearAdminPwd();
+      alert('删除失败：' + e.message);
+    } finally { bdel.disabled = false; bdel.textContent = '批量删除'; }
   };
   const bg = $('bcatGo');
   if (bg) bg.onclick = async () => {
@@ -562,12 +609,16 @@ function resetBook() {
 }
 async function delBook(id) {
   if (!confirm('确认删除这本书及其全部章节？删除不可恢复。')) return;
-  const pwd = prompt('危险操作：请再输入一次后台密码确认删除');
+  const pwd = askAdminPwd();
   if (!pwd) return;
   try {
     await api('/api/admin/books/' + id, { method: 'DELETE', headers: { 'X-Admin-Pwd': pwd } });
+    saveAdminPwd(pwd);
     await loadBooks();
-  } catch (e) { alert('删除失败：' + e.message); }
+  } catch (e) {
+    if (/密码/.test(e.message || '')) clearAdminPwd();
+    alert('删除失败：' + e.message);
+  }
 }
 
 $('saveBook').onclick = saveBook;
@@ -901,15 +952,24 @@ async function loadSources() {
     const d = await api('/api/admin/sources');
     const items = d.items || [];
     if (!items.length) { box.innerHTML = '<div class="hint">还没有书源，先导入 JSON。</div>'; return; }
-    box.innerHTML = '<div class="hint" style="margin-bottom:8px">共 ' + items.length + ' 条，已启用 ' + (items.filter(x => x.enabled).length) + ' 条；规则含 JS 的源默认停用。</div>'
+    box.innerHTML = '<div class="hint" style="margin-bottom:8px">共 ' + items.length + ' 条，已启用 ' + (items.filter(x => x.enabled).length) + ' 条；规则含 JS 的源默认停用；连续失败 8 次的源会自动停用。</div>'
+      + '<div style="margin-bottom:8px"><button class="mini" id="srcEnableAll">一键启用全部可解析源</button></div>'
       + items.map(x => `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #eee;flex-wrap:wrap">
           <span style="font-size:13px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.name)}">${esc(x.name)}</span>
           <span class="hint" style="font-size:11px">${x.supported ? '可解析' : '含 JS/暂不支持'}</span>
           <span class="hint" style="font-size:11px">${x.enabled ? '已启用' : '已停用'}</span>
+          ${x.fail_count ? `<span class="hint" style="font-size:11px;color:#e23b3b">连续失败 ${x.fail_count} 次</span>` : ''}
+          ${x.last_error ? `<span class="hint" style="font-size:11px;color:#b26a00;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.last_error)}">${esc(x.last_error)}</span>` : ''}
           <button class="mini" data-src-tog="${x.id}" data-on="${x.enabled ? 0 : 1}">${x.enabled ? '停用' : '启用'}</button>
           <button class="mini" data-src-test="${x.id}">测试</button>
           <button class="mini" data-src-del="${x.id}">删除</button>
         </div>`).join('');
+    const ea = $('srcEnableAll');
+    if (ea) ea.onclick = async () => {
+      if (!confirm('把全部可解析的书源重新启用，并清零失败计数？')) return;
+      try { const r = await api('/api/admin/sources/enable-all', json('POST', { supported_only: 1 })); alert('已启用 ' + r.count + ' 条'); loadSources(); }
+      catch (e) { alert('操作失败：' + e.message); }
+    };
     box.querySelectorAll('[data-src-tog]').forEach(b => b.onclick = async () => {
       try { await api('/api/admin/sources/' + b.dataset.srcTog + '/toggle', json('POST', { enabled: b.dataset.on === '1' })); loadSources(); }
       catch (e) { alert('操作失败：' + e.message); }

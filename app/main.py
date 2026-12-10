@@ -1,4 +1,4 @@
-"""番茄风格小说站 · 单容器后端
+"""清爽风小说站 · 单容器后端
 FastAPI + SQLite，自带后台管理（书籍/章节/分类/图片上传/站点设置）
 """
 import asyncio
@@ -1006,8 +1006,16 @@ def auto_cover(title, author=""):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    try:
+        source_engine.install_dns_fallback()
+    except Exception:
+        pass
     source_engine.init_sources()
     source_engine.seed_if_empty()
+    try:
+        source_engine.refresh_supported()
+    except Exception:
+        pass
     migrate_internal_tts_dirs()
     try: start_backup_thread()
     except Exception: pass
@@ -1108,7 +1116,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.19.19"
+APP_VERSION = "1.20.0"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1234,7 +1242,7 @@ def api_about(request: Request, response: Response):
         "releases": REPO_RELEASES,
         "license": LICENSE_NAME,
         "license_url": REPO_URL + "/blob/main/LICENSE",
-        "desc": "自建小说阅读站：手机端阅读前台（番茄风）+ 单一后台，传书、自动配封面、段评、听书，支持整本离线。",
+        "desc": "自建小说阅读站：手机端阅读前台（清爽风）+ 单一后台，传书、自动配封面、段评、听书，支持整本离线。",
         "recent": rels[:5],
         "all": rels,
     }
@@ -2165,6 +2173,26 @@ def source_chapter(source_id: int, url: str, book_url: str = "", index: int = -1
         raise HTTPException(502, "书源正文失败：" + str(e)[:100])
 
 
+@app.get("/api/source/alternatives")
+def source_alternatives(name: str, author: str = "", source_id: int = 0, url: str = ""):
+    """同一个书名在其他书源里的版本，用于换源。"""
+    name = (name or "").strip()
+    if not name:
+        return {"items": []}
+    try:
+        r = source_engine.search_sources(name, limit=30)
+    except Exception as e:
+        raise HTTPException(500, "换源搜索失败：" + str(e)[:80])
+    out = []
+    for x in r.get("items") or []:
+        if source_id and x.get("source_id") == source_id and x.get("url") == url:
+            continue
+        n = str(x.get("name") or "")
+        if name in n or n in name:
+            out.append(x)
+    return {"items": out[:20]}
+
+
 @app.get("/api/admin/sources")
 def admin_sources(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
@@ -2206,6 +2234,15 @@ def admin_source_delete(sid: int, x_admin_token: str = Header(default="")):
 def admin_source_test(sid: int, q: str = "红楼梦", x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
     return source_engine.search_sources(q, sid=sid, limit=1)
+
+
+@app.post("/api/admin/sources/enable-all")
+def admin_sources_enable_all(body: dict, x_admin_token: str = Header(default="")):
+    """被自动降权的死源可一键重新启用，只挑可解析的源。"""
+    require_admin(x_admin_token, "owner")
+    only_supported = 1 if int(body.get("supported_only", 1)) else 0
+    n = source_engine.enable_all(only_supported=bool(only_supported))
+    return {"ok": True, "count": n}
 
 
 @app.get("/api/admin/books/{book_id}/chapters")
@@ -4125,6 +4162,24 @@ def admin_batch_public(body: dict, request: Request, x_admin_token: str = Header
         c.executemany("UPDATE books SET public=? WHERE id=?", [(pub, i) for i in ids])
     _CACHE.clear()
     audit(request, "批量上下架", "%d 本 → public=%d" % (len(ids), pub))
+    return {"ok": True, "count": len(ids)}
+
+
+@app.post("/api/admin/books/batch-del")
+def admin_books_batch_del(body: dict, request: Request, x_admin_token: str = Header(default=""),
+                          x_admin_pwd: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    # 危险操作：一次密码确认即可批量删除，不再逐本重复验证
+    if not verify_admin_password(x_admin_pwd or ""):
+        raise HTTPException(403, "请再次输入后台密码确认删除")
+    ids = [int(x) for x in (body.get("ids") or [])][:500]
+    if not ids:
+        raise HTTPException(400, "没选书")
+    with db() as c:
+        c.executemany("DELETE FROM chapters WHERE book_id=?", [(i,) for i in ids])
+        c.executemany("DELETE FROM books WHERE id=?", [(i,) for i in ids])
+    _CACHE.clear()
+    audit(request, "批量删除书籍", str(len(ids)))
     return {"ok": True, "count": len(ids)}
 
 
