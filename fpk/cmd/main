@@ -3,6 +3,7 @@
 PIDFILE="${TRIM_PKGVAR}/app.pid"
 LOGFILE="${TRIM_PKGVAR}/app.log"
 PORT="${TRIM_SERVICE_PORT:-8090}"
+if [ -d /var/apps/python312/target/bin ]; then export PATH="/var/apps/python312/target/bin:$PATH"; fi
 
 start_app() {
   if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
@@ -29,10 +30,17 @@ start_app() {
 
 stop_app() {
   if [ -f "$PIDFILE" ]; then
-    kill "$(cat "$PIDFILE")" 2>/dev/null
+    pid="$(head -n 1 "$PIDFILE" | tr -d '[:space:]')"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null
+      n=0
+      while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 1; n=$((n+1)); done
+      kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+    fi
     rm -f "$PIDFILE"
   fi
-  pkill -f "uvicorn main:app" 2>/dev/null
+  # 仅在进程内没有 pid 文件时，按「本应用端口」精确兜底，避免误杀同机其他 uvicorn 应用
+  pkill -f "uvicorn main:app --host 0.0.0.0 --port ${PORT}" 2>/dev/null
   exit 0
 }
 

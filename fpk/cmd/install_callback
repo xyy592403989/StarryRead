@@ -1,6 +1,7 @@
 #!/bin/bash
 # 安装/升级后：依赖装进应用数据目录；失败原因写入 TRIM_TEMP_LOGFILE 供应用中心展示
 LOG="${TRIM_PKGVAR}/install.log"
+if [ -d /var/apps/python312/target/bin ]; then export PATH="/var/apps/python312/target/bin:$PATH"; fi
 mkdir -p "${TRIM_PKGVAR}/lib" "${TRIM_PKGVAR}/data"
 
 {
