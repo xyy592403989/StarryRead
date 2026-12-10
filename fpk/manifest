@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.16.3
+version=1.16.4
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -14,6 +14,6 @@ desktop_uidir=ui
 desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
-disable_authorization_path=true
+disable_authorization_path=false
 ctl_stop=true
-changelog=1.16.3：飞牛安装包按平台拆分，分别提供 x86 与 arm 两个 FPK，文件名和 manifest 平台标识均明确；保留离线依赖安装与启动等待修复。
+changelog=1.16.4：修复飞牛桌面点击图标在 VPN/远程访问下提示「拒绝了我们的连接请求」——入口改为用系统浏览器打开；恢复应用设置中的授权目录，扫描导入 NAS 文件夹可重新添加授权。
