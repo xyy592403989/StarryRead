@@ -13,3 +13,6 @@ fpk/*.fpk
 .DS_Store
 fpk/app/
 scripts/fnpack
+packaging/certs/
+*.key
+*.crt
