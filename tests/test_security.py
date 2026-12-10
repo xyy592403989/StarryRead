@@ -183,3 +183,12 @@ def test_admin_delete_user_cascades():
     with sqlite3.connect(main.DB_PATH) as c:
         assert c.execute("SELECT COUNT(*) FROM users WHERE id=?", (uid,)).fetchone()[0] == 0
         assert c.execute("SELECT COUNT(*) FROM notices WHERE user_id=?", (uid,)).fetchone()[0] == 0
+
+
+def test_trust_proxy_reads_forwarded_for(monkeypatch):
+    from starlette.requests import Request
+    req = Request({"type": "http", "headers": [(b"x-forwarded-for", b"1.2.3.4, 10.0.0.1")], "client": ("192.168.1.99", 1234)})
+    monkeypatch.setattr(main, "TRUST_PROXY", True)
+    assert main.client_ip(req) == "1.2.3.4"
+    monkeypatch.setattr(main, "TRUST_PROXY", False)
+    assert main.client_ip(req) == "192.168.1.99"

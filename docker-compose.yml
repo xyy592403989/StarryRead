@@ -10,5 +10,6 @@ services:
       ADMIN_PASSWORD: "tomato123"      # 改这里就是后台密码
       DATA_DIR: "/data"
       TZ: "Asia/Shanghai"
+      TRUST_PROXY: "1"          # 经 Fonu/Nginx 反代时读取 X-Forwarded-For；直连 8090 可改回 0
     volumes:
       - ./data:/data

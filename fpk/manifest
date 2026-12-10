@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.14
+version=1.19.15
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.13：LICENSE 版权署名从公司名改为“拯救不开心”，页面协议入口同步；仓库和页面不再包含公司名称。
+changelog=1.19.15：后台用户支持删除；FPK/Docker 默认信任 Fonu 反代传来的 X-Forwarded-For，后台可显示真实 IP。
