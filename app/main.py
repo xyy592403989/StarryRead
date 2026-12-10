@@ -28,7 +28,6 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from migrations import SCHEMA_VERSION, apply_migrations
-from fnos_auth import FnosAuthError, derive_base, login as fnos_login_impl
 from discover import start_responder as start_discovery_responder
 from typing import Optional
 
@@ -2752,62 +2751,6 @@ def user_login(body: RegIn):
                      "public": r["public"], "role": (r["role"] or "reader")}}
 
 
-class FnosLoginIn(BaseModel):
-    base: str = ""
-    username: str = ""
-    password: str = ""
-
-
-@app.post("/api/fnos/login")
-def fnos_login(body: FnosLoginIn, request: Request):
-    """用飞牛 fnOS 账号登录：校验通过后映射成本站账号，签发本站 token。"""
-    if (settings_dict().get("fnos_login") or "1") != "1":
-        raise HTTPException(403, "站长已关闭飞牛账号登录")
-    ip = client_ip(request)[:40]
-    with db() as c:
-        fails = c.execute("SELECT COUNT(*) FROM login_fail WHERE ip=? AND ts>?",
-                          (ip, time.time() - 600)).fetchone()[0]
-    if fails >= 8:
-        raise HTTPException(429, "尝试太频繁，请 10 分钟后再试")
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    scheme = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
-    try:
-        base = derive_base(host, scheme, body.base)
-        info = fnos_login_impl(base, (body.username or "").strip(), body.password or "")
-    except FnosAuthError as e:
-        with db() as c:
-            c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (ip, time.time()))
-            c.execute("DELETE FROM login_fail WHERE ts<?", (time.time() - 86400 * 7,))
-        raise HTTPException(e.status, e.message)
-    uid = info["uid"]
-    uname = f"fn_{uid}"[:20]
-    nick = (body.username or "").strip()[:20] or f"飞牛用户{uid}"
-    is_admin = bool(info["admin"])
-    role = "admin" if is_admin else "reader"
-    with db() as c:
-        r = c.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
-        if r:
-            if not r["enabled"]:
-                raise HTTPException(403, "账号已被停用")
-            c.execute("UPDATE users SET last_login=? WHERE id=?", (now(), r["id"]))
-            # 飞牛管理员自动获得站长权限；普通飞牛用户保持原角色
-            uid2, token_ver = r["id"], int(r["token_ver"] or 1)
-            role2 = "admin" if is_admin else (r["role"] or "reader")
-            if is_admin and r["role"] != "admin":
-                c.execute("UPDATE users SET role='admin' WHERE id=?", (r["id"],))
-            nick2 = r["nickname"] or nick
-        else:
-            pwd = "!" + uuid.uuid4().hex  # 本站密码不可用，只能走飞牛登录
-            cur = c.execute("INSERT INTO users(username,pwd,nickname,created_at,last_login,enabled,public,token_ver,role) "
-                            "VALUES(?,?,?,?,?,1,0,1,?)", (uname, hash_pwd(uname, pwd), nick, now(), now(), role))
-            uid2, token_ver, role2, nick2 = cur.lastrowid, 1, role, nick
-        c.execute("DELETE FROM login_fail WHERE ip=?", (ip,))
-    return {"ok": True, "token": user_token(uid2, ver=token_ver),
-            "admin": 1 if is_admin else 0,
-            "admin_token": admin_token() if is_admin else "",
-            "user": {"id": uid2, "username": uname, "nickname": nick2, "public": 0, "role": role2}}
-
-
 @app.get("/api/user/me")
 def user_me(x_user_token: str = Header(default="")):
     u = cur_user(x_user_token)
@@ -3338,6 +3281,9 @@ def cover_thumb(u: str = "", w: int = 300, fmt: str = "jpg"):
                 raise HTTPException(400, "cover URL not allowed")
             req = urllib.request.Request(src, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=8) as r:
+                # 跟随跳转后再校验一次，防止公网 302 到内网
+                if not safe_remote_cover_url(r.geturl()):
+                    raise HTTPException(400, "cover redirect not allowed")
                 data = r.read(6 * 1024 * 1024)
     except Exception:
         raise HTTPException(404, "cover fetch failed")

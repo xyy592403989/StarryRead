@@ -54,12 +54,19 @@ const $ = id => document.getElementById(id);
 function isLocalHost(host){
   return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /^\d+(?:\.\d+){3}$/.test(host);
 }
+function looksFnos(v){
+  return /(^|\.)(fnos\.net|5ddd\.com)(:|\/|$)/i.test((v || '').trim());
+}
 function candidateBases(v){
   v = (v || '').trim().replace(/\/+$/,'');
   if (/^https:\/\//i.test(v)) return [v];
   if (/^http:\/\//i.test(v)) return [v];
   const host = v.split('/')[0].split(':')[0];
-  if (isLocalHost(host)) return ['http://' + v];
+  if (isLocalHost(host)) {
+    // 局域网只填 IP 时默认走书城的 8090，避免误连到 NAS 80 端口
+    if (!/^[^:]+:\d+/.test(v)) v += ':8090';
+    return ['http://' + v];
+  }
   // 反向代理域名先试 https，再试 http；不用用户自己判断
   return ['https://' + v, 'http://' + v];
 }
@@ -138,6 +145,7 @@ if ($('scan')) $('scan').addEventListener('click', () => {
 $('go').addEventListener('click', async () => {
   const host = ($('server').value || '').trim();
   if (!host) return showErr('请填写服务器地址');
+  if (looksFnos(host)) return showErr('这是飞牛 FN 地址，打开的是 NAS 主界面，不是星空书城。请填局域网 IP:8090，或反向代理域名。');
   const btn = $('go');
   btn.disabled = true; btn.textContent = '连接中…';
   const base = await resolveBase(host);
