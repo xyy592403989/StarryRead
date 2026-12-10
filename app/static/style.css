@@ -229,7 +229,7 @@ button{font-family:inherit;border:0;background:none;color:inherit;padding:0}
 .reader2{padding:calc(58px + env(safe-area-inset-top)) 0 152px}
 body.reading .tabbar{display:none}
 body.reading{padding-bottom:0}
-.rd-top{position:fixed;top:0;left:0;right:0;max-width:640px;margin:0 auto;z-index:34;display:flex;align-items:center;gap:4px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;background:var(--bg)}
+.rd-top{position:fixed;top:0;left:0;right:0;max-width:640px;margin:0 auto;z-index:34;display:flex;align-items:center;gap:6px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;background:var(--bg)}
 .rd-tb{height:38px;min-width:38px;padding:0 8px;border:0;background:none;color:var(--text,#222);font-size:15px;display:flex;align-items:center;justify-content:center;border-radius:10px}
 .rd-tb:active{background:rgba(0,0,0,.06)}
 .rd-tb[aria-label="返回"]{font-size:24px;font-weight:300;padding:0 2px}
@@ -696,5 +696,7 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 .rd-ad-mute:active{opacity:.7}
 
 /* 阅读页左上返回：加大点击区，避免挤到旁边的加入书架 */
-.rd-top .rd-tb[aria-label="返回"]{flex:none;min-width:50px;height:44px;padding:0 10px;margin-left:-6px;position:relative;z-index:2;font-size:26px}
+.rd-top .rd-tb[aria-label="返回"]{flex:none;min-width:56px;height:48px;padding:0 8px 0 12px;margin-left:-10px;margin-right:4px;position:relative;z-index:3;font-size:30px;border-radius:14px}
+.rd-top #rdDlBtn{margin-left:10px;min-width:42px}
+.rd-top #rdSearchBtn{margin-left:2px}
 .rd-top .rd-tb{touch-action:manipulation;-webkit-tap-highlight-color:transparent}

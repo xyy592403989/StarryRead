@@ -1892,8 +1892,6 @@ function rdBind() {
   if (searchBtn) searchBtn.onclick = () => { if (OFFLINE) return toast('离线模式不能搜索正文'); openBookSearch(rd.book.id); };
   const moreBtn = document.getElementById('rdMoreBtn');
   if (moreBtn) moreBtn.onclick = () => openBookMore();
-  const findBtn = document.getElementById('rdFindBtn');
-  if (findBtn) findBtn.onclick = () => openFindSheet();
   syncReaderShelf();
   const fromHere = document.getElementById('rdFromHere');
   if (fromHere) fromHere.onclick = listenFromHere;
@@ -2149,14 +2147,11 @@ async function renderRead(cid) {
   view.innerHTML = `
     <div class="reader2">
       <div class="rd-top" id="rdTop">
-        <button class="rd-tb" onclick="rdBack()" aria-label="返回">‹</button>
+        <button class="rd-tb rd-back" onclick="rdBack()" aria-label="返回">‹</button>
         <button class="rd-tb rd-shelf" id="rdShelfBtn">加入书架</button>
         <button class="rd-tb" id="rdDlBtn" aria-label="下载">⤓</button>
-        <button class="rd-tb" id="rdSearchBtn" aria-label="全书搜索">🔍</button>
-        <button class="rd-tb rd-fs" id="rdFsDown" aria-label="字号减">A-</button>
-        <button class="rd-tb rd-fs" id="rdFsUp" aria-label="字号加">A+</button>
         <span class="rd-sp"></span>
-        <button class="rd-tb" id="rdFindBtn" aria-label="章内查找">🔍</button>
+        <button class="rd-tb" id="rdSearchBtn" aria-label="全书搜索">🔍</button>
         <button class="rd-tb" id="rdMoreBtn" aria-label="更多">⋮</button>
       </div>
       <h2 id="rdTitleBtn" class="rd-title" title="点击跳转">${esc(hantOn() ? toHant(ch.title) : ch.title)}<span class="rd-jump-ic">↕</span></h2>
