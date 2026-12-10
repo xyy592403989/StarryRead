@@ -11,6 +11,7 @@ import json
 import socket
 import math
 import random
+import secrets
 import os
 import re
 import shutil
@@ -95,7 +96,24 @@ def token_valid(tok):
             return True
     return False
 
-USER_SECRET = b"novel-site-user-v2"
+def _load_secret(name: str, env_name: str, fallback: bytes) -> bytes:
+    """用户/子管理员 token 密钥：优先环境变量，否则落盘随机生成，源码里不再固定。"""
+    env_value = (os.environ.get(env_name) or "").strip()
+    if env_value:
+        return env_value.encode("utf-8")
+    path = DATA_DIR / ("." + name)
+    try:
+        if path.exists():
+            return path.read_bytes()
+        value = secrets.token_bytes(32)
+        path.write_bytes(value)
+        os.chmod(path, 0o600)
+        return value
+    except OSError:
+        return fallback
+
+
+USER_SECRET = _load_secret("user_secret", "USER_SECRET", b"novel-site-user-v2")
 
 
 def hash_pwd(username, pwd):
@@ -546,7 +564,7 @@ def init_db():
         apply_migrations(c)
 
 
-OWNER_SECRET = b"novel-site-sub-admin"
+OWNER_SECRET = _load_secret("owner_secret", "OWNER_SECRET", b"novel-site-sub-admin")
 
 
 def sub_admin_by_token(tok):
