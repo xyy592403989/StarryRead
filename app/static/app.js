@@ -1235,6 +1235,13 @@ async function renderBook(id) {
 // ---------- 阅读：左右翻页 + 听书 ----------
 let rd = { page: 0, pages: 1, sent: [], prev: 0, next: 0, paras: [], bookId: 0 };
 var rdNavLock = false, rdRenderSeq = 0;
+let rdBackLock = false;
+function rdBack() {
+  if (rdBackLock) return;
+  rdBackLock = true;
+  setTimeout(() => { rdBackLock = false; }, 700);
+  try { history.back(); } catch (e) { }
+}
 let rdNotes = {};
 let rdClock = null;
 let rdPendingLast = false;
@@ -1886,6 +1893,8 @@ function rdBind() {
     const w = wrap.clientWidth || r.width;
     const h = wrap.clientHeight || r.height;
     const x = clientX - r.left, y = clientY - r.top;
+    // 顶部一条区域只唤出/收起顶栏，避免想点返回时误翻上一页
+    if (y < h * 0.12) { toggleFloat(); return; }
     // 只有正文区域的正中间才唤出/收起底栏菜单；左右两侧一律翻页
     if (x > w * 0.28 && x < w * 0.72 && y > h * 0.16 && y < h * 0.84) { toggleFloat(); return; }
     if (x <= w * 0.28) rdTurn(-1);
@@ -2110,7 +2119,7 @@ async function renderRead(cid) {
   view.innerHTML = `
     <div class="reader2">
       <div class="rd-top" id="rdTop">
-        <button class="rd-tb" onclick="history.back()" aria-label="返回">‹</button>
+        <button class="rd-tb" onclick="rdBack()" aria-label="返回">‹</button>
         <button class="rd-tb rd-shelf" id="rdShelfBtn">加入书架</button>
         <button class="rd-tb" id="rdDlBtn" aria-label="下载">⤓</button>
         <button class="rd-tb" id="rdSearchBtn" aria-label="全书搜索">🔍</button>

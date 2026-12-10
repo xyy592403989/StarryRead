@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.16.7
+version=1.16.8
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.16.7：视频广告改为有声自动播放，右上角新增静音开关（静音/取消静音）；前翻、后翻都会按次数触发广告；书籍定时上架下拉扩展到 1900–2099 年、1–12 月、1–31 日、0–24 时、0–60 分。
+changelog=1.16.8：阅读页左上角返回按钮加大点击区并防连点；顶部区域点击只唤出顶栏，不再误翻上一页。
