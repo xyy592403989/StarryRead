@@ -6,7 +6,9 @@ import hashlib
 import hmac
 import html as html_lib
 import io
+import ipaddress
 import json
+import socket
 import math
 import random
 import os
@@ -940,6 +942,9 @@ def health():
 @app.get("/api/site")
 def site_info():
     d = settings_dict()
+    # 后台密码、TTS 本地 token/地址绝不能出现在公开接口里
+    for k in ("admin_password", "tts_local_token", "tts_local_url"):
+        d.pop(k, None)
     d["need_pwd_change"] = "1" if admin_password() == "admin" else "0"
     d.setdefault("user_reg", "1")
     return d
@@ -3285,6 +3290,21 @@ COVER_CACHE = UPLOAD_DIR / "_covercache"
 COVER_CACHE.mkdir(exist_ok=True)
 
 
+def safe_remote_cover_url(src: str) -> bool:
+    """公开封面代理只允许 http(s) 公网地址，阻止拿 NAS 当 SSRF 跳板。"""
+    try:
+        p = urllib.parse.urlsplit(src)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            return False
+        host = p.hostname
+        if host.lower() in ("localhost", "127.0.0.1", "::1"):
+            return False
+        ip = ipaddress.ip_address(host) if re.match(r"^[0-9.]+$", host) else ipaddress.ip_address(socket.gethostbyname(host))
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+    except Exception:
+        return False
+
+
 @app.get("/api/cover")
 def cover_thumb(u: str = "", w: int = 300, fmt: str = "jpg"):
     """封面缩略图/同源代理：省流量，也让前端 canvas 生成分享海报不被跨域污染。
@@ -3301,14 +3321,18 @@ def cover_thumb(u: str = "", w: int = 300, fmt: str = "jpg"):
         return FileResponse(fp, media_type=media, headers={"Cache-Control": "public, max-age=2592000"})
     data = None
     try:
-        if src.startswith("/"):
-            local = UPLOAD_DIR / src.lstrip("/").replace("uploads/", "", 1)
-            if local.exists():
+        if src.startswith("/uploads/"):
+            # 只允许 uploads 下的文件名，禁止 ../ 读库/读配置
+            name = Path(src).name
+            local = UPLOAD_DIR / name
+            if name and local.is_file():
                 data = local.read_bytes()
         else:
+            if not safe_remote_cover_url(src):
+                raise HTTPException(400, "cover URL not allowed")
             req = urllib.request.Request(src, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=8) as r:
-                data = r.read()
+                data = r.read(6 * 1024 * 1024)
     except Exception:
         raise HTTPException(404, "cover fetch failed")
     if not data:
