@@ -9,7 +9,6 @@
 3. 没有 fnpack 时，按 FPK 目录规范打一个 tar.gz（同名 .fpk），用于结构自检与手动安装尝试
 """
 import os
-import os
 import shutil
 import sys
 import subprocess
@@ -79,7 +78,7 @@ def build_with_fnpack():
     print(f"[2/3] 使用 fnpack 打包：{fnpack}")
     sign_dir = Path(os.environ.get("FNOS_SIGN_DIR", str(Path.home() / ".fnos-sign")))
     key = Path(os.environ.get("FNOS_SIGN_KEY", str(sign_dir / "developer.key")))
-    crt = Path(os.environ.get("FNOS_SIGN_CRT", str(sign_dir / "developer.crt"))
+    crt = Path(os.environ.get("FNOS_SIGN_CRT", str(sign_dir / "developer.crt")))
     if key.is_file() and crt.is_file():
         print("[2/3] 检测到开发者证书，生成签名包")
         cmd = [fnpack, "build", "--key", str(key), "--cert", str(crt), "--directory", str(FPK)]
