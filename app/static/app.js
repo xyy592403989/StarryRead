@@ -1743,9 +1743,12 @@ function rdShowAd(ad, cfg) {
         }
         const left = Math.max(0, Math.ceil(waitSec - watched));
         if (watched >= waitSec) {
-          skip.disabled = false; skip.textContent = '关闭继续';
+          skip.disabled = false; skip.textContent = '关闭广告';
           clearInterval(timer);
-          if (!ending) { ending = true; setTimeout(finish, 350); }
+          if (!ending) {
+            ending = true;
+            try { v.loop = false; v.pause(); } catch (e) { }
+          }
         } else {
           skip.textContent = '剩余 ' + left + ' 秒';
         }
@@ -1761,6 +1764,21 @@ function rdShowAd(ad, cfg) {
     }
   });
 }
+function rdAdDone(cfg) {
+  const s = rdAdSt();
+  s.watches = Number(s.watches || 0) + 1;
+  const need = Math.max(1, Number(cfg.free_after) || 3);
+  if (s.watches >= need) {
+    s.freeUntil = Date.now() + Math.max(1, Number(cfg.free_minutes) || 30) * 60000;
+    s.watches = 0;
+    rdAdSt(s);
+    toast('已免广告 ' + (cfg.free_minutes || 30) + ' 分钟');
+  } else {
+    rdAdSt(s);
+    toast('已看完 ' + s.watches + '/' + need + ' 个视频，再看 ' + (need - s.watches) + ' 个可免 ' + (cfg.free_minutes || 30) + ' 分钟广告');
+  }
+  try { initReaderAdEntry(); } catch (e) { }
+}
 function rdAdBeforeTurn(done) {
   const cfg = rdAdCfg;
   if (!cfg || !cfg.enabled || !(cfg.items || []).length) return done();
@@ -1774,15 +1792,7 @@ function rdAdBeforeTurn(done) {
   rdAdSt(st);
   rdAdBusy = true;
   rdShowAd(ad, cfg).then(() => {
-    const s2 = rdAdSt();
-    s2.watches = Number(s2.watches || 0) + 1;
-    if (s2.watches >= cfg.free_after) {
-      s2.freeUntil = Date.now() + cfg.free_minutes * 60000;
-      s2.watches = 0;
-      toast('已免广告 ' + cfg.free_minutes + ' 分钟');
-      try { initReaderAdEntry(); } catch (e) { }
-    }
-    rdAdSt(s2);
+    rdAdDone(cfg);
   }).finally(() => { rdAdBusy = false; done(); });
 }
 
@@ -1790,22 +1800,31 @@ function initReaderAdEntry() {
   const btn = document.getElementById('rdAdFree');
   if (!btn) return;
   rdAdLoad().then(cfg => {
-    if (!cfg.enabled || !(cfg.items || []).length) { btn.style.display = 'none'; return; }
+    if (!cfg.enabled) { btn.style.display = 'none'; return; }
+    const items = cfg.items || [];
     const st = rdAdSt(), left = Math.ceil((Number(st.freeUntil || 0) - Date.now()) / 60000);
+    const need = Math.max(1, Number(cfg.free_after) || 3);
     btn.style.display = 'block';
-    btn.textContent = left > 0 ? ('广告已免 ' + left + ' 分钟 ›') : ('看视频免' + cfg.free_minutes + '分钟广告 ›');
+    const watched = Number(st.watches || 0);
+    btn.textContent = left > 0 ? ('广告已免 ' + left + ' 分钟 ›')
+      : (items.length ? ('看视频免' + (cfg.free_minutes || 30) + '分钟广告' + (watched ? '（' + watched + '/' + need + '）' : '') + ' ›')
+        : ('免广告' + (cfg.free_minutes || 30) + '分钟 ›'));
     btn.onclick = async () => {
       if (rdAdBusy) return;
-      rdAdBusy = true;
-      try {
-        const ad = (cfg.items || []).find(x => rdAdIsVideo(x)) || cfg.items[0];
-        await rdShowAd(ad, cfg);
+      if (!items.length) {
         const s = rdAdSt();
-        s.freeUntil = Date.now() + cfg.free_minutes * 60000;
+        s.freeUntil = Date.now() + (Number(cfg.free_minutes) || 30) * 60000;
         s.watches = 0;
         rdAdSt(s);
-        toast('已免广告 ' + cfg.free_minutes + ' 分钟');
+        toast('当前没有广告素材，已为你免广告 ' + (cfg.free_minutes || 30) + ' 分钟');
         initReaderAdEntry();
+        return;
+      }
+      rdAdBusy = true;
+      try {
+        const ad = items.find(x => rdAdIsVideo(x)) || items[0];
+        await rdShowAd(ad, cfg);
+        rdAdDone(cfg);
       } finally { rdAdBusy = false; }
     };
   });
