@@ -78,7 +78,6 @@ StarryRead/
 ├── android/               # 安卓 WebView 工程
 ├── scripts/
 │   └── build_fpk.py
-├── app/apk/               # 可选本地兜底 APK；默认从 GitHub Release 下载最新版
 └── .github/workflows/build.yml
 ```
 
