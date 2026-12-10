@@ -228,7 +228,6 @@ public class MainActivity extends Activity {
                 if (!notes.isEmpty()) msg.append(notes).append("\n\n");
                 msg.append("当前版本 ").append(BuildConfigVersion()).append(" → 新版本 ").append(ver);
                 if (apkSize > 0) msg.append("（").append(apkSize / 1024).append(" KB）");
-                msg.append("\n点「立即更新」在应用内直接下载安装，不用自己找安装包。");
                 if (force) msg.append("\n本次为强制更新。");
                 runOnUiThread(() -> {
                     AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)

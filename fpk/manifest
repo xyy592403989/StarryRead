@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.7.7
+version=1.7.8
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.7.7：后台「项目地址/版本」只在关于页显示；修复后台鼠标滚轮不能滚动；阅读页下拉改为移动到阈值即加/取消书签并同步到服务端；下拉刷新仅限书城首页；外观面板新增行距/段距；段评气泡加大并标热；分页结果本地缓存，换章更快。
+changelog=1.7.8：更新弹窗精简，只保留版本说明、当前版本→新版本与安装包大小，去掉多余提示。
