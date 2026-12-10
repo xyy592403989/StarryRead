@@ -3136,7 +3136,6 @@ function openFnosLogin(prefillUser) {
       + '<b>' + esc(x.name || '星空书城') + '</b><span>' + esc((x.host || '') + ':' + (x.port || 8090)) + '</span></button>').join('');
     found.querySelectorAll('[data-dh]').forEach(b => b.onclick = () => {
       if (srv) srv.value = b.getAttribute('data-dh') + ':' + b.getAttribute('data-dp');
-      fnGateInfo('已填入服务器地址，点“切换”连接');
     });
   };
   if (disc) disc.onclick = () => {

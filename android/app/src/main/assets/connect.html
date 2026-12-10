@@ -65,7 +65,6 @@ function splitServer(v){
   return (https ? 'https://' : 'http://') + v;
 }
 function showErr(msg){ const e=$('err'); e.style.color='#ff7b8d'; e.textContent=msg||''; e.style.display=msg?'block':'none'; }
-function showOk(msg){ const e=$('err'); e.style.color='#7bd88f'; e.textContent=msg||''; e.style.display=msg?'block':'none'; }
 (function init(){
   try{
     const s = (window.UiNative && UiNative.getServer) ? UiNative.getServer() : '';
@@ -92,7 +91,6 @@ window.__onDiscovery = list => {
   box.innerHTML=list.map(x => '<button data-h="'+String(x.host||'').replace(/"/g,'')+'" data-p="'+String(x.port||8090)+'"><b>'+String(x.name||'星空书城').replace(/</g,'&lt;')+'</b><span>'+String(x.host||'')+':'+String(x.port||8090)+'</span></button>').join('');
   box.querySelectorAll('button[data-h]').forEach(b => b.onclick = () => {
     $('server').value = b.getAttribute('data-h') + ':' + b.getAttribute('data-p');
-    showOk('已填入服务器地址，点“连接并登录”继续');
   });
 };
 $('scan').addEventListener('click', () => {
