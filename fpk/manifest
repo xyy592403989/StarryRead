@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.8.1
+version=1.8.2
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.8.1：修复夜间模式阅读页左右两侧的色块，阅读区与页面同色；后台登录限流按真实来源 IP 计算；听书唤醒锁延长到 2 小时；设置里新增「阅读手势说明」入口。
+changelog=1.8.2：夜间状态字与翻章按钮提亮、页码电量统一靠右；书架自动同步完结/章节数；段评回复默认折叠；跳转拖动松手才翻页；同名书导入可整本覆盖；恢复备份提示重启；首次手势提示改底部小条 3 秒消失；冷启动去白闪。

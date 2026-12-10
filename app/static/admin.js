@@ -71,10 +71,13 @@ function bindTools() {
     [...files.files].forEach(f => fd.append('files', f));
     $('tlMsg').textContent = '上传导入中…';
     try {
-      const r = await fetch('/api/admin/import/upload', { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd }).then(x => x.json());
+      const ow = $('tlOver') && $('tlOver').checked ? '?overwrite=1' : '';
+      const r = await fetch('/api/admin/import/upload' + ow, { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd }).then(x => x.json());
       const ok = (r.items || []).filter(x => x.ok);
+      const skipped = (r.items || []).filter(x => !x.ok);
       $('tlMsg').innerHTML = '成功导入 ' + ok.length + ' 本：' + ok.map(x => esc(x.title) + '(' + x.chapters + '章)').join('、')
-        + ((r.items || []).length - ok.length ? '<br>跳过：' + (r.items || []).filter(x => !x.ok).map(x => esc(x.title || '') + ' ' + esc(x.reason || '')).join('；') : '');
+        + (skipped.length ? '<br>跳过：' + skipped.map(x => esc(x.title || x.file || '') + ' ' + esc(x.reason || '')).join('；')
+          + (skipped.some(x => x.dup) ? '<br><b>其中同名书已勾选「同名覆盖」可整本替换</b>' : '') : '');
       files.value = '';
     } catch (e) { $('tlMsg').textContent = '导入失败：' + (e.message || ''); }
   };
@@ -98,7 +101,7 @@ function bindTools() {
     $('tlRestoreMsg').textContent = '恢复中…';
     try {
       const r = await fetch('/api/admin/restore', { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd }).then(x => x.json());
-      $('tlRestoreMsg').textContent = r.ok ? '已恢复，请刷新页面' : ('失败：' + (r.detail || ''));
+      $('tlRestoreMsg').textContent = r.ok ? '已恢复：请刷新页面；若数据仍是旧的，重启番茄书城应用后再看' : ('失败：' + (r.detail || ''));
     } catch (e) { $('tlRestoreMsg').textContent = '恢复失败：' + (e.message || ''); }
   };
 }

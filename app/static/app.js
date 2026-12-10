@@ -475,6 +475,24 @@ function shItem(b) {
   </a>`;
 }
 
+function syncShelfMeta(list) {
+  if (!shelfMetaSync || !navigator.onLine) return;
+  api('/api/books?size=200').then(d => {
+    const m = {};
+    (d.items || []).forEach(b => { m[Number(b.id)] = b; });
+    let changed = false;
+    const cur = getShelf().map(b => {
+      const nb = m[Number(b.id)];
+      if (!nb) return b;
+      const st = nb.status || b.status || '连载';
+      const cnt = nb.chapter_count || b.chapter_count || 0;
+      if (st !== b.status || cnt !== b.chapter_count) { changed = true; return Object.assign({}, b, { status: st, chapter_count: cnt }); }
+      return b;
+    });
+    if (changed) { saveShelf(cur); renderShelf('shelf'); }
+  }).catch(() => { });
+}
+
 function setShelfFilter(f, rerender) {
   window.shelfFilter = f;
   if (rerender) renderShelf('shelf');
@@ -507,11 +525,15 @@ function shelfSelectAll() {
   renderShelf('shelf');
 }
 
+let shelfMetaSync = false;
+
 async function renderShelf(tab) {
   tab = tab || 'shelf';
+  shelfMetaSync = true;
   headerShelf(tab);
   window.scrollTo(0, 0);
   let list = tab === 'history' ? getHistory() : getShelf();
+  if (tab !== 'history' && list.length) syncShelfMeta(list);
   const filter = window.shelfFilter || 'all';
   if (filter === 'reading') list = list.filter(b => !!getProgress(b.id));
   if (filter === 'done') list = list.filter(b => String(b.status || '') === '完结');
@@ -1734,15 +1756,15 @@ function bmSync(bid) {
   }).catch(() => { });
 }
 function showReaderTips() {
-  const m = openSheet('阅读手势',
-    '<div class="set-note" style="line-height:2;font-size:14px">'
-    + '· 点正文<b>正中间</b>：唤出/收起底栏菜单<br>'
-    + '· 点<b>左/右两侧</b>：翻上一页/下一页<br>'
-    + '· <b>下拉</b>：添加书签，再下拉取消<br>'
-    + '· <b>长按段落</b>：打开这一段的段评<br>'
-    + '· 左右<b>横滑</b>：也能翻页</div>'
-    + '<div class="set-list" style="margin-top:10px"><button class="set-row" id="tipsOk"><span>知道了</span><i class="val">›</i></button></div>');
-  const ok = m.querySelector('#tipsOk'); if (ok) ok.onclick = closeSheet;
+  const old = document.getElementById('rdTipBar');
+  if (old) old.remove();
+  const el = document.createElement('div');
+  el.id = 'rdTipBar';
+  el.className = 'rd-tipbar';
+  el.innerHTML = '点正文中间唤底栏 · 点左右翻页 · 下拉加书签 · 长按段落看段评';
+  document.body.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 3000);
+  el.onclick = () => el.remove();
 }
 
 function openJump(cid, bookId) {
@@ -1750,6 +1772,7 @@ function openJump(cid, bookId) {
     '<div class="jump-row"><span>本页</span><b>' + ((rd.page || 0) + 1) + ' / ' + rd.pages + '</b></div>'
     + '<div class="jump-row"><input id="jumpPct" type="range" min="1" max="100" value="' + bmPct() + '" style="flex:1">'
     + '<b id="jumpPctVal">' + bmPct() + '%</b></div>'
+    + '<div class="set-note" style="margin:-4px 0 8px">拖动时只改数字，松手后跳转</div>'
     + '<div class="jump-row"><span>跳到页码</span><input class="set-in" id="jumpPage" type="number" min="1" max="' + rd.pages + '" placeholder="1-' + rd.pages + '"></div>'
     + '<div class="set-list" style="margin-top:10px">'
     + '<button class="set-row" id="jumpPrevCh"><span>上一章</span><i class="val">›</i></button>'
@@ -1760,11 +1783,12 @@ function openJump(cid, bookId) {
   const pct = m.querySelector('#jumpPct');
   const pctVal = m.querySelector('#jumpPctVal');
   const go = p => { rd.page = Math.max(0, Math.min(rd.pages - 1, Number(p) || 0)); rdRenderPage(); closeSheet(); };
+  let jumpTo = 0;
   pct.oninput = () => {
     const v = Number(pct.value) || 1; pctVal.textContent = v + '%';
-    rd.page = Math.max(0, Math.min(rd.pages - 1, Math.round((v / 100) * (rd.pages - 1)))); rdRenderPage();
+    jumpTo = Math.max(0, Math.min(rd.pages - 1, Math.round((v / 100) * (rd.pages - 1))));
   };
-  pct.onchange = () => closeSheet();
+  pct.onchange = () => { rd.page = jumpTo; rdRenderPage(); closeSheet(); };
   m.querySelector('#jumpPage').onkeydown = e => { if (e.key === 'Enter') go(Number(e.target.value) - 1); };
   m.querySelector('#jumpPage').onblur = () => { if (m.querySelector('#jumpPage').value) go(Number(m.querySelector('#jumpPage').value) - 1); };
   m.querySelector('#jumpPrevCh').onclick = () => { closeSheet(); if (rd.prev) { stopTts(); rdPendingLast = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
@@ -2533,8 +2557,21 @@ function bindCm(box) {
       holder.innerHTML = '<div class="cm-empty">加载中…</div>';
       try {
         const r = await api('/api/comments/' + cid + '/replies');
-        let html = (r.items || []).map(x => '<div class="cm-reply"><b>' + esc(x.nickname || '书友') + '</b>：' + esc(x.content) + '</div>').join('') || '<div class="cm-empty">还没有回复</div>';
-        holder.innerHTML = html + '<div class="cm-write" style="margin-top:8px"><input class="cm-in" id="rpIn' + cid + '" placeholder="回复这条…" maxlength="200"><button class="cm-send" id="rpGo' + cid + '">回复</button></div>';
+        const items = r.items || [];
+        const first = items.slice(0, 3).map(x => '<div class="cm-reply"><b>' + esc(x.nickname || '书友') + '</b>：' + esc(x.content) + '</div>').join('');
+        const rest = items.slice(3).map(x => '<div class="cm-reply"><b>' + esc(x.nickname || '书友') + '</b>：' + esc(x.content) + '</div>').join('');
+        const more = items.length > 3 ? '<button class="cm-more" data-more="' + cid + '">展开其余 ' + (items.length - 3) + ' 条回复⌄</button>' : '';
+        holder.innerHTML = (first || '<div class="cm-empty">还没有回复</div>') + more
+          + (rest ? '<div class="cm-rest" id="rpRest' + cid + '" style="display:none">' + rest + '</div>' : '')
+          + '<div class="cm-write" style="margin-top:8px"><input class="cm-in" id="rpIn' + cid + '" placeholder="回复这条…" maxlength="200"><button class="cm-send" id="rpGo' + cid + '">回复</button></div>';
+        const moreBtn = holder.querySelector('[data-more]');
+        if (moreBtn) moreBtn.onclick = () => {
+          const box2 = holder.querySelector('#rpRest' + cid);
+          if (!box2) return;
+          const open = box2.style.display !== 'none';
+          box2.style.display = open ? 'none' : 'block';
+          moreBtn.textContent = open ? '展开其余 ' + (items.length - 3) + ' 条回复⌄' : '收起回复⌃';
+        };
         holder.querySelector('#rpGo' + cid).onclick = async () => {
           const txt = holder.querySelector('#rpIn' + cid).value.trim();
           if (!txt) return toast('写点内容');

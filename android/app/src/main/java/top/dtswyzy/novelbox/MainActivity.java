@@ -127,6 +127,8 @@ public class MainActivity extends Activity {
         // 听书在线朗读是连续播放，必须允许无需手势自动播放
         s.setMediaPlaybackRequiresUserGesture(false);
 
+        // 冷启动去掉白闪：WebView 底色跟随页面浅灰底
+        try { web.setBackgroundColor(android.graphics.Color.parseColor("#F6F7F9")); } catch (Exception ignore) { }
         web.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
         web.setWebViewClient(new WebViewClient() {
             @Override

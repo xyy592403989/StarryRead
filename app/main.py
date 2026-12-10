@@ -637,7 +637,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.8.2"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -2023,14 +2023,21 @@ def _clean_book_name(filename):
     return stem, author
 
 
-def _import_one(title, author, text, folder=""):
-    """建一本书并写章节，返回摘要；重名则跳过。"""
+def _import_one(title, author, text, folder="", overwrite=False):
+    """建一本书并写章节，返回摘要；重名默认跳过，overwrite=True 时整本替换。"""
     title = (title or "").strip()
     if not title:
         return {"ok": False, "reason": "书名为空"}
+    old_id = 0
     with db() as c:
-        if c.execute("SELECT id FROM books WHERE title=?", (title,)).fetchone():
-            return {"ok": False, "reason": "书库里已有《%s》" % title}
+        r = c.execute("SELECT id FROM books WHERE title=?", (title,)).fetchone()
+        if r:
+            if not overwrite:
+                return {"ok": False, "dup": True, "id": r["id"], "reason": "书库里已有《%s》" % title}
+            old_id = r["id"]
+            c.execute("DELETE FROM chapters WHERE book_id=?", (old_id,))
+            c.execute("DELETE FROM comments WHERE book_id=?", (old_id,))
+            c.execute("DELETE FROM books WHERE id=?", (old_id,))
     parts = _split_book_text(text)
     if not parts:
         return {"ok": False, "reason": "正文为空"}
@@ -2053,7 +2060,8 @@ def _import_one(title, author, text, folder=""):
 
 
 @app.post("/api/admin/import/upload")
-async def admin_import_upload(files: list[UploadFile] = File(...), x_admin_token: str = Header(default="")):
+async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: int = 0,
+                              x_admin_token: str = Header(default="")):
     """后台直接上传 txt / epub 文件，自动分章、自动配封面、自动归类。"""
     require_admin(x_admin_token)
     items = []
@@ -2071,7 +2079,7 @@ async def admin_import_upload(files: list[UploadFile] = File(...), x_admin_token
         else:
             text = _decode_text(raw)
             t, a = _clean_book_name(name)
-        r = _import_one(t, a, text)
+        r = _import_one(t, a, text, overwrite=bool(overwrite))
         r["file"] = name
         items.append(r)
     return {"total": len(items), "added": len([i for i in items if i.get("ok")]), "items": items}
@@ -2084,7 +2092,7 @@ class ScanIn(BaseModel):
 
 
 @app.post("/api/admin/import/scan")
-def admin_import_scan(body: ScanIn, x_admin_token: str = Header(default="")):
+def admin_import_scan(body: ScanIn, overwrite: int = 0, x_admin_token: str = Header(default="")):
     """扫描 NAS 上已授权的书籍文件夹，自动导入里面的 txt / epub。"""
     require_admin(x_admin_token)
     root = (body.dir or "").strip()
@@ -2120,7 +2128,7 @@ def admin_import_scan(body: ScanIn, x_admin_token: str = Header(default="")):
         else:
             text = _decode_text(raw)
             t, a = _clean_book_name(path)
-        r = _import_one(t, a, text, folder)
+        r = _import_one(t, a, text, folder, overwrite=bool(overwrite))
         r["file"] = os.path.basename(path)
         items.append(r)
     return {"scanned": len(files), "processed": len(items),
