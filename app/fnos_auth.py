@@ -133,7 +133,7 @@ def login(base: str, username: str, password: str, timeout: float = 12.0) -> dic
             "user": username,
             "password": password,
             "deviceType": "Browser",
-            "deviceName": "NovelSite-Web",
+            "deviceName": "StarryRead-Web",
             "stay": False,
             "si": si,
         }

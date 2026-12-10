@@ -726,3 +726,54 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 .fn-entry{display:block;width:100%;box-sizing:border-box;margin:0 0 12px;padding:12px 14px;border:1px solid #ffd6dc;background:#fff5f7;
   color:#d9143a;border-radius:12px;font-size:13px;font-weight:600}
 body.night .fn-entry{background:#2a1519;border-color:#5a202a;color:#ff7085}
+
+/* 下载进度圆环 */
+.dl-ring{position:relative;display:inline-flex;width:26px;height:26px;flex:none;align-items:center;justify-content:center;vertical-align:middle}
+.dl-ring svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:2.6}
+.dl-ring .dl-bg{stroke:#e6e6ec}
+.dl-ring .dl-fg{stroke:#f0a11a;stroke-linecap:round;transition:stroke-dashoffset .18s linear}
+.dl-ring .dl-arrow{position:relative;font-size:13px;font-style:normal;font-weight:700;color:#555;line-height:1;z-index:1}
+.dl-ring.dl-done .dl-fg{stroke:#f0a11a}
+.dl-ring.dl-done .dl-arrow{color:#c47b00}
+.dl-ring.dl-busy .dl-arrow{font-size:10px;color:#b26a00}
+body.night .dl-ring .dl-bg{stroke:#34343c}
+body.night .dl-ring .dl-arrow{color:#ddd}
+.dl-btn{display:inline-flex;align-items:center;gap:6px;height:40px}
+.dl-btn .dl-ring{width:22px;height:22px}
+body.night .dl-btn .dl-ring .dl-bg{stroke:#3a3a44}
+
+/* 我的下载 */
+.dl-page{padding:12px 14px 28px;max-width:640px;margin:0 auto}
+.dl-head{display:flex;align-items:center;justify-content:flex-end;padding:2px 2px 10px}
+.dl-head b{font-size:21px;font-weight:700}
+.dl-head button{border:0;background:none;color:#8e8e98;font-size:14px;padding:6px}
+.dl-tabs{display:flex;gap:22px;padding:2px 2px 10px;color:#898993;font-size:15px;border-bottom:1px solid var(--line,#ececf0)}
+.dl-tabs span.on{color:#222;font-weight:600;position:relative}
+.dl-tabs span.on:after{content:"";position:absolute;left:50%;bottom:-11px;width:22px;height:3px;margin-left:-11px;background:#f0a11a;border-radius:2px}
+.dl-tabs i{font-style:normal;font-size:12px;color:#a6a6b0;margin-left:2px}
+.dl-sec{font-size:13px;color:#9a9aa4;margin:16px 4px 6px}
+.dl-list{background:var(--card,#fff);border-radius:14px;overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+.dl-item{display:flex;align-items:center;gap:12px;padding:13px 14px;border-bottom:1px solid var(--line,#f0f0f3)}
+.dl-item:last-child{border-bottom:0}
+.dl-cover{width:42px;height:56px;border-radius:6px;background:#f3e6d6;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none;color:#b57a48;font-weight:700}
+.dl-cover img{width:100%;height:100%;object-fit:cover}
+.dl-meta{flex:1;min-width:0}
+.dl-meta b{display:block;font-size:15px;font-weight:600;color:var(--text,#222);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-meta span{display:block;font-size:12px;color:#9a9aa4;margin-top:5px}
+.dl-meta em{font-style:normal}
+.dl-more{color:#b7b7c0;font-size:18px;padding:0 4px}
+.dl-del{border:0;background:#fff0f1;color:#e43c4f;font-size:12px;padding:7px 12px;border-radius:16px;flex:none}
+.dl-wait{font-size:12px;color:#b57a10;flex:none}
+.dl-store{margin-top:18px;padding:15px 16px;background:var(--card,#fff);border-radius:14px}
+.dl-store-hd{display:flex;justify-content:space-between;font-size:12px;color:#8f8f99;gap:10px}
+.dl-store-hd b{font-weight:500;color:#4c4c55}
+.dl-bar{height:7px;border-radius:6px;background:#ececf1;margin:12px 0 9px;overflow:hidden}
+.dl-bar i{display:block;height:100%;background:linear-gradient(90deg,#f6c24f,#f0a11a);border-radius:6px;min-width:2px}
+.dl-store-ft{display:flex;justify-content:space-between;font-size:11px;color:#a0a0aa;gap:10px}
+.dl-store-ft b{color:#d38b0a;font-weight:600}
+body.night .dl-list,body.night .dl-store{background:#1d1d21}
+body.night .dl-item{border-color:#2c2c33}
+body.night .dl-meta b,body.night .dl-tabs span.on{color:#e8e8ec}
+body.night .dl-del{background:#3a1c22;color:#ff7085}
+body.night .dl-bar{background:#2e2e36}
+body.night .dl-cover{background:#33251c;color:#e0b07c}

@@ -1,5 +1,5 @@
 """数据库版本迁移：每次启动只跑还没执行过的步骤，解决「新库/老库字段不一致」。"""
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def _cols(c, table):
@@ -76,7 +76,14 @@ def _v7(c):
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('ad_inter_every','20')")
 
 
-MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3), (4, "阅读插屏广告", _v4), (5, "广告播放权重", _v5), (6, "作者角色与投稿审核", _v6), (7, "阅读插屏免广告时长", _v7)]
+def _v8(c):
+    """1.19：应用改名「星空书城」，老库里的默认站点名同步改掉。"""
+    row = c.execute("SELECT value FROM settings WHERE key='site_name'").fetchone()
+    if row and str(row[0] or '').strip() == '番茄书城':
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('site_name','星空书城')")
+
+
+MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3), (4, "阅读插屏广告", _v4), (5, "广告播放权重", _v5), (6, "作者角色与投稿审核", _v6), (7, "阅读插屏免广告时长", _v7), (8, "应用改名星空书城", _v8)]
 
 
 def apply_migrations(c):

@@ -889,7 +889,7 @@ function openSettings(kind) {
   if (kind === 'about') {
     const m = openSheet('关于应用',
       '<div class="about-box"><div class="about-logo">番</div>'
-      + '<div class="about-name">番茄书城</div>'
+      + '<div class="about-name">星空书城</div>'
       + '<div class="about-ver" id="aboutVer">版本 --</div></div>'
       + '<div class="about-txt">一个自建的中文小说阅读站：书城、书架、分页阅读、逐句听书、后台管理一应俱全，数据都在自己的 NAS 上。</div>'
       + (clientVer() ? '<div class="set-list"><div class="set-row"><span>手机客户端</span><i class="val">' + clientVer() + '</i></div>'
@@ -1049,7 +1049,138 @@ function humanSize(n) {
   return n + ' B';
 }
 
-function openStorage() {
+function openStorage() { go('#/downloads'); }
+
+async function downloadStoreInfo() {
+  try {
+    if (window.UiNative && window.UiNative.storageInfo) {
+      const d = JSON.parse(window.UiNative.storageInfo() || '{}');
+      if (d && d.total) return d;
+    }
+  } catch (e) { }
+  try {
+    if (navigator.storage && navigator.storage.estimate) {
+      const e = await navigator.storage.estimate();
+      if (e && e.quota) return { total: e.quota, free: Math.max(0, e.quota - (e.usage || 0)), used: e.usage || 0, app: e.usage || 0, quotaOnly: 1 };
+    }
+  } catch (e) { }
+  return {};
+}
+
+async function downloadedItems() {
+  const map = new Map();
+  if (offStore.ok()) {
+    offAll().forEach(b => map.set(Number(b.bookId), {
+      bookId: Number(b.bookId), title: b.title || '', author: b.author || '', cover: b.cover || '',
+      n: (b.chapters || []).length, size: (b.chapters || []).reduce((a, c) => a + (c.content || '').length, 0), src: 'app'
+    }));
+  }
+  try {
+    const ks = (await idbKeys()).filter(k => String(k).indexOf('book:') === 0);
+    for (const k of ks) {
+      const m = await idbGet(k);
+      if (!m || !m.bookId) continue;
+      const id = Number(m.bookId);
+      if (map.has(id)) { if (!map.get(id).size) map.get(id).size = Number(m.size || 0); continue; }
+      map.set(id, { bookId: id, title: m.title || '', author: m.author || '', cover: m.cover || '',
+        n: Number(m.n || (m.ids || []).length || 0), size: Number(m.size || 0), src: 'idb' });
+    }
+  } catch (e) { }
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || k.indexOf('novel:dl:') !== 0) continue;
+    try {
+      const d = JSON.parse(localStorage.getItem(k) || '{}');
+      const id = Number(d.bookId); if (!id || map.has(id)) continue;
+      map.set(id, { bookId: id, title: d.title || '', author: d.author || '', cover: d.cover || '',
+        n: (d.chapters || []).length, size: (localStorage.getItem(k) || '').length, src: 'local' });
+    } catch (e) { }
+  }
+  return [...map.values()].sort((a, b) => b.bookId - a.bookId);
+}
+
+async function deleteDownloaded(id) {
+  id = Number(id);
+  try { if (offStore.ok()) offStore.del(id); } catch (e) { }
+  try {
+    const m = await idbGet('book:' + id);
+    const ids = (m && (m.ids || (m.chapters || []).map(c => c.id))) || [];
+    for (const cid of ids) await idbDel('ch:' + Number(cid));
+    await idbDel('book:' + id);
+  } catch (e) { }
+  try { localStorage.removeItem('novel:dl:' + id); localStorage.removeItem('novel:dlmeta:' + id); } catch (e) { }
+  __offBooks = null;
+  delete dlTasks[id];
+  toast('已删除下载');
+  renderDownloads();
+}
+
+async function openDownloaded(id) {
+  id = Number(id);
+  let first = 0;
+  try {
+    const b = offStore.ok() ? offStore.book(id) : null;
+    if (b && b.chapters && b.chapters.length) first = b.chapters[0].id;
+  } catch (e) { }
+  if (!first) {
+    try { const m = await idbGet('book:' + id); first = (m && (m.ids || [])[0]) || 0; } catch (e) { }
+  }
+  if (!first) {
+    try {
+      const b = JSON.parse(localStorage.getItem('novel:dl:' + id) || 'null');
+      first = (b && b.chapters && b.chapters[0].id) || 0;
+    } catch (e) { }
+  }
+  if (first) location.hash = '#/read/' + first;
+  else toast('这本书的离线内容不完整，重新下载一下');
+}
+
+async function renderDownloads() {
+  headerBack('我的下载');
+  window.scrollTo(0, 0);
+  view.innerHTML = '<div class="empty">正在读取下载…</div>';
+  const [items, st] = await Promise.all([downloadedItems(), downloadStoreInfo()]);
+  const active = Object.values(dlTasks).filter(t => t.status === 'downloading').sort((a, b) => b.ts - a.ts);
+  const used = Number(st.used || 0);
+  const total = Number(st.total || 0);
+  const free = Number(st.free || 0);
+  const pct = total ? Math.max(0, Math.min(100, (total - free) / total * 100)) : 0;
+  const appUsed = Number(st.app || 0) || items.reduce((a, x) => a + (x.size || 0), 0);
+  const rom = x => x ? (x > 1073741824 ? (x / 1073741824).toFixed(1) + ' GB' : (x > 1048576 ? (x / 1048576).toFixed(1) + ' MB' : Math.round(x / 1024) + ' KB')) : '—';
+  view.innerHTML = '<div class="dl-page">'
+    + '<div class="dl-head"><button id="dlEdit">' + (dlEditing ? '完成' : '编辑') + '</button></div>'
+    + '<div class="dl-tabs"><span class="on">已下载 <i>' + items.length + '</i></span><span>下载中 <i>' + active.length + '</i></span></div>'
+    + (active.length ? '<div class="dl-sec">下载中</div><div class="dl-list">' + active.map(t => {
+      const p = Math.max(1, Math.min(99, t.pct || 1));
+      return '<div class="dl-item" id="dlp-' + t.bookId + '">'
+        + '<span class="dl-ring dl-busy"><svg viewBox="0 0 36 36"><circle class="dl-bg" cx="18" cy="18" r="16"></circle>'
+        + '<circle class="dl-fg" cx="18" cy="18" r="16" style="stroke-dasharray:' + DL_CIRC + ';stroke-dashoffset:' + (DL_CIRC * (1 - p / 100)) + '"></circle></svg><b class="dl-arrow">' + Math.round(p) + '</b></span>'
+        + '<div class="dl-meta"><b>' + esc(t.title || ('书#' + t.bookId)) + '</b><span><em class="dlp-n">' + (t.done || 1) + ' / ' + (t.total || 0) + ' 章</em> · <em class="dlp-pct">' + p + '%</em></span></div>'
+        + '<div class="dl-wait">下载中</div></div>';
+    }).join('') + '</div>' : '')
+    + '<div class="dl-sec">已下载</div>'
+    + (items.length ? '<div class="dl-list">' + items.map(x => '<div class="dl-item" data-open="' + x.bookId + '">'
+      + '<div class="dl-cover">' + (x.cover ? '<img src="' + esc(coverThumb(x.cover)) + '" alt="">' : esc((x.title || '书').slice(0, 1))) + '</div>'
+      + '<div class="dl-meta"><b>' + esc(x.title || ('书#' + x.bookId)) + '</b><span>' + (x.n || 0) + ' 章 · ' + rom(x.size) + '</span></div>'
+      + (dlEditing ? '<button class="dl-del" data-del="' + x.bookId + '">删除</button>' : '<span class="dl-more">›</span>')
+      + '</div>').join('') + '</div>' : '<div class="empty" style="padding:36px 20px">还没有下载整本书<br><br>打开一本书，点顶部的 ⤓ 下载，成功后会自动加入书架</div>')
+    + '<div class="dl-store"><div class="dl-store-hd"><span>' + (st.quotaOnly ? '应用存储配额' : '手机存储') + '</span><b>' + rom(free) + ' 可用 / 共 ' + rom(total) + '</b></div>'
+    + '<div class="dl-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>'
+    + '<div class="dl-store-ft"><span>星空书城占用 <b>' + rom(appUsed) + '</b></span><span>已用 ' + rom(used) + '</span></div></div>'
+    + '</div>';
+  const edit = document.getElementById('dlEdit');
+  if (edit) edit.onclick = () => { dlEditing = !dlEditing; renderDownloads(); };
+  view.querySelectorAll('[data-open]').forEach(row => row.onclick = (ev) => {
+    if (ev.target.closest('[data-del]')) return;
+    openDownloaded(row.getAttribute('data-open'));
+  });
+  view.querySelectorAll('[data-del]').forEach(b => b.onclick = async (ev) => {
+    ev.stopPropagation();
+    await deleteDownloaded(b.getAttribute('data-del'));
+  });
+}
+
+function openStorage_legacy() {
   const list = offStore.ok() ? offStore.list() : [];
   const local = [];
   for (let i = 0; i < localStorage.length; i++) {
@@ -1095,7 +1226,7 @@ async function renderMine() {
       <a class="me-ic" href="#/history">${SV.clock}<span>浏览历史</span></a>
       <button class="me-ic" id="meNotice">${SV.bell}<span>消息中心${noticeBadge ? '<b class="dot">' + noticeBadge + '</b>' : ''}</span></button>
       <button class="me-ic" id="meFollow">${SV.update}<span>追更${followBadge ? '<b class="dot">' + followBadge + '</b>' : ''}</span></button>
-      <button class="me-ic" id="meStore">${SV.save}<span>离线存储</span></button>
+      <button class="me-ic" id="meStore">${SV.save}<span>我的下载</span></button>
     </div>
     <div class="set-list">
       ${uTok() && isAuthor() ? '<button class="set-row" onclick="go(\'#/mybooks\')"><span>我的书库</span><i class="val">上传 / 管理我的书 ›</i></button>' : ''}
@@ -1177,7 +1308,7 @@ async function renderBook(id) {
         ${pcid ? `<a class="btn" href="#/read/${pcid}">${getProgress(b.id) ? '继续阅读' : '开始阅读'}</a>`
           : '<span class="btn" style="opacity:.4">暂无章节</span>'}
         <button class="btn ghost" id="shareBtn" style="flex:none;padding:0 16px">分享</button>
-        <button class="btn ghost" id="dlBookBtn" style="flex:none;padding:0 16px">下载全本</button>
+        <button class="btn ghost dl-btn" id="dlBookBtn" data-dl-book="${b.id}" style="flex:none;padding:0 10px">${dlRingHTML('small')}<span class="dl-label">下载全本</span></button>
       </div>
     </div>
     <div class="card">
@@ -1223,6 +1354,7 @@ async function renderBook(id) {
   if (shareBtn) shareBtn.onclick = () => openShareSheet(b);
   const dlBookBtn = document.getElementById('dlBookBtn');
   if (dlBookBtn) dlBookBtn.onclick = () => downloadBook(b.id, 'dlBookBtn');
+  syncDlBtn(b.id);
   loadLikeRow(b);
   const fav = document.getElementById('favBtn');
   if (fav) fav.onclick = () => {
@@ -1888,6 +2020,7 @@ function rdBind() {
   if (shelfBtn) shelfBtn.onclick = () => { if (OFFLINE) return toast('离线模式不能加书架'); toggleReaderShelf(); };
   const dlBtn = document.getElementById('rdDlBtn');
   if (dlBtn) dlBtn.onclick = () => { if (OFFLINE) return toast('这本书已经在离线书库里'); downloadBook(rd.book.id); };
+  if (rd.book) syncDlBtn(rd.book.id);
   const searchBtn = document.getElementById('rdSearchBtn');
   if (searchBtn) searchBtn.onclick = () => { if (OFFLINE) return toast('离线模式不能搜索正文'); openBookSearch(rd.book.id); };
   const moreBtn = document.getElementById('rdMoreBtn');
@@ -2149,7 +2282,7 @@ async function renderRead(cid) {
       <div class="rd-top" id="rdTop">
         <button class="rd-tb rd-back" onclick="rdBack()" aria-label="返回">‹</button>
         <button class="rd-tb rd-shelf" id="rdShelfBtn">加入书架</button>
-        <button class="rd-tb" id="rdDlBtn" aria-label="下载">⤓</button>
+        <button class="rd-tb" id="rdDlBtn" data-dl-book="${ch.book_id}" aria-label="下载">${dlRingHTML('')}</button>
         <span class="rd-sp"></span>
         <button class="rd-tb" id="rdSearchBtn" aria-label="全书搜索">🔍</button>
         <button class="rd-tb" id="rdMoreBtn" aria-label="更多">⋮</button>
@@ -2352,50 +2485,140 @@ async function offlineChapter(cid) {
 }
 
 let dlState = {};
+let dlTasks = {};
+let dlEditing = false;
+const DL_CIRC = 100.53;
+
+function dlRingHTML(cls) {
+  return '<span class="dl-ring ' + (cls || '') + '"><svg viewBox="0 0 36 36" aria-hidden="true">'
+    + '<circle class="dl-bg" cx="18" cy="18" r="16"></circle>'
+    + '<circle class="dl-fg" cx="18" cy="18" r="16" style="stroke-dasharray:' + DL_CIRC + ';stroke-dashoffset:' + DL_CIRC + '"></circle>'
+    + '</svg><b class="dl-arrow">⤓</b></span>';
+}
+
+function isDownloaded(bookId) {
+  const id = Number(bookId);
+  if (dlMeta(id)) return true;
+  try { if (offStore.ok() && offStore.has(id)) return true; } catch (e) { }
+  return false;
+}
+
+function syncDlBtn(bookId) {
+  const id = Number(bookId);
+  const task = dlTasks[id];
+  const done = task ? task.status === 'done' : isDownloaded(id);
+  const pct = task ? (task.status === 'done' ? 100 : task.pct) : (done ? 100 : 0);
+  document.querySelectorAll('[data-dl-book="' + id + '"]').forEach(el => {
+    const fg = el.querySelector('.dl-fg');
+    if (fg) fg.style.strokeDashoffset = String(DL_CIRC * (1 - Math.max(0, Math.min(100, pct)) / 100));
+    el.classList.toggle('dl-done', done);
+    el.classList.toggle('dl-busy', !!(task && task.status === 'downloading'));
+    const arrow = el.querySelector('.dl-arrow');
+    if (arrow) arrow.textContent = done ? '✓' : (task && task.status === 'downloading' ? Math.round(pct) + '' : '⤓');
+    const label = el.querySelector('.dl-label');
+    if (label) label.textContent = done ? '已下载' : (task && task.status === 'downloading' ? '下载中 ' + Math.round(pct) + '%' : '下载全本');
+  });
+}
+
+function dlTaskStart(bookId, title, total) {
+  const id = Number(bookId);
+  dlTasks[id] = { bookId: id, title: title || '', total: total || 0, done: 0, pct: 1, status: 'downloading', ts: Date.now() };
+  syncDlBtn(id);
+  if (location.hash.indexOf('#/downloads') === 0) renderDownloads();
+}
+
+function dlTaskProgress(bookId, done, total) {
+  const t = dlTasks[Number(bookId)];
+  if (!t) return;
+  t.done = done; t.total = total || t.total;
+  t.pct = t.total ? Math.max(1, Math.min(99, Math.round(done / t.total * 100))) : 1;
+  syncDlBtn(bookId);
+  const row = document.getElementById('dlp-' + Number(bookId));
+  if (row) {
+    const fg = row.querySelector('.dl-fg');
+    if (fg) fg.style.strokeDashoffset = String(DL_CIRC * (1 - t.pct / 100));
+    const p = row.querySelector('.dlp-pct');
+    if (p) p.textContent = t.pct + '%';
+    const n = row.querySelector('.dlp-n');
+    if (n) n.textContent = t.done + ' / ' + t.total + ' 章';
+  }
+}
+
+function dlTaskDone(bookId) {
+  const id = Number(bookId);
+  const t = dlTasks[id];
+  if (t) t.status = 'done'; t.pct = 100;
+  syncDlBtn(id);
+  setTimeout(() => {
+    if (dlTasks[id] && dlTasks[id].status === 'done') delete dlTasks[id];
+    syncDlBtn(id);
+  }, 6000);
+}
 
 async function downloadBook(bookId, btnId) {
   if (!bookId) return;
   bookId = Number(bookId);
-  const btn = document.getElementById('rdDlBtn');
-  const paint = t => { if (btn) btn.textContent = t; };
-  paint('…');
+  if (dlTasks[bookId] && dlTasks[bookId].status === 'downloading') return toast('正在下载…');
+  if (isDownloaded(bookId)) { go('#/downloads'); return; }
+  dlTaskStart(bookId, '', 0);
   try {
     const d = await api('/api/books/' + bookId + '/full');
     const chs = (d.chapters || []).map((x, i) => ({ id: x.id, idx: x.idx || i + 1, title: x.title, content: x.content }));
     const total = chs.length;
-    const meta = { bookId: bookId, title: (d.book && d.book.title) || '', author: (d.book && d.book.author) || '',
-      ids: chs.map(x => x.id), n: total, t: Date.now() };
+    const title = (d.book && d.book.title) || '';
+    const author = (d.book && d.book.author) || '佚名';
+    const cover = (d.book && d.book.cover) || '';
+    dlTasks[bookId].title = title;
+    dlTasks[bookId].total = total;
+    dlTaskProgress(bookId, 1, total);
+    const size = chs.reduce((a, x) => a + (x.content || '').length, 0);
+    const meta = { bookId: bookId, title: title, author: author, cover: cover,
+      ids: chs.map(x => x.id), n: total, size: size, t: Date.now() };
+    let stored = false;
     try {
       for (let i = 0; i < chs.length; i++) {
         const x = chs[i];
         await idbPut('ch:' + x.id, { bookId: bookId, id: x.id, idx: x.idx, title: x.title, content: x.content });
-        if (i % 20 === 0 || i === chs.length - 1) paint(Math.round((i + 1) / total * 100) + '%');
+        dlTaskProgress(bookId, i + 1, total);
+        if (i % 10 === 0) await new Promise(r => setTimeout(r, 12));
       }
       await idbPut('book:' + bookId, meta);
+      stored = true;
     } catch (err) {
       // IndexedDB 不可用时退回 localStorage（仅小书能成功）
-      const data = { t: Date.now(), bookId: bookId, title: meta.title, author: meta.author,
+      const data = { t: Date.now(), bookId: bookId, title: meta.title, author: meta.author, cover: cover,
         chapters: chs.map(x => ({ id: x.id, title: x.title, content: x.content })) };
-      try { localStorage.setItem('novel:dl:' + bookId, JSON.stringify(data)); }
-      catch (e2) { toast('存储失败，这本书太大，建议清一点空间'); paint('⤓'); return; }
+      try { localStorage.setItem('novel:dl:' + bookId, JSON.stringify(data)); stored = true; }
+      catch (e2) { toast('存储失败，这本书太大，建议清一点空间'); dlTaskFail(bookId); return; }
     }
     if (offStore.ok()) {
       try {
-        offStore.save({ bookId: bookId, title: (d.book && d.book.title) || '', author: (d.book && d.book.author) || '',
-          cover: (d.book && d.book.cover) || '', chapters: chs.map(x => ({ id: x.id, idx: x.idx, title: x.title, content: x.content })) });
+        offStore.save({ bookId: bookId, title: title, author: author, cover: cover,
+          chapters: chs.map(x => ({ id: x.id, idx: x.idx, title: x.title, content: x.content })) });
         __offBooks = null;
       } catch (e) { }
     }
-    localStorage.setItem('novel:dlmeta:' + bookId, JSON.stringify({ n: total, t: Date.now(),
-      size: chs.reduce((a, x) => a + (x.content || '').length, 0) }));
+    localStorage.setItem('novel:dlmeta:' + bookId, JSON.stringify({ n: total, t: Date.now(), size: size }));
     dlState[bookId] = { n: total };
-    toast('已缓存 ' + total + ' 章，可离线阅读');
-    paint('✓');
-    setTimeout(() => paint('⤓'), 2200);
+    const wasInShelf = inShelf(bookId);
+    addShelf({ id: bookId, title: title, author: author, cover: cover,
+      chapter_count: total, status: (d.book && d.book.status) || '连载' });
+    dlTaskDone(bookId);
+    toast(wasInShelf ? '已下载成功，可离线阅读' : '已下载成功，已加入书架');
+    if (location.hash.indexOf('#/downloads') === 0) renderDownloads();
+    else if (document.getElementById('dlBookBtn')) syncDlBtn(bookId);
+    if (btnId === 'rdDlBtn' && document.getElementById('rdShelfBtn')) syncReaderShelf();
   } catch (e) {
+    dlTaskFail(bookId);
     toast('下载失败，检查网络后重试');
-    paint('⤓');
   }
+}
+
+function dlTaskFail(bookId) {
+  const id = Number(bookId);
+  delete dlTasks[id];
+  syncDlBtn(id);
+  if (location.hash.indexOf('#/downloads') === 0) renderDownloads();
 }
 
 function dlMeta(bookId) {
@@ -2796,6 +3019,7 @@ async function route() {
     else if (parts[0] === 'history') { setTab('shelf'); await renderShelf('history'); }
     else if (parts[0] === 'mine') { setTab('mine'); await renderMine(); }
     else if (parts[0] === 'mybooks') { setTab('mine'); await renderMyBooks(); }
+    else if (parts[0] === 'downloads') { setTab('mine'); await renderDownloads(); }
     else if (parts[0] === 'channel') { setTab('home'); await renderHome(decodeURIComponent(parts[1] || '推荐')); }
     else if (parts[0] === 'category') { setTab('home'); await renderCategory(parts[1]); }
     else if (parts[0] === 'tag' && parts[1]) { setTab('home'); await renderTag(decodeURIComponent(parts[1])); }
@@ -2862,8 +3086,8 @@ function openFnosLogin(prefillUser) {
   mask.id = 'fnGate';
   mask.className = 'fn-mask';
   mask.innerHTML = '<div class="fn-card">'
-    + '<div class="fn-logo">番</div>'
-    + '<div class="fn-name">番茄书城</div>'
+    + '<div class="fn-logo">星</div>'
+    + '<div class="fn-name">星空书城</div>'
     + '<div class="fn-sub">用飞牛账号登录</div>'
     + '<div class="fn-server"><span>服务器</span><b id="fnSrv">' + esc(fnServerName()) + '</b>'
     + '<button id="fnSwitch">切换</button></div>'
@@ -2941,7 +3165,7 @@ function openAuth(mode, regRole) {
   const tab = mode === 'reg' ? 'reg' : 'login';
   const rr = regRole === 'author' ? 'author' : 'reader';
   const isReg = tab === 'reg';
-  const m = openSheet('登录番茄书城',
+  const m = openSheet('登录星空书城',
     '<div class="set-chips" id="auTabs">'
     + '<button class="set-chip' + (tab === 'login' ? ' on' : '') + '" data-m="login">登录</button>'
     + '<button class="set-chip' + (isReg ? ' on' : '') + '" data-m="reg">注册</button>'
@@ -3476,7 +3700,7 @@ function drawPoster(b) {
       if (line && y <= 420) ctx.fillText(line, 28, y);
       ctx.fillStyle = '#fff'; ctx.fillRect(0, H - 72, W, 72);
       ctx.fillStyle = '#ff5a2c'; ctx.font = 'bold 15px system-ui';
-      ctx.fillText(site.site_name || '番茄书城', 28, H - 40);
+      ctx.fillText(site.site_name || '星空书城', 28, H - 40);
       ctx.fillStyle = '#a8a8b2'; ctx.font = '12px system-ui';
       ctx.fillText('扫码或点链接直接看 · ' + location.host, 28, H - 20);
       if (b.cover) {
@@ -3555,7 +3779,7 @@ window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
   try { if (window.AndroidTTS && window.AndroidTTS.warmup) window.AndroidTTS.warmup(); } catch (e) { }
   applyTheme();
   if (OFFLINE) {
-    document.title = '番茄书城 · 离线';
+    document.title = '星空书城 · 离线';
     window.addEventListener('hashchange', route);
     await route();
     return;

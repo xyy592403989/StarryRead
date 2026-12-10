@@ -1,7 +1,7 @@
 {
   ".url": {
     "novelsite.main": {
-      "title": "番茄书城",
+      "title": "星空书城",
       "icon": "images/icon-{0}.png",
       "type": "url",
       "protocol": "http",

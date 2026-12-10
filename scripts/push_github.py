@@ -3,7 +3,7 @@
 用法（PowerShell）：
     $env:GH_TOKEN="ghp_xxx"
     $env:GH_OWNER="你的GitHub用户名"
-    $env:GH_REPO="novel-site"
+    $env:GH_REPO="StarryRead"
     python scripts/push_github.py
 
 token 需要 `repo` 权限（classic PAT）或 "Contents: Read and write" + "Administration: Read and write"（fine-grained）。
@@ -70,7 +70,7 @@ def main():
     if not token:
         sys.exit("缺少环境变量 GH_TOKEN")
     owner = os.environ.get("GH_OWNER", "").strip()
-    repo = os.environ.get("GH_REPO", "novel-site").strip()
+    repo = os.environ.get("GH_REPO", "StarryRead").strip()
 
     if not owner:
         code, me = call("GET", "/user", token=token)
@@ -99,7 +99,7 @@ def main():
         print("空仓库，先初始化 main 分支")
         code, init = call("PUT", f"/repos/{full}/contents/README.md", {
             "message": "chore: init repository",
-            "content": base64.b64encode("# novel-site\n".encode()).decode(),
+            "content": base64.b64encode("# StarryRead\n".encode()).decode(),
         }, token=token)
         if code not in (200, 201):
             sys.exit(f"初始化仓库失败：{code} {init}")
@@ -121,7 +121,7 @@ def main():
     if code != 201:
         sys.exit(f"创建文件树失败：{code} {tree_res}")
 
-    payload = {"tree": tree_res["sha"], "message": "feat: 番茄书城（飞牛 FPK / Docker / 安卓 APK）"}
+    payload = {"tree": tree_res["sha"], "message": "feat: 星空书城（飞牛 FPK / Docker / 安卓 APK）"}
     if parent:
         payload["parents"] = [parent]
     code, commit = call("POST", f"/repos/{full}/git/commits", payload, token=token)

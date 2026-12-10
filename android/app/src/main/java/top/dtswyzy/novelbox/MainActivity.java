@@ -12,6 +12,8 @@ import android.net.http.SslError;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.StatFs;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.text.InputType;
@@ -118,7 +120,7 @@ public class MainActivity extends Activity {
                     ? new android.app.Notification.Builder(this, TTS_CHANNEL)
                     : new android.app.Notification.Builder(this);
             b.setSmallIcon(getApplicationInfo().icon)
-                    .setContentTitle("番茄书城 · 正在听书")
+                    .setContentTitle("星空书城 · 正在听书")
                     .setContentText(text == null ? "" : text)
                     .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false);
             Intent open = new Intent(this, MainActivity.class);
@@ -369,7 +371,7 @@ public class MainActivity extends Activity {
             pendingVer = ver;
             new AlertDialog.Builder(this)
                     .setTitle("需要允许安装应用")
-                    .setMessage("系统要求先允许「番茄书城」安装应用，打开开关回来后会自动继续下载安装。")
+                    .setMessage("系统要求先允许「星空书城」安装应用，打开开关回来后会自动继续下载安装。")
                     .setPositiveButton("去设置", (d, w) -> {
                         try {
                             startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -393,7 +395,7 @@ public class MainActivity extends Activity {
                 .show();
         final String url = path.startsWith("http") ? path : (base + path);
         new Thread(() -> {
-            File outFile = new File(getCacheDir(), "updates/FanQieShuCheng-" + ver + ".apk");
+            File outFile = new File(getCacheDir(), "updates/StarryRead-" + ver + ".apk");
             try {
                 outFile.getParentFile().mkdirs();
                 HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
@@ -584,7 +586,7 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(MainActivity.this)
                     .setTitle("上次更新没装上")
                     .setMessage("系统拦住了安装，当前仍是 " + now + "，目标是 " + expect + "。\n"
-                            + "请允许「番茄书城」安装应用后重试；也可以直接用浏览器下载安装包手动装，同签名会直接覆盖，书架和账号都在。")
+                            + "请允许「星空书城」安装应用后重试；也可以直接用浏览器下载安装包手动装，同签名会直接覆盖，书架和账号都在。")
                     .setPositiveButton("允许安装应用", (d, w) -> {
                         try {
                             startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -822,7 +824,7 @@ public class MainActivity extends Activity {
                             ? new android.app.Notification.Builder(MainActivity.this, TTS_CHANNEL)
                             : new android.app.Notification.Builder(MainActivity.this);
                     b.setSmallIcon(getApplicationInfo().icon)
-                            .setContentTitle(title == null ? "番茄书城" : title)
+                            .setContentTitle(title == null ? "星空书城" : title)
                             .setContentText(text == null ? "" : text)
                             .setAutoCancel(true);
                     Intent open = new Intent(MainActivity.this, MainActivity.class);
@@ -996,6 +998,34 @@ public class MainActivity extends Activity {
         public void openServerSettings() {
             runOnUiThread(MainActivity.this::showServerDialog);
         }
+
+        /** 「我的下载」底部：手机总容量/可用，以及本应用数据占用 */
+        @JavascriptInterface
+        public String storageInfo() {
+            try {
+                StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+                long total = stat.getTotalBytes();
+                long free = stat.getAvailableBytes();
+                long app = dirSize(new File(getApplicationInfo().dataDir));
+                JSONObject o = new JSONObject();
+                o.put("total", total);
+                o.put("free", free);
+                o.put("used", Math.max(0, total - free));
+                o.put("app", app);
+                return o.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+    }
+
+    private long dirSize(File f) {
+        if (f == null || !f.exists()) return 0;
+        if (f.isFile()) return f.length();
+        long n = 0;
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) n += dirSize(k);
+        return n;
     }
 
     /** 朗读语速：0.5–3.0 倍速，立即对当前引擎生效 */
@@ -1034,7 +1064,7 @@ public class MainActivity extends Activity {
         sb.append("\n常见原因：\n");
         sb.append("1. 不在同一局域网时，192.168.x.x 这类地址外网访问不到；\n");
         sb.append("2. 反向代理域名/端口没通，或域名解析失败；\n");
-        sb.append("3. NAS 上的「番茄书城」应用没启动。\n\n");
+        sb.append("3. NAS 上的「星空书城」应用没启动。\n\n");
         sb.append("可以点「修改服务器地址」填外网地址，例如 https://你的域名");
         errText.setText(sb.toString());
         errText.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);

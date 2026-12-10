@@ -44,11 +44,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // 输出文件名：FanQieShuCheng-<版本>-release.apk（GitHub 不支持中文资产名，用拼音）
+    // 输出文件名：StarryRead-<版本>-release.apk（GitHub 不支持中文资产名，用拼音）
     applicationVariants.all {
         outputs.all {
             val impl = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            impl.outputFileName = "FanQieShuCheng-${defaultConfig.versionName}-release.apk"
+            impl.outputFileName = "StarryRead-${defaultConfig.versionName}-release.apk"
         }
     }
 }

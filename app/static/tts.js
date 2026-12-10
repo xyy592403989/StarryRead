@@ -1,4 +1,4 @@
-/* 番茄书城：听书引擎（1.15.0 从 app.js 拆出） */
+/* 星空书城：听书引擎（1.15.0 从 app.js 拆出） */
 const tts = { playing: false, page: 0, idx: 0, mode: '', voice: '', follow: true, rate: 1, own: null };
 
 const TTS_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];

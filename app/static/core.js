@@ -1,7 +1,7 @@
-/* 番茄书城：基础工具与本地存储（1.15.0 从 app.js 拆出） */
+/* 星空书城：基础工具与本地存储（1.15.0 从 app.js 拆出） */
 const view = document.getElementById('view');
 const header = document.getElementById('hdr');
-let site = { site_name: '番茄书城' };
+let site = { site_name: '星空书城' };
 let hotText = '搜书名、作者或关键词';
 
 const coverBg = t => {
@@ -46,7 +46,7 @@ function offAll() {
 
 function offApi(path) {
   const clean = path.split('?')[0];
-  if (clean === '/api/site') return { site_name: '番茄书城 · 离线', offline: 1 };
+  if (clean === '/api/site') return { site_name: '星空书城 · 离线', offline: 1 };
   if (clean === '/api/hot_words' || clean === '/api/search/suggest') return { items: [] };
   if (clean.indexOf('/api/books/') === 0 && clean.endsWith('/full')) {
     const id = clean.split('/')[3];

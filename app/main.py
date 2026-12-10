@@ -350,7 +350,7 @@ CREATE INDEX IF NOT EXISTS ix_login_fail ON login_fail(ip, ts);
 """
 
 DEFAULT_SETTINGS = {
-    "site_name": "番茄书城",
+    "site_name": "星空书城",
     "comment_badwords": "加微信,加QQ,代写,刷单,博彩,办证,色情,贷款,返利,私聊",
     "site_notice": "本站内容由站长自行上传，仅用于内部演示",
     "icp": "",
@@ -938,10 +938,10 @@ def site_info():
 
 
 APP_VERSION = "1.19.0"
-APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
+APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
-APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
-          "FanQieShuCheng-%s-release.apk")
+APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
+          "StarryRead-%s-release.apk")
 
 
 def _ver_key(ver):
@@ -950,11 +950,11 @@ def _ver_key(ver):
 
 
 def latest_apk():
-    """取 apk 目录里版本号最大的安装包，文件名形如 FanQieShuCheng-1.6.10-release.apk。"""
+    """取 apk 目录里版本号最大的安装包，文件名形如 StarryRead-1.6.10-release.apk。"""
     best, best_ver = None, ""
     try:
-        for p in APK_DIR.glob("FanQieShuCheng-*-release.apk"):
-            m = re.search(r"FanQieShuCheng-([0-9.]+)-release\.apk$", p.name)
+        for p in APK_DIR.glob("StarryRead-*-release.apk"):
+            m = re.search(r"StarryRead-([0-9.]+)-release\.apk$", p.name)
             if not m or p.stat().st_size < 10000:
                 continue
             ver = m.group(1)
@@ -977,7 +977,7 @@ def notes_text():
     return ""
 
 
-REPO_URL = "https://github.com/xyy592403989/novel-site"
+REPO_URL = "https://github.com/xyy592403989/StarryRead"
 REPO_ISSUES = REPO_URL + "/issues"
 REPO_RELEASES = REPO_URL + "/releases"
 LICENSE_NAME = "MIT License"
@@ -1002,7 +1002,7 @@ def _fetch_releases(limit=15):
     items = []
     try:
         req = urllib.request.Request(
-            "https://api.github.com/repos/xyy592403989/novel-site/releases?per_page=%d" % limit,
+            "https://api.github.com/repos/xyy592403989/StarryRead/releases?per_page=%d" % limit,
             headers={"Accept": "application/vnd.github+json", "User-Agent": "novelsite/%s" % APP_VERSION},
         )
         with urllib.request.urlopen(req, timeout=6) as r:
@@ -1040,7 +1040,7 @@ def _fetch_releases(limit=15):
 
 @app.get("/api/about")
 def api_about(request: Request, response: Response):
-    """「关于番茄书城」页数据：项目信息 + 版本信息 + 更新日志。"""
+    """「关于星空书城」页数据：项目信息 + 版本信息 + 更新日志。"""
     rels = _fetch_releases()
     latest = rels[0]["tag"] if rels else APP_VERSION
 
@@ -1054,7 +1054,7 @@ def api_about(request: Request, response: Response):
     response.headers["ETag"] = etag
     response.headers["Cache-Control"] = "public, max-age=120"
     return {
-        "name": "番茄书城",
+        "name": "星空书城",
         "version": APP_VERSION,
         "latest": latest,
         "is_latest": bool(is_latest),
@@ -1073,7 +1073,7 @@ def api_about(request: Request, response: Response):
 def app_version():
     """手机 APK 启动时查版本：永远给「当前版本对应」的安装包，绝不返回旧包。"""
     cfg = settings_dict()
-    name = f"FanQieShuCheng-{APP_VERSION}-release.apk"
+    name = f"StarryRead-{APP_VERSION}-release.apk"
     local = APK_DIR / name
     has_local = local.exists() and local.stat().st_size > 10000
     return {"version": APP_VERSION, "apk_page": APK_PAGE,
@@ -1088,13 +1088,13 @@ def app_version():
 @app.get("/api/app/apk/{name}")
 def app_apk(name: str):
     """站内直出 APK；本地没有这个版本时重定向到 GitHub Release 的同名包，避免下到旧版。"""
-    if not re.match(r"^FanQieShuCheng-[0-9.]+-release\.apk$", name):
+    if not re.match(r"^StarryRead-[0-9.]+-release\.apk$", name):
         raise HTTPException(404, "文件不存在")
     p = APK_DIR / name
     if p.exists() and p.stat().st_size > 10000:
         return FileResponse(str(p), media_type="application/vnd.android.package-archive",
                             filename=name, headers={"Cache-Control": "no-store"})
-    m = re.search(r"FanQieShuCheng-([0-9.]+)-release\.apk$", name)
+    m = re.search(r"StarryRead-([0-9.]+)-release\.apk$", name)
     ver = m.group(1) if m else APP_VERSION
     mirror = (settings_dict().get("apk_mirror") or "").strip()
     target = mirror or (APK_DL % (ver, ver))

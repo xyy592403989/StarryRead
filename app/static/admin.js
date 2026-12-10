@@ -191,7 +191,7 @@ function bindTools() {
     $('tlRestoreMsg').textContent = '恢复中…';
     try {
       const r = await fetch('/api/admin/restore', { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd }).then(x => x.json());
-      $('tlRestoreMsg').textContent = r.ok ? '已恢复：请刷新页面；若数据仍是旧的，重启番茄书城应用后再看' : ('失败：' + (r.detail || ''));
+      $('tlRestoreMsg').textContent = r.ok ? '已恢复：请刷新页面；若数据仍是旧的，重启星空书城应用后再看' : ('失败：' + (r.detail || ''));
     } catch (e) { $('tlRestoreMsg').textContent = '恢复失败：' + (e.message || ''); }
   };
 }
@@ -207,7 +207,7 @@ async function checkServerOutdated() {
     div.className = 'panel';
     div.style.cssText = 'border-left:4px solid #fa8c16;background:#fff7e6;font-size:13px;color:#ad6800;line-height:1.8';
     div.innerHTML = '服务端当前 v' + esc(d.version) + '，GitHub 上已有 v' + esc(d.latest) + '。'
-      + '<a href="https://github.com/xyy592403989/novel-site/releases/latest" target="_blank" rel="noopener" style="color:#d46b08;margin-left:6px">去下载新版 FPK / APK</a>';
+      + '<a href="https://github.com/xyy592403989/StarryRead/releases/latest" target="_blank" rel="noopener" style="color:#d46b08;margin-left:6px">去下载新版 FPK / APK</a>';
     main.insertBefore(div, main.firstChild);
   } catch (e) { }
 }
@@ -715,7 +715,7 @@ $('saveTts').onclick = async () => {
 $('testTts').onclick = async () => {
   $('ttsMsg').textContent = '合成中…';
   try {
-    const r = await fetch('/api/tts?t=' + encodeURIComponent('这是试听，番茄书城朗读已就绪。'));
+    const r = await fetch('/api/tts?t=' + encodeURIComponent('这是试听，星空书城朗读已就绪。'));
     if (!r.ok) throw new Error('接口返回 ' + r.status);
     const blob = await r.blob();
     const a = new Audio(URL.createObjectURL(blob));
