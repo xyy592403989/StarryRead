@@ -129,8 +129,41 @@ const readJSON = k => { try { return JSON.parse(localStorage.getItem(k) || '[]')
 const writeJSON = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
 const getShelf = () => readJSON(SHELF_KEY);
-const saveShelf = l => writeJSON(SHELF_KEY, l);
+const saveShelf = l => { writeJSON(SHELF_KEY, l); try { shelfCloudPush(); } catch (e) { } };
 const inShelf = id => getShelf().some(b => Number(b.id) === Number(id));
+
+// ----- 书架云同步（登录后换机合并，本地改动 1.5 秒内自动上传）-----
+let __shelfPushT = 0, __shelfPullAt = 0;
+function shelfCloudPush() {
+  if (!uTok() || OFFLINE) return;
+  clearTimeout(__shelfPushT);
+  __shelfPushT = setTimeout(async () => {
+    try {
+      const items = getShelf().slice(0, 500).map(b => ({
+        id: Number(b.id), title: b.title || '', author: b.author || '', cover: b.cover || '',
+        chapter_count: Number(b.chapter_count || 0), status: b.status || ''
+      }));
+      await api('/api/shelf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
+    } catch (e) { }
+  }, 1500);
+}
+async function shelfCloudPull(force) {
+  if (!uTok() || OFFLINE) return;
+  if (!force && Date.now() - __shelfPullAt < 30000) return;
+  __shelfPullAt = Date.now();
+  try {
+    const d = await api('/api/shelf');
+    if (!d.login || !d.items || !d.items.length) { if (d.login) shelfCloudPush(); return; }
+    const local = getShelf(), map = new Map(local.map(b => [String(b.id), b]));
+    d.items.forEach(it => {
+      const k = String(it.id);
+      if (!map.has(k)) map.set(k, { id: Number(it.id), title: it.title, author: it.author, cover: it.cover || '',
+        status: it.status || '', chapter_count: it.chapter_count || 0, at: Date.now() });
+    });
+    writeJSON(SHELF_KEY, [...map.values()]);
+    shelfCloudPush();
+  } catch (e) { }
+}
 
 // ----- 设备标识 + 服务端状态（评分/书签/进度，换机也能同步）-----
 const DEV_KEY = 'novel:dev';
@@ -198,6 +231,36 @@ function setFont(v) {
   if (rdBody) { rdBody.style.fontSize = v + 'px'; if (typeof rdLayout === 'function') rdLayout(true); }
   if (!el && !rdBody) route();
 }
+// ---------- 阅读增强：简繁、字体、翻页动画 ----------
+let S2T = null;
+fetch('static/s2t.json').then(r => r.json()).then(m => { S2T = m; }).catch(() => { });
+function hantOn() { return localStorage.getItem('novel:hant') === '1'; }
+function toHant(t) {
+  if (!S2T || !t) return t;
+  return String(t).replace(/[\u4e00-\u9fa5]/g, ch => S2T[ch] || ch);
+}
+function setHant(on) {
+  localStorage.setItem('novel:hant', on ? '1' : '0');
+  toast(on ? '已切换为繁体' : '已切换为简体');
+  if (typeof rd !== 'undefined' && rd && rd.cid) { const cid = rd.cid; const pg = rd.page; renderRead(cid).then(() => { if (typeof rdJumpPos === 'function') rdJumpPos(pg, 1); }); }
+  else route();
+}
+const FONTFAMS = [['sans', '黑体'], ['serif', '宋体'], ['kai', '楷体']];
+const getFontFam = () => localStorage.getItem('novel:fontfam') || 'sans';
+function applyFontFam() {
+  const f = getFontFam();
+  document.body.classList.toggle('rdf-serif', f === 'serif');
+  document.body.classList.toggle('rdf-kai', f === 'kai');
+}
+function setFontFam(f) {
+  localStorage.setItem('novel:fontfam', f);
+  applyFontFam(); refreshReader();
+  toast('字体已切换为' + (FONTFAMS.find(x => x[0] === f) || FONTFAMS[0])[1]);
+}
+const ANIMS = [['none', '无动画'], ['slide', '平移'], ['cover', '覆盖'], ['fade', '淡入']];
+const getAnim = () => localStorage.getItem('novel:rdAnim') || 'slide';
+function setAnim(a) { localStorage.setItem('novel:rdAnim', a); toast('翻页动画：' + (ANIMS.find(x => x[0] === a) || ANIMS[0])[1]); }
+
 // ---------- 外观：跟随系统 / 浅色 / 深色 / 水墨屏 ----------
 const THEMES = [['auto', '跟随系统'], ['light', '浅色模式'], ['dark', '深色模式'], ['paper', '水墨屏模式']];
 const themeName = t => (THEMES.find(x => x[0] === t) || THEMES[0])[1];
@@ -572,6 +635,7 @@ let shelfMetaSync = false;
 
 async function renderShelf(tab) {
   tab = tab || 'shelf';
+  if (tab !== 'history') await shelfCloudPull();
   shelfMetaSync = true;
   headerShelf(tab);
   window.scrollTo(0, 0);
@@ -869,6 +933,12 @@ function openSettings(kind) {
       + '<div class="fs-row" id="pmRow">'
       + [[0.45, '紧凑'], [0.78, '标准'], [1.2, '宽松']].map(x => `<button data-pm="${x[0]}" class="${Math.abs(getPM() - x[0]) < 0.01 ? 'on' : ''}">${x[1]}</button>`).join('')
       + '</div>'
+      + '<div class="set-hd-sub" style="margin-top:12px">正文字体</div>'
+      + '<div class="fs-row" id="famRow">' + FONTFAMS.map(f => `<button data-fam="${f[0]}" class="${getFontFam() === f[0] ? 'on' : ''}">${f[1]}</button>`).join('') + '</div>'
+      + '<div class="set-hd-sub" style="margin-top:12px">翻页动画</div>'
+      + '<div class="fs-row" id="animRow">' + ANIMS.map(a => `<button data-anim="${a[0]}" class="${getAnim() === a[0] ? 'on' : ''}">${a[1]}</button>`).join('') + '</div>'
+      + '<button class="set-row" id="fsHant" style="margin-top:12px"><span>繁体阅读</span><i class="val">' + (hantOn() ? '已开启' : '关闭') + '</i></button>'
+      + '<button class="set-row" id="fsDual"><span>双音色（旁白/对话分开）</span><i class="val">' + (localStorage.getItem('novel:ttsDialogVoice') ? '已开启' : '关闭') + '</i></button>'
       + '<button class="set-row" id="fsNightAuto" style="margin-top:12px"><span>定时夜间（22:00–7:00）</span><i class="val">' + (localStorage.getItem('novel:nightAuto') === '1' ? '已开启' : '关闭') + '</i></button>'
       + '<button class="set-row" id="fsVoice"><span>听书音色</span><i class="val">' + esc(voiceLabel()) + ' ›</i></button>'
       + '<div class="set-note">字号、行距、段距改完立刻重排；阅读页点正文中间可调出设置。长按段落给这一段写评论，下拉加书签。</div>');
@@ -885,6 +955,21 @@ function openSettings(kind) {
     };
     const vs = document.getElementById('fsVoice');
     if (vs) vs.onclick = () => { closeSheet(); openVoiceSheet(); };
+    m.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => {
+      setFontFam(b.getAttribute('data-fam'));
+      m.querySelectorAll('[data-fam]').forEach(x => x.classList.toggle('on', x === b));
+    });
+    m.querySelectorAll('[data-anim]').forEach(b => b.onclick = () => {
+      setAnim(b.getAttribute('data-anim'));
+      m.querySelectorAll('[data-anim]').forEach(x => x.classList.toggle('on', x === b));
+    });
+    const hb = document.getElementById('fsHant');
+    if (hb) hb.onclick = () => { const on = !hantOn(); hb.querySelector('.val').textContent = on ? '已开启' : '关闭'; setHant(on); };
+    const db2 = document.getElementById('fsDual');
+    if (db2) db2.onclick = () => {
+      if (localStorage.getItem('novel:ttsDialogVoice')) { localStorage.removeItem('novel:ttsDialogVoice'); db2.querySelector('.val').textContent = '关闭'; toast('已关闭双音色'); }
+      else { closeSheet(); openVoiceSheet(); toast('在「对话音色」里选一个音色即开启双音色'); }
+    };
     const fsRange = document.getElementById('fsRange');
     if (fsRange) fsRange.oninput = () => { setFont(Number(fsRange.value)); refreshFs(); };
     const refreshFs = () => {
@@ -1231,7 +1316,7 @@ async function renderBook(id) {
     <div class="card">
       <div style="font-size:14px;color:#8f8f99;margin-bottom:10px">内容简介</div>
       <div style="font-size:14px;line-height:1.8;color:#3a3a42">${esc(b.intro || '暂无简介')}</div>
-      ${(b.tags && b.tags.length) ? `<div class="bk-tags">${b.tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+      ${(b.tags && b.tags.length) ? `<div class="bk-tags">${b.tags.map(t => `<span onclick="go('#/tag/${encodeURIComponent(t)}')">${esc(t)}</span>`).join('')}</div>` : ''}
     </div>
     <div class="card" id="likeCard" style="display:none">
       <div class="cm-top"><b>猜你喜欢</b><span>同类好书</span></div>
@@ -1463,12 +1548,24 @@ function speakCurrent() {
   }
   const text = line.t;
   if (tts.mode === 'android' && window.AndroidTTS && window.AndroidTTS.speakLine) {
-    try { window.AndroidTTS.speakLine(text); } catch (e) { tts.playing = false; setPlayUI(); }
+    try {
+      const want = wantVoiceFor(text);
+      if (want && want !== tts.__curV && window.AndroidTTS.setVoice) { window.AndroidTTS.setVoice(want); tts.__curV = want; }
+      window.AndroidTTS.speakLine(text);
+    } catch (e) { tts.playing = false; setPlayUI(); }
   } else if (tts.mode === 'server') {
     serverSpeakLine(text);
   } else {
     webSpeakLine(text);
   }
+}
+
+// 双音色：旁白/对话自动换音色（仅系统离线 TTS 生效）
+function wantVoiceFor(text) {
+  const dv = localStorage.getItem('novel:ttsDialogVoice') || '';
+  if (!dv || tts.mode !== 'android') return '';
+  const talk = /[“「『]/.test(String(text || ''));
+  return talk ? dv : (tts.voice || dv);
 }
 
 // 在线朗读：服务端合成 mp3，WebView 里直接播放
@@ -1689,6 +1786,12 @@ async function openVoiceSheet() {
       const on = cfg.engine === 'auto' && v.n === tts.voice;
       rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="android" data-v="' + esc(v.n) + '"><b>' + esc(v.n) + '</b><span>' + esc(v.l || '') + '</span></button>');
     });
+    const dv = localStorage.getItem('novel:ttsDialogVoice') || '';
+    rows.push('<div class="vh">对话音色（双音色）<small>旁白用上面的音色，引号里的对话自动换这个音色</small></div>');
+    rows.push('<button class="vrow' + (!dv ? ' sel' : '') + '" data-kind="dual" data-v=""><b>关闭双音色</b><span>只用单一音色</span></button>');
+    sys.slice(0, 12).forEach(v => {
+      rows.push('<button class="vrow' + (dv === v.n ? ' sel' : '') + '" data-kind="dual" data-v="' + esc(v.n) + '"><b>' + esc(v.n) + '</b><span>对话用 · ' + esc(v.l || '') + '</span></button>');
+    });
   }
   const list = document.getElementById('rdVoiceList');
   list.innerHTML = rows.length ? rows.join('') : '<div class="empty">没找到可用音色，请先用手机系统安装中文语音包</div>';
@@ -1701,8 +1804,13 @@ async function openVoiceSheet() {
       } else if (kind === 'local') {
         setStore('novel:ttsModel', val);
         setStore('novel:ttsEngine', 'local');
+      } else if (kind === 'dual') {
+        if (val) { setStore('novel:ttsDialogVoice', val); toast('双音色已开启：对话换音色'); }
+        else { localStorage.removeItem('novel:ttsDialogVoice'); toast('已关闭双音色'); }
+        tts.__curV = '';
       } else {
         tts.voice = val;
+        tts.__curV = '';
         setStore('novel:ttsEngine', 'auto');
         if (window.AndroidTTS && window.AndroidTTS.setVoice) {
           try { window.AndroidTTS.setVoice(val); } catch (e) { }
@@ -1914,6 +2022,18 @@ function openParaJump() {
 function rdRenderPage() {
   const body = document.getElementById('rdBody');
   if (!body) return;
+  try {
+    const wrap = document.getElementById('rdWrap');
+    const a = getAnim();
+    if (wrap) {
+      wrap.classList.remove('pg-slide-go', 'pg-slide-back', 'pg-cover-go', 'pg-cover-back', 'pg-fade');
+      if (a !== 'none') {
+        const cls = a === 'fade' ? 'pg-fade' : ('pg-' + a + '-' + ((rd.dir || 1) < 0 ? 'back' : 'go'));
+        void wrap.offsetWidth; wrap.classList.add(cls);
+        setTimeout(() => wrap.classList.remove(cls), 340);
+      }
+    }
+  } catch (e) { }
   const items = rd.sent[rd.page] || [];
   let html = '', open = false, curPi = -1;
   const closePara = () => {
@@ -2007,6 +2127,7 @@ function syncReadPct() {
 }
 
 function rdTurn(delta) {
+  rd.dir = delta > 0 ? 1 : -1;
   if (delta > 0) {
     if (rd.page < rd.pages - 1) { rd.page++; if (tts.playing) tts.follow = false; rdRenderPage(); return; }
     if (rd.next) { location.hash = '#/read/' + rd.next; return; }
@@ -2265,7 +2386,7 @@ async function renderRead(cid) {
   pushState(ch.book_id, { last_ch: ch.id });
   rd = {
     prev: d.prev_id || 0, next: d.next_id || 0, page: 0, pages: 1, sent: [], bookId: ch.book_id,
-    paras: (ch.content || '').split(/\n+/).map(s => s.trim()).filter(Boolean)
+    paras: (hantOn() ? toHant(ch.content || '') : (ch.content || '')).split(/\n+/).map(s => s.trim()).filter(Boolean)
   };
   rd.book = { id: ch.book_id, title: b.title || '', author: b.author || '', cover: b.cover || '' };
   rd.cid = ch.id; rd.ctitle = ch.title || '';
@@ -2282,7 +2403,7 @@ async function renderRead(cid) {
         <span class="rd-sp"></span>
         <button class="rd-tb" id="rdMoreBtn" aria-label="更多">⋮</button>
       </div>
-      <h2 id="rdTitleBtn" class="rd-title" title="点击跳转">${esc(ch.title)}<span class="rd-jump-ic">↕</span></h2>
+      <h2 id="rdTitleBtn" class="rd-title" title="点击跳转">${esc(hantOn() ? toHant(ch.title) : ch.title)}<span class="rd-jump-ic">↕</span></h2>
       <div class="meta">${esc(b.title || '')}${b.author ? ' · ' + esc(b.author) : ''}</div>
       <div class="rd-wrap" id="rdWrap">
         <div class="rd-body" id="rdBody" style="font-size:${getFont()}px"></div>
@@ -2812,6 +2933,27 @@ async function renderCategory(catId) {
     '<div class="empty">这个分类下还没有书</div>'}</div>`;
 }
 
+async function renderTag(name) {
+  headerBack('标签专题');
+  const d = await api('/api/tag?name=' + encodeURIComponent(name) + '&size=40').catch(() => null);
+  if (!d) { view.innerHTML = '<div class="empty">标签加载失败</div>'; return; }
+  view.innerHTML = `<div class="card" style="padding:14px 14px 6px">
+      <div style="font-size:16px;font-weight:600">#${esc(d.name)}</div>
+      <div style="font-size:12px;color:#8f8f99;margin-top:4px">共 ${d.total} 本同标签作品</div>
+    </div>
+    <div class="card list">${(d.items || []).map(rowCard).join('') || '<div class="empty">这个标签下还没有书</div>'}</div>`;
+}
+
+async function renderTags() {
+  headerBack('全部标签');
+  const d = await api('/api/tags').catch(() => ({ items: [] }));
+  view.innerHTML = d.items.length
+    ? `<div class="card" style="display:flex;flex-wrap:wrap;gap:10px;padding:16px">
+        ${d.items.map(t => `<span class="tag" style="cursor:pointer;padding:7px 14px;font-size:13px" onclick="go('#/tag/${encodeURIComponent(t.name)}')">${esc(t.name)} <span style="color:#b0b0b8">${t.count}</span></span>`).join('')}
+      </div>`
+    : '<div class="empty">还没有标签，后台给书籍填标签后这里会自动聚合</div>';
+}
+
 // ---------- 路由 ----------
 async function route() {
   const hash = location.hash || '#/';
@@ -2843,6 +2985,8 @@ async function route() {
     else if (parts[0] === 'mybooks') { setTab('mine'); await renderMyBooks(); }
     else if (parts[0] === 'channel') { setTab('home'); await renderHome(decodeURIComponent(parts[1] || '推荐')); }
     else if (parts[0] === 'category') { setTab('home'); await renderCategory(parts[1]); }
+    else if (parts[0] === 'tag' && parts[1]) { setTab('home'); await renderTag(decodeURIComponent(parts[1])); }
+    else if (parts[0] === 'tags') { setTab('home'); await renderTags(); }
     else if (parts[0] === 'search') { setTab('home'); renderSearch(q); }
     else if (parts[0] === 'collection' && parts[1]) { setTab('home'); await renderCollection(parts[1]); }
     else { setTab('home'); await renderHome('推荐'); }
@@ -2931,6 +3075,7 @@ async function doAuth(mode) {
     try { localStorage.setItem(UTOK_KEY, d.token); } catch (e) { }
     uInfo = null;
     await loadUser(true);
+    shelfCloudPull(true);
     closeSheet();
     toast(mode === 'reg' ? '注册成功，已登录' : '登录成功');
     route();
@@ -3470,8 +3615,14 @@ window.openBookComments = openBookComments;
 window.openBookForm = openBookForm;
 window.openBookChapters = openBookChapters;
 
+// 锁屏/通知栏 MediaSession 回调
+window.ttsPause = () => { if (tts.playing) stopTts(); };
+window.ttsStop = () => { if (tts.playing) stopTts(); };
+window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
+
 (async function boot() {
   applyLook();
+  applyFontFam();
   // 提前预热系统 TTS，点听书时不再等 1-2 秒
   try { if (window.AndroidTTS && window.AndroidTTS.warmup) window.AndroidTTS.warmup(); } catch (e) { }
   applyTheme();

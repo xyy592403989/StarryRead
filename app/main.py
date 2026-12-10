@@ -58,6 +58,9 @@ def admin_token(pwd=None, day=None):
     return hmac.new(b"novel-site-v1", (pwd + "|" + day).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+CH_PUB = "COALESCE(ch.status,1)=1 AND (COALESCE(ch.publish_at,'')='' OR ch.publish_at<=datetime('now','localtime'))"
+CH_PUB_PLAIN = "COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))"
+
 PY_INIT = {}
 try:
     import json as _json
@@ -149,6 +152,12 @@ def book_visible(book, tok=""):
     if not book:
         return False
     owner = int(book.get("owner_id") or 0) if isinstance(book, dict) else int(book["owner_id"] or 0)
+    pv = book.get("public") if isinstance(book, dict) else book["public"]
+    inst = 1 if pv is None else int(pv)
+    if inst <= 0:
+        u0 = cur_user(tok)
+        if not (u0 and int(u0["id"]) == owner):
+            return False
     if owner <= 0:
         return True
     u = cur_user(tok)
@@ -157,7 +166,7 @@ def book_visible(book, tok=""):
     return user_public(owner)
 
 
-PUB_BOOKS = "COALESCE(b.owner_id,0)=0 OR COALESCE(b.owner_id,0) IN (SELECT id FROM users WHERE public=1)"
+PUB_BOOKS = "COALESCE(b.public,1)=1 AND (COALESCE(b.owner_id,0)=0 OR COALESCE(b.owner_id,0) IN (SELECT id FROM users WHERE public=1))"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories(
@@ -380,6 +389,14 @@ def init_db():
             c.execute("ALTER TABLE comments ADD COLUMN para INTEGER DEFAULT 0")
         if "pinned" not in ccols:
             c.execute("ALTER TABLE comments ADD COLUMN pinned INTEGER DEFAULT 0")
+        bcols = [r[1] for r in c.execute("PRAGMA table_info(books)").fetchall()]
+        if "public" not in bcols:
+            c.execute("ALTER TABLE books ADD COLUMN public INTEGER DEFAULT 1")
+        chcols = [r[1] for r in c.execute("PRAGMA table_info(chapters)").fetchall()]
+        if "status" not in chcols:
+            c.execute("ALTER TABLE chapters ADD COLUMN status INTEGER DEFAULT 1")
+        if "publish_at" not in chcols:
+            c.execute("ALTER TABLE chapters ADD COLUMN publish_at TEXT DEFAULT ''")
         scols = [r[1] for r in c.execute("PRAGMA table_info(user_state)").fetchall()]
         if scols and "last_para" not in scols:
             c.execute("ALTER TABLE user_state ADD COLUMN last_para INTEGER DEFAULT 0")
@@ -409,6 +426,17 @@ def init_db():
             role TEXT DEFAULT 'editor',
             enabled INTEGER DEFAULT 1,
             created_at TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS shelf_cloud(
+            user_id INTEGER NOT NULL,
+            book_id INTEGER NOT NULL,
+            title TEXT DEFAULT '',
+            author TEXT DEFAULT '',
+            cover TEXT DEFAULT '',
+            chapter_count INTEGER DEFAULT 0,
+            status TEXT DEFAULT '',
+            updated_at TEXT DEFAULT '',
+            PRIMARY KEY(user_id, book_id)
         );
         CREATE TABLE IF NOT EXISTS audit_log(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -826,7 +854,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.10.1"
+APP_VERSION = "1.11.0"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -1313,9 +1341,9 @@ def home():
     with db() as c:
         cats = rows(c, "SELECT id,name FROM categories ORDER BY sort, id")
         banners = rows(c, "SELECT id,title,image,link FROM ads WHERE position='home_banner' AND enabled=1 ORDER BY sort, id")
-        hot = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+        hot = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                       "FROM books b WHERE " + PUB_BOOKS + " ORDER BY b.views DESC, b.id DESC LIMIT 12")
-        fresh = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+        fresh = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                        "FROM books b WHERE " + PUB_BOOKS + " ORDER BY b.id DESC LIMIT 12")
         feed_ads = rows(c, "SELECT id,title,image,link FROM ads WHERE position='feed' AND enabled=1 ORDER BY sort, id")
     return {"banners": banners, "categories": cats, "hot": hot, "fresh": fresh, "feed_ads": feed_ads}
@@ -1346,7 +1374,7 @@ def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
             except Exception:
                 pass
         total = c.execute("SELECT COUNT(*) FROM books b" + w, params).fetchone()[0]
-        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                         "FROM books b" + w + " ORDER BY b.views DESC, b.id DESC LIMIT ? OFFSET ?",
                      params + [size, (page - 1) * size])
     out = {"total": total, "page": page, "size": size, "items": items}
@@ -1370,7 +1398,7 @@ def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8, dis_i
         w_cat, w_hot, w_new = 3.0, 9.0, 2.0
 
     with db() as c:
-        books = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+        books = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                         "FROM books b WHERE " + PUB_BOOKS)
         liked_cats = set()
         if liked_ids:
@@ -1459,7 +1487,7 @@ def book_detail(book_id: int, x_user_token: str = Header(default="")):
         if not book_visible(dict(b), x_user_token):
             raise HTTPException(404, "书籍不存在")
         c.execute("UPDATE books SET views=views+1 WHERE id=?", (book_id,))
-        ch = rows(c, "SELECT id, idx, title FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,))
+        ch = rows(c, "SELECT id, idx, title FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN + " ORDER BY idx, id", (book_id,))
     book = dict(b)
     book["views"] = (book.get("views") or 0) + 1
     with db() as c2:
@@ -1484,8 +1512,8 @@ def book_toc(book_id: int, offset: int = 0, limit: int = 80, x_user_token: str =
                       (book_id,)).fetchone()
         if not b or not book_visible(dict(b), x_user_token):
             raise HTTPException(404, "书籍不存在")
-        total = c.execute("SELECT COUNT(*) FROM chapters WHERE book_id=?", (book_id,)).fetchone()[0]
-        items = rows(c, "SELECT id, idx, title FROM chapters WHERE book_id=? ORDER BY idx, id LIMIT ? OFFSET ?",
+        total = c.execute("SELECT COUNT(*) FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN, (book_id,)).fetchone()[0]
+        items = rows(c, "SELECT id, idx, title FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN + " ORDER BY idx, id LIMIT ? OFFSET ?",
                      (book_id, limit, offset))
     return {"total": total, "items": items, "has_more": offset + limit < total}
 
@@ -1496,10 +1524,10 @@ def chapter_detail(chapter_id: int, x_user_token: str = Header(default="")):
         ch = c.execute("SELECT * FROM chapters WHERE id=?", (chapter_id,)).fetchone()
         if not ch:
             raise HTTPException(404, "章节不存在")
-        prev = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx<? ORDER BY idx DESC, id DESC LIMIT 1",
-                         (ch["book_id"], ch["idx"])).fetchone()
-        nxt = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx>? ORDER BY idx, id LIMIT 1",
-                        (ch["book_id"], ch["idx"])).fetchone()
+        prev = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx<? AND " + CH_PUB_PLAIN +
+                         " ORDER BY idx DESC, id DESC LIMIT 1", (ch["book_id"], ch["idx"])).fetchone()
+        nxt = c.execute("SELECT id FROM chapters WHERE book_id=? AND idx>? AND " + CH_PUB_PLAIN +
+                        " ORDER BY idx, id LIMIT 1", (ch["book_id"], ch["idx"])).fetchone()
         book = c.execute("SELECT id, title, author, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
                          (ch["book_id"],)).fetchone()
     if book and not book_visible(dict(book), x_user_token):
@@ -1536,7 +1564,7 @@ def book_search(book_id: int, q: str = "", limit: int = 20, offset: int = 0,
             chs = [c.execute("SELECT id, idx, title, content FROM chapters WHERE id=?", (i,)).fetchone() for i in ids]
             chs = [x for x in chs if x]
         else:
-            chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? ORDER BY idx, id",
+            chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN + " ORDER BY idx, id",
                             (book_id,)).fetchall()
 
     items, total = [], 0
@@ -1568,7 +1596,7 @@ def book_full(book_id: int, x_user_token: str = Header(default="")):
                       (book_id,)).fetchone()
         if not b or not book_visible(dict(b), x_user_token):
             raise HTTPException(404, "书籍不存在")
-        chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? ORDER BY idx, id", (book_id,)).fetchall()
+        chs = c.execute("SELECT id, idx, title, content FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN + " ORDER BY idx, id", (book_id,)).fetchall()
     return {"book": dict(b), "chapters": [dict(x) for x in chs]}
 
 
@@ -1710,7 +1738,7 @@ def admin_books(q: str = "", page: int = 1, size: int = 20, x_admin_token: str =
         w = " WHERE title LIKE ?" if q.strip() else ""
         params = [f"%{q.strip()}%"] if q.strip() else []
         total = c.execute("SELECT COUNT(*) FROM books" + w, params).fetchone()[0]
-        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count FROM books b"
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count FROM books b"
                         + w + " ORDER BY b.id DESC LIMIT ? OFFSET ?", params + [size, (page - 1) * size])
     return {"total": total, "items": items}
 
@@ -1763,13 +1791,15 @@ def admin_book_delete(book_id: int, request: Request, x_admin_token: str = Heade
 def admin_chapters(book_id: int, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     with db() as c:
-        return rows(c, "SELECT id, idx, title, LENGTH(content) AS len FROM chapters WHERE book_id=? ORDER BY idx, id",
+        return rows(c, "SELECT id, idx, title, LENGTH(content) AS len, COALESCE(status,1) AS status, COALESCE(publish_at,'') AS publish_at FROM chapters WHERE book_id=? ORDER BY idx, id",
                     (book_id,))
 
 
 class ChapterIn(BaseModel):
     title: str
     content: str = ""
+    status: int = 1          # 0=草稿，1=已发布
+    publish_at: str = ""     # 定时发布，格式 YYYY-MM-DD HH:MM，留空立即发布
 
 
 @app.post("/api/admin/books/{book_id}/chapters")
@@ -1779,8 +1809,9 @@ def admin_chapter_add(book_id: int, body: ChapterIn, x_admin_token: str = Header
         if not c.execute("SELECT 1 FROM books WHERE id=?", (book_id,)).fetchone():
             raise HTTPException(404, "书籍不存在")
         seq = c.execute("SELECT COALESCE(MAX(idx),0)+1 FROM chapters WHERE book_id=?", (book_id,)).fetchone()[0]
-        cur = c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
-                        (book_id, seq, body.title, body.content, now()))
+        cur = c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at,status,publish_at) VALUES(?,?,?,?,?,?,?)",
+                        (book_id, seq, body.title, body.content, now(),
+                         1 if body.status else 0, (body.publish_at or "").strip()[:19]))
         c.execute("UPDATE books SET updated_at=? WHERE id=?", (now(), book_id))
     return {"id": cur.lastrowid, "idx": seq}
 
@@ -1823,8 +1854,20 @@ def admin_chapter_update(chapter_id: int, body: ChapterIn, x_admin_token: str = 
     with db() as c:
         if not c.execute("SELECT 1 FROM chapters WHERE id=?", (chapter_id,)).fetchone():
             raise HTTPException(404, "章节不存在")
-        c.execute("UPDATE chapters SET title=?, content=? WHERE id=?", (body.title, body.content, chapter_id))
+        c.execute("UPDATE chapters SET title=?, content=?, status=?, publish_at=? WHERE id=?",
+                  (body.title, body.content, 1 if body.status else 0, (body.publish_at or "").strip()[:19], chapter_id))
     return {"ok": True}
+
+
+@app.get("/api/admin/chapters/{chapter_id}")
+def admin_chapter_get(chapter_id: int, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        ch = c.execute("SELECT id, book_id, idx, title, content, COALESCE(status,1) AS status, "
+                       "COALESCE(publish_at,'') AS publish_at FROM chapters WHERE id=?", (chapter_id,)).fetchone()
+    if not ch:
+        raise HTTPException(404, "章节不存在")
+    return dict(ch)
 
 
 @app.delete("/api/admin/chapters/{chapter_id}")
@@ -2508,7 +2551,7 @@ def user_books(x_user_token: str = Header(default="")):
     if not u:
         raise HTTPException(401, "未登录")
     with db() as c:
-        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                         "FROM books b WHERE COALESCE(b.owner_id,0)=? ORDER BY b.id DESC", (u["id"],))
     return {"total": len(items), "items": items, "public": u["public"], "nickname": u["nickname"]}
 
@@ -2873,7 +2916,7 @@ def admin_user_enable(uid: int, body: PublicIn, x_admin_token: str = Header(defa
 def rank_list(type: str = "hot", limit: int = 20):
     """榜单：hot 人气、new 最新、done 完结、top 评分、rising 飙升（近 30 天新书按人气）。"""
     limit = min(50, max(5, limit))
-    base = ("SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+    base = ("SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
             "FROM books b WHERE " + PUB_BOOKS)
     with db() as c:
         if type == "new":
@@ -2883,7 +2926,7 @@ def rank_list(type: str = "hot", limit: int = 20):
         elif type == "rising":
             items = rows(c, base + " AND b.id DESC ORDER BY b.views DESC, b.id DESC LIMIT ?", (limit,))
         elif type == "top":
-            items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count, "
+            items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count, "
                             "(SELECT COALESCE(AVG(score),0) FROM user_state WHERE book_id=b.id AND score>0) AS avg_score, "
                             "(SELECT COUNT(*) FROM user_state WHERE book_id=b.id AND score>0) AS rate_count "
                             "FROM books b WHERE " + PUB_BOOKS +
@@ -2941,7 +2984,7 @@ def collection_detail(cid: int):
         col = c.execute("SELECT * FROM collections WHERE id=?", (cid,)).fetchone()
         if not col:
             raise HTTPException(404, "书单不存在")
-        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                         "FROM collection_books cb JOIN books b ON b.id=cb.book_id "
                         "WHERE cb.collection_id=? AND (" + PUB_BOOKS + ") ORDER BY cb.sort, b.id", (cid,))
     return {"collection": dict(col), "items": items}
@@ -3088,7 +3131,7 @@ def shelf_meta(ids: str = ""):
         return {"items": []}
     with db() as c:
         items = rows(c, "SELECT b.id, b.status, "
-                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                         "FROM books b WHERE b.id IN (%s)" % ",".join("?" * len(nums)), nums)
     return {"items": items, "at": int(time.time())}
 
@@ -3101,7 +3144,7 @@ def book_similar(book_id: int, limit: int = 6):
         if not b:
             return {"items": []}
         cat = b["category_id"] or 0
-        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+        items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                         "FROM books b WHERE (" + PUB_BOOKS + ") AND b.id<>? "
                         "ORDER BY (b.category_id=?) DESC, b.views DESC, ABS(b.id-?) ASC LIMIT ?",
                      (book_id, cat, book_id, limit))
@@ -3280,12 +3323,12 @@ def search_full(q: str = "", page: int = 0, size: int = 20):
             qmarks = ",".join("?" * len(ids))
             chs = rows(c, "SELECT ch.id, ch.book_id, ch.idx, ch.title, ch.content, b.title AS book_title, b.author "
                           "FROM chapters ch JOIN books b ON b.id=ch.book_id "
-                          "WHERE ch.id IN (" + qmarks + ") AND (" + PUB_BOOKS.replace("b.", "b.") + ") "
+                          "WHERE ch.id IN (" + qmarks + ") AND " + CH_PUB + " AND (" + PUB_BOOKS.replace("b.", "b.") + ") "
                           "ORDER BY b.views DESC, ch.book_id, ch.idx LIMIT 400", tuple(ids))
         else:
             chs = rows(c, "SELECT ch.id, ch.book_id, ch.idx, ch.title, ch.content, b.title AS book_title, b.author "
                           "FROM chapters ch JOIN books b ON b.id=ch.book_id "
-                          "WHERE ch.content LIKE ? AND (" + PUB_BOOKS + ") "
+                          "WHERE ch.content LIKE ? AND " + CH_PUB + " AND (" + PUB_BOOKS + ") "
                           "ORDER BY b.views DESC, ch.book_id, ch.idx LIMIT 200", (like,))
     hits = []
     for ch in chs:
@@ -3313,7 +3356,7 @@ def author_page(name: str = "", limit: int = 60):
     limit = min(100, max(1, limit))
     with db() as c:
         items = rows(c, "SELECT b.id, b.title, b.author, b.cover, b.views, b.status, b.intro, "
-                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count "
+                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                         "FROM books b WHERE " + PUB_BOOKS + " AND b.author=? ORDER BY b.views DESC LIMIT ?",
                      (nm, limit))
         total_views = c.execute("SELECT COALESCE(SUM(views),0) FROM books WHERE author=?", (nm,)).fetchone()[0]
@@ -3371,10 +3414,10 @@ def follow_updates(x_user_token: str = Header(default="")):
         return {"login": False, "items": [], "count": 0}
     with db() as c:
         items = rows(c, "SELECT f.book_id, b.title, b.cover, f.last_ch, "
-                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id) AS chapter_count, "
+                        "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count, "
                         "(SELECT MAX(id) FROM chapters WHERE book_id=b.id) AS newest_ch "
                         "FROM follows f JOIN books b ON b.id=f.book_id WHERE f.user_id=? "
-                        "AND (SELECT COUNT(*) FROM chapters WHERE book_id=b.id) > f.last_ch "
+                        "AND (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) > f.last_ch "
                         "ORDER BY b.id DESC LIMIT 60", (int(u["id"]),))
     return {"login": True, "items": items, "count": len(items)}
 
@@ -3479,6 +3522,149 @@ def admin_book_stats(book_id: int, x_admin_token: str = Header(default="")):
     rate = round((done / readers) * 100, 1) if readers else 0
     return {"book": dict(b), "chapters": chapters, "comments": comments, "readers": readers,
             "read_minutes": round(secs / 60), "finish_rate": rate}
+
+
+# ---------------- 1.11.0：定时发布/批量上下架/CSV 导出/标签专题/书架云同步 ----------------
+
+@app.post("/api/admin/books/batch-status")
+def admin_batch_status(body: dict, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    ids = [int(x) for x in (body.get("ids") or [])][:500]
+    st = body.get("status") or "连载"
+    if not ids:
+        raise HTTPException(400, "没选书")
+    with db() as c:
+        c.executemany("UPDATE books SET status=? WHERE id=?", [(st, i) for i in ids])
+    _CACHE.clear()
+    audit(request, "批量改状态", "%d 本 → %s" % (len(ids), st))
+    return {"ok": True, "count": len(ids)}
+
+
+@app.post("/api/admin/books/batch-public")
+def admin_batch_public(body: dict, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    ids = [int(x) for x in (body.get("ids") or [])][:500]
+    if not ids:
+        raise HTTPException(400, "没选书")
+    pub = 1 if int(body.get("public") or 0) else 0
+    with db() as c:
+        c.executemany("UPDATE books SET public=? WHERE id=?", [(pub, i) for i in ids])
+    _CACHE.clear()
+    audit(request, "批量上下架", "%d 本 → public=%d" % (len(ids), pub))
+    return {"ok": True, "count": len(ids)}
+
+
+@app.post("/api/admin/chapters/batch-del")
+def admin_chapters_batch_del(body: dict, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    ids = [int(x) for x in (body.get("ids") or [])][:500]
+    if not ids:
+        raise HTTPException(400, "没选章节")
+    with db() as c:
+        c.executemany("DELETE FROM chapters WHERE id=?", [(i,) for i in ids])
+    audit(request, "批量删章节", str(len(ids)))
+    return {"ok": True, "count": len(ids)}
+
+
+def _csv_response(header, lines, name):
+    body = "\ufeff" + ",".join(header) + "\n" + "\n".join(lines)
+    return Response(content=body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=%s.csv" % name})
+
+
+@app.get("/api/admin/export/comments.csv")
+def export_comments(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        items = rows(c, "SELECT c.id, b.title, c.chapter_id, c.nickname, c.content, c.likes, c.status, c.created_at "
+                        "FROM comments c LEFT JOIN books b ON b.id=c.book_id ORDER BY c.id DESC LIMIT 5000")
+    esc = lambda v: '"' + str(v == None and "" or v).replace('"', '""') + '"'
+    lines = [",".join(esc(x[k]) for k in ("id", "title", "chapter_id", "nickname", "content", "likes", "status", "created_at"))
+             for x in items]
+    return _csv_response(["ID", "书籍", "章节ID", "昵称", "内容", "赞", "状态", "时间"], lines, "comments")
+
+
+@app.get("/api/admin/export/readtime.csv")
+def export_readtime(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as c:
+        items = rows(c, "SELECT t.day, b.title, t.device, t.seconds FROM read_time t "
+                        "LEFT JOIN books b ON b.id=t.book_id ORDER BY t.day DESC, t.seconds DESC LIMIT 5000")
+    esc = lambda v: '"' + str(v == None and "" or v).replace('"', '""') + '"'
+    lines = [",".join(esc(x[k]) for k in ("day", "title", "device", "seconds")) for x in items]
+    return _csv_response(["日期", "书籍", "设备", "秒数"], lines, "readtime")
+
+
+@app.get("/api/tag")
+def tag_page(name: str = "", page: int = 1, size: int = 20):
+    """标签专题页：按标签聚合书籍。"""
+    nm = (name or "").strip()
+    if not nm:
+        raise HTTPException(404, "标签不存在")
+    size = min(40, max(5, size)); page = max(1, page)
+    with db() as c:
+        w = "(" + PUB_BOOKS + ") AND (b.tags LIKE ? OR b.tags LIKE ?)"
+        total = c.execute("SELECT COUNT(*) FROM books b WHERE " + w, ("%" + nm + "%", nm + "%")).fetchone()[0]
+        items = rows(c, "SELECT b.* FROM books b WHERE " + w + " ORDER BY b.views DESC LIMIT ? OFFSET ?",
+                     ("%" + nm + "%", nm + "%", size, (page - 1) * size))
+    return {"name": nm, "total": total, "items": items}
+
+
+@app.get("/api/tags")
+def tags_cloud(limit: int = 30):
+    """热门标签：从 books.tags 里拆开统计。"""
+    limit = min(60, max(5, limit))
+    with db() as c:
+        raw = c.execute("SELECT tags FROM books WHERE COALESCE(tags,'')<>''").fetchall()
+    cnt = {}
+    for r in raw:
+        tg = (r["tags"] or "").strip()
+        names = []
+        if tg.startswith("["):
+            try:
+                names = [str(x) for x in json.loads(tg)]
+            except Exception:
+                names = []
+        else:
+            names = re.split(r"[,\s，]+", tg)
+        for t in names:
+            t = t.strip().strip('"')
+            if t:
+                cnt[t] = cnt.get(t, 0) + 1
+    arr = sorted(cnt.items(), key=lambda x: -x[1])[:limit]
+    return {"items": [{"name": k, "count": v} for k, v in arr]}
+
+
+class ShelfIn(BaseModel):
+    items: list = []
+
+
+@app.get("/api/shelf")
+def shelf_cloud_get(x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        return {"login": False, "items": []}
+    with db() as c:
+        items = rows(c, "SELECT book_id AS id, title, author, cover, chapter_count, status, updated_at "
+                        "FROM shelf_cloud WHERE user_id=? ORDER BY updated_at DESC LIMIT 500", (int(u["id"]),))
+    return {"login": True, "items": items}
+
+
+@app.post("/api/shelf")
+def shelf_cloud_put(body: ShelfIn, x_user_token: str = Header(default="")):
+    """书架云同步：整本覆盖式写入（最多 500 本），换手机登录后自动合并。"""
+    u = cur_user(x_user_token)
+    if not u:
+        return {"ok": False, "login": False}
+    rows_in = [x for x in (body.items or []) if isinstance(x, dict) and x.get("id")][:500]
+    with db() as c:
+        c.execute("DELETE FROM shelf_cloud WHERE user_id=?", (int(u["id"]),))
+        for x in rows_in:
+            c.execute("INSERT OR REPLACE INTO shelf_cloud(user_id,book_id,title,author,cover,chapter_count,status,updated_at) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (int(u["id"]), int(x.get("id")), str(x.get("title") or "")[:80], str(x.get("author") or "")[:40],
+                       str(x.get("cover") or "")[:300], int(x.get("chapter_count") or 0), str(x.get("status") or "")[:10], now()))
+    return {"ok": True, "count": len(rows_in)}
 
 
 # ---------------- 静态页面 ---------------------------

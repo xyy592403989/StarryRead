@@ -202,7 +202,7 @@ button{font-family:inherit;border:0;background:none;color:inherit;padding:0}
 .detail-hero h1{margin:0;font-size:19px;line-height:1.35}
 .detail-hero .au{margin-top:8px;font-size:13px;color:#8f8f99}
 .detail-hero .tags{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
-.tag{display:inline-block;padding:2px 8px;border-radius:4px;background:#f4f4f6;color:#6b6b74;font-size:12px}
+.tag{display:inline-block;white-space:nowrap;padding:2px 8px;border-radius:4px;background:#f4f4f6;color:#6b6b74;font-size:12px}
 .tag.orange{background:var(--primary-soft);color:#e78340}
 .detail-hero .sc{font-size:15px;font-weight:700;color:#ff5a1f}
 
@@ -645,3 +645,18 @@ body.night .nt-item.unread{background:#241a16}
 .nt-t{font-size:13.5px;color:#333;margin:3px 0;line-height:1.6}
 .nt-d{font-size:11px;color:#a8adb6}
 body.night .nt-t{color:#ddd}
+
+/* ---------- 1.11.0 阅读字体/翻页动画/标签专题 ---------- */
+body.rdf-serif .rd-body,body.rdf-serif .reader .content{font-family:"Songti SC","Noto Serif CJK SC","SimSun",Georgia,serif}
+body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiTi","STKaiti","Noto Serif CJK SC",serif}
+@keyframes pgSlideGo{from{transform:translateX(28%);opacity:.35}to{transform:translateX(0);opacity:1}}
+@keyframes pgSlideBack{from{transform:translateX(-28%);opacity:.35}to{transform:translateX(0);opacity:1}}
+@keyframes pgCoverGo{from{transform:translateX(100%);box-shadow:-6px 0 16px rgba(0,0,0,.16)}to{transform:translateX(0)}}
+@keyframes pgCoverBack{from{transform:translateX(-12%);opacity:.5}to{transform:translateX(0);opacity:1}}
+@keyframes pgFade{from{opacity:.25}to{opacity:1}}
+.rd-wrap.pg-slide-go{animation:pgSlideGo .3s ease-out}
+.rd-wrap.pg-slide-back{animation:pgSlideBack .3s ease-out}
+.rd-wrap.pg-cover-go{animation:pgCoverGo .3s cubic-bezier(.2,.8,.2,1)}
+.rd-wrap.pg-cover-back{animation:pgCoverBack .3s ease-out}
+.rd-wrap.pg-fade{animation:pgFade .28s ease-out}
+.tag-page-head{padding:16px 16px 8px}

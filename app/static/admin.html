@@ -82,6 +82,7 @@
     <nav class="tabs">
       <button class="on" data-tab="books"><i>📚</i>书籍</button>
       <button data-tab="rec"><i>✨</i>智能推荐</button>
+      <button data-tab="chapters"><i>📄</i>章节</button>
       <button data-tab="cats"><i>🏷️</i>分类</button>
       <button data-tab="tts"><i>🎧</i>语音听书</button>
       <button data-tab="collections"><i>🗂️</i>书单</button>
@@ -168,7 +169,33 @@
       </div>
     </div>
 
-    <div id="tab-chapters" class="tabpane" style="display:none"></div>
+    <div id="tab-chapters" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>章节草稿 / 定时发布</h3>
+        <label>选择书籍</label>
+        <select id="chBook"></select>
+        <div class="btnline" style="margin:10px 0">
+          <button class="btn2" id="chNew">＋ 新增章节</button>
+          <button class="btn2 gray" id="chDelSel">删除勾选</button>
+          <span class="hint">草稿和未到时间的章节前台看不到，到点自动上线</span>
+        </div>
+        <div id="chList"></div>
+      </div>
+      <div class="panel" id="chEditPanel" style="display:none">
+        <h3 id="chEditTitle">编辑章节</h3>
+        <input type="hidden" id="chId">
+        <label>章节标题</label>
+        <input id="chTitle" placeholder="第1章 初到">
+        <label>正文</label>
+        <textarea id="chContent" style="min-height:240px"></textarea>
+        <div class="row2">
+          <div><label>状态</label><select id="chStatus"><option value="1">已发布</option><option value="0">草稿（前台不可见）</option></select></div>
+          <div><label>定时发布（留空立即发布）</label><input id="chPublish" placeholder="2026-12-11 08:00"></div>
+        </div>
+        <div class="btnline"><button class="btn2" id="chSave">保存章节</button><button class="btn2 gray" id="chCancel">取消</button></div>
+        <div class="ok" id="chMsg"></div>
+      </div>
+    </div>
 
     <div id="tab-rec" class="tabpane" style="display:none">
       <div class="panel">
@@ -292,6 +319,14 @@
       <div class="panel">
         <h3>数据看板</h3>
         <div id="stCards" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px"></div>
+      </div>
+      <div class="panel">
+        <h3>数据导出（CSV，Excel 可直接打开）</h3>
+        <div class="btnline">
+          <button class="btn2 gray" onclick="exportCsv('comments')">导出评论</button>
+          <button class="btn2 gray" onclick="exportCsv('readtime')">导出阅读时长</button>
+        </div>
+        <div class="hint">评论含书籍/章节/昵称/内容/赞/状态/时间；阅读时长按天+书籍+设备汇总。</div>
       </div>
       <div class="panel">
         <h3>近 7 天</h3>

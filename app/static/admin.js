@@ -39,7 +39,7 @@ $('loginBtn').onclick = async () => {
 };
 
 // ---------- tab ----------
-const TAB_TITLES = { books: '书籍', rec: '智能推荐', cats: '分类', tts: '语音听书', collections: '书单',
+const TAB_TITLES = { books: '书籍', chapters: '章节', rec: '智能推荐', cats: '分类', tts: '语音听书', collections: '书单',
   comments: '评论', users: '用户', stats: '数据', tools: '工具', about: '关于' };
 document.querySelectorAll('.tabs button').forEach(btn => {
   btn.onclick = () => {
@@ -49,6 +49,7 @@ document.querySelectorAll('.tabs button').forEach(btn => {
     btn.classList.add('on');
     document.querySelectorAll('.tabpane').forEach(p => p.style.display = 'none');
     $('tab-' + btn.dataset.tab).style.display = 'block';
+    if (btn.dataset.tab === 'chapters') initChapters();
     if (btn.dataset.tab === 'about') loadAbout();
     if (btn.dataset.tab === 'stats') loadStats();
     if (btn.dataset.tab === 'tools') bindTools();
@@ -338,6 +339,10 @@ async function loadBooks() {
   $('booksTable').innerHTML = d.items.length ? `<div class="batchbar">
       <select id="bcatSel">${catCache.map(c => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('')}</select>
       <button class="mini" id="bcatGo">批量改分类</button>
+      <select id="bstSel"><option>连载</option><option>完结</option></select>
+      <button class="mini" id="bstGo">批量改状态</button>
+      <button class="mini" id="bstPub">批量上架</button>
+      <button class="mini" id="bstDown">批量下架</button>
       <span class="hint">先勾选左侧书名</span>
     </div><table>
     <tr><th>选</th><th>封面</th><th>书名</th><th>作者</th><th>分类</th><th>章节</th><th>操作</th></tr>
@@ -352,6 +357,26 @@ async function loadBooks() {
         <button class="mini" onclick="delBook(${b.id})">删除</button>
       </td></tr>`).join('')}</table>` : '<div class="hint">还没有书</div>';
   document.querySelectorAll('#booksTable [data-st]').forEach(b => b.onclick = () => showBookStats(Number(b.dataset.st)));
+  const pick = () => [...document.querySelectorAll('.bkck:checked')].map(x => Number(x.value));
+  const bst = async (body) => {
+    try { const r = await api('/api/admin/books/batch-status', json('POST', body)); alert('已处理 ' + r.count + ' 本'); loadBooks(); }
+    catch (e) { alert('失败：' + e.message); }
+  };
+  const go = $('bstGo');
+  if (go) go.onclick = () => {
+    const ids = pick(); if (!ids.length) return alert('先勾选书籍');
+    bst({ ids, status: $('bstSel').value });
+  };
+  const pub = $('bstPub'), down = $('bstDown');
+  if (pub) pub.onclick = () => {
+    const ids = pick(); if (!ids.length) return alert('先勾选书籍');
+    api('/api/admin/books/batch-public', json('POST', { ids, public: 1 })).then(r => { alert('已上架 ' + r.count + ' 本'); loadBooks(); }).catch(e => alert('失败：' + e.message));
+  };
+  if (down) down.onclick = () => {
+    const ids = pick(); if (!ids.length) return alert('先勾选书籍');
+    if (!confirm('下架后前台看不到，确定下架 ' + ids.length + ' 本？')) return;
+    api('/api/admin/books/batch-public', json('POST', { ids, public: 0 })).then(r => { alert('已下架 ' + r.count + ' 本'); loadBooks(); }).catch(e => alert('失败：' + e.message));
+  };
   const bg = $('bcatGo');
   if (bg) bg.onclick = async () => {
     const ids = [...document.querySelectorAll('.bkck:checked')].map(x => Number(x.value));
@@ -736,3 +761,107 @@ async function boot() {
 }
 
 if (token) boot();
+
+/* ---------- 1.11.0 章节草稿/定时发布 ---------- */
+let chBookId = 0, chBound = false;
+async function initChapters() {
+  try {
+    const d = await api('/api/admin/books?size=500');
+    const sel = $('chBook');
+    if (sel && !sel.options.length) {
+      sel.innerHTML = d.items.map(b => `<option value="${b.id}">${esc(b.title)}（${b.chapter_count}章）</option>`).join('');
+    }
+    if (!chBound) {
+      chBound = true;
+      sel.onchange = () => { chBookId = Number(sel.value); loadChapterList(); };
+      $('chNew').onclick = () => openChapter(null);
+      $('chSave').onclick = saveChapter;
+      $('chCancel').onclick = () => { $('chEditPanel').style.display = 'none'; };
+      $('chDelSel').onclick = async () => {
+        const ids = [...document.querySelectorAll('.chck:checked')].map(x => Number(x.value));
+        if (!ids.length) return alert('先勾选章节');
+        if (!confirm('删除 ' + ids.length + ' 章？不可恢复')) return;
+        try { const r = await api('/api/admin/chapters/batch-del', json('POST', { ids })); alert('已删除 ' + r.count + ' 章'); loadChapterList(); }
+        catch (e) { alert('失败：' + e.message); }
+      };
+    }
+    if (sel.value) { chBookId = Number(sel.value); loadChapterList(); }
+  } catch (e) { alert('读取书籍失败：' + e.message); }
+}
+function openChapter(ch) {
+  $('chEditTitle').textContent = ch ? '编辑章节「' + ch.title + '」' : '新增章节';
+  $('chId').value = ch ? ch.id : '';
+  $('chTitle').value = ch ? ch.title : '';
+  $('chContent').value = ch ? (ch.content || '') : '';
+  $('chStatus').value = ch && Number(ch.status) === 0 ? '0' : '1';
+  $('chPublish').value = ch ? (ch.publish_at || '') : '';
+  $('chMsg').textContent = '';
+  $('chEditPanel').style.display = 'block';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+async function loadChapterList() {
+  if (!chBookId) return;
+  try {
+    const d = await api('/api/admin/books/' + chBookId + '/chapters');
+    const items = Array.isArray(d) ? d : (d.items || []);
+    $('chList').innerHTML = items.length ? `<table>
+      <tr><th>选</th><th>序</th><th>标题</th><th>字数</th><th>状态</th><th>定时</th><th>操作</th></tr>
+      ${items.map(c => {
+        const draft = Number(c.status) === 0;
+        const future = c.publish_at && c.publish_at > new Date().toISOString().slice(0, 16).replace('T', ' ');
+        const tag = draft ? '草稿' : (future ? '待发布' : '已上线');
+        return `<tr>
+          <td><input type="checkbox" class="chck" value="${c.id}"></td>
+          <td>${c.idx}</td><td>${esc(c.title)}</td><td>${c.len}</td>
+          <td><span class="tag ${draft ? 'warn' : ''}">${tag}</span></td>
+          <td>${esc(c.publish_at || '-')}</td>
+          <td><button class="mini" data-edit="${c.id}">编辑</button>
+          <button class="mini" data-del="${c.id}">删除</button></td></tr>`;
+      }).join('')}</table>` : '<div class="hint">这本书还没有章节</div>';
+    document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editChapter(Number(b.dataset.edit)));
+    document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+      if (!confirm('删除这一章？不可恢复')) return;
+      try { await api('/api/admin/chapters/' + Number(b.dataset.del), { method: 'DELETE' }); loadChapterList(); }
+      catch (e) { alert('失败：' + e.message); }
+    });
+  } catch (e) { $('chList').innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
+}
+async function editChapter(id) {
+  try { const ch = await api('/api/admin/chapters/' + id); openChapter(ch); }
+  catch (e) { alert('读取失败：' + e.message); }
+}
+async function saveChapter() {
+  const t = $('chTitle').value.trim();
+  if (!t) { $('chMsg').textContent = '章节标题不能为空'; return; }
+  const body = { title: t, content: $('chContent').value, status: Number($('chStatus').value),
+                 publish_at: $('chPublish').value.trim() };
+  const id = $('chId').value;
+  try {
+    $('chMsg').textContent = '保存中…';
+    if (id) await api('/api/admin/chapters/' + id, json('PUT', body));
+    else await api('/api/admin/books/' + chBookId + '/chapters', json('POST', body));
+    $('chMsg').textContent = '已保存';
+    $('chEditPanel').style.display = 'none';
+    loadChapterList(); loadBooks();
+  } catch (e) { $('chMsg').textContent = '保存失败：' + e.message; }
+}
+
+/* ---------- 1.11.0 CSV 导出 ---------- */
+async function exportCsv(kind) {
+  try {
+    const r = await fetch('/api/admin/export/' + kind + '.csv', { headers: { 'X-Admin-Token': token } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = kind + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  } catch (e) { alert('导出失败：' + e.message); }
+}
+
+/* ---------- 1.11.0 后台快捷键 ---------- */
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key === 's') { e.preventDefault(); if ($('main').style.display !== 'none') saveBook(); }
+  if (e.ctrlKey && e.key === 'k') { e.preventDefault(); const q = document.querySelector('#tab-books input,#searchBook,.search'); if (q) q.focus(); }
+});

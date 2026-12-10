@@ -3,6 +3,7 @@ package top.dtswyzy.novelbox;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -74,6 +75,71 @@ public class MainActivity extends Activity {
     private final List<String> ttsQueue = new ArrayList<>();
     private boolean lineMode = false;   // 逐句朗读模式：读完一句回调 JS 继续下一句
     private float ttsRate = 1.0f;       // 朗读语速 0.5–3.0，由页面「播放语速」控制
+    private static final String TTS_CHANNEL = "noveltts";
+    private static final int TTS_NOTI_ID = 7711;
+    private android.media.session.MediaSession mediaSession = null;
+
+    /** 锁屏 / 通知栏：朗读时挂一个常驻通知 + MediaSession，息屏也能暂停继续 */
+    private void initMediaSession() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        TTS_CHANNEL, "听书播放", android.app.NotificationManager.IMPORTANCE_LOW);
+                ch.setShowBadge(false);
+                android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) nm.createNotificationChannel(ch);
+            }
+            mediaSession = new android.media.session.MediaSession(this, "noveltts");
+            mediaSession.setCallback(new android.media.session.MediaSession.Callback() {
+                @Override public void onPlay() { js("window.ttsResume&&window.ttsResume()"); }
+                @Override public void onPause() { js("window.ttsPause&&window.ttsPause()"); }
+                @Override public void onStop() { js("window.ttsStop&&window.ttsStop()"); }
+            });
+            mediaSession.setActive(true);
+        } catch (Exception e) { mediaSession = null; }
+    }
+
+    private void js(final String code) {
+        if (web == null) return;
+        web.post(() -> { try { web.evaluateJavascript(code, null); } catch (Exception e) { } });
+    }
+
+    private void showTtsNoti(String text) {
+        try {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != PackageManager.PERMISSION_GRANTED) return;
+            android.app.Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new android.app.Notification.Builder(this, TTS_CHANNEL)
+                    : new android.app.Notification.Builder(this);
+            b.setSmallIcon(getApplicationInfo().icon)
+                    .setContentTitle("番茄书城 · 正在听书")
+                    .setContentText(text == null ? "" : text)
+                    .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false);
+            Intent open = new Intent(this, MainActivity.class);
+            b.setContentIntent(PendingIntent.getActivity(this, 0, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0)));
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(TTS_NOTI_ID, b.build());
+            if (mediaSession != null) {
+                mediaSession.setPlaybackState(new android.media.session.PlaybackState.Builder()
+                        .setActions(android.media.session.PlaybackState.ACTION_PLAY
+                                | android.media.session.PlaybackState.ACTION_PAUSE
+                                | android.media.session.PlaybackState.ACTION_STOP)
+                        .setState(android.media.session.PlaybackState.STATE_PLAYING, 0, 1f).build());
+            }
+        } catch (Exception e) { }
+    }
+
+    private void hideTtsNoti() {
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(TTS_NOTI_ID);
+            if (mediaSession != null) {
+                mediaSession.setPlaybackState(new android.media.session.PlaybackState.Builder()
+                        .setState(android.media.session.PlaybackState.STATE_STOPPED, 0, 1f).build());
+            }
+        } catch (Exception e) { }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -192,6 +258,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new UiBridge(), "UiNative");
         verifyPendingUpdate();
 
+        initMediaSession();
         initTts();
         sp.edit().remove(KEY_SKIP_VER).apply();
 
@@ -608,6 +675,7 @@ public class MainActivity extends Activity {
     private void ttsStart(final String text) {
         if (!ttsReady || tts == null) return;
         keepAwake(true);
+        showTtsNoti(text);
         runOnUiThread(() -> {
             tts.stop();
             ttsQueue.clear();
@@ -624,6 +692,7 @@ public class MainActivity extends Activity {
     private void ttsSpeakLine(final String text) {
         if (!ttsReady || tts == null) return;
         keepAwake(true);
+        showTtsNoti(text);
         runOnUiThread(() -> {
             tts.stop();
             ttsQueue.clear();
@@ -638,6 +707,7 @@ public class MainActivity extends Activity {
 
     private void ttsStop() {
         keepAwake(false);
+        hideTtsNoti();
         ttsSpeaking = false;
         lineMode = false;
         ttsQueue.clear();
