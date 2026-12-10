@@ -10,8 +10,8 @@ android {
         applicationId = "top.dtswyzy.novelbox"
         minSdk = 21
         targetSdk = 34
-        versionCode = 93
-        versionName = "1.14.1"
+        versionCode = 94
+        versionName = "1.15.0"
         // 首次安装默认连的服务器地址，可在 gradle.properties 里改 PUBLIC_URL
         val publicUrl = (project.findProperty("PUBLIC_URL") as String?) ?: "http://192.168.1.99:8090"
         buildConfigField("String", "PUBLIC_URL", "\"$publicUrl\"")
@@ -60,7 +60,7 @@ dependencies {
 // 把前端打包进 APK，断网时用内置离线页读书
 val copyWebAssets = tasks.register<Copy>("copyWebAssets") {
     from("../../app/static") {
-        include("app.js", "style.css", "offline.html", "s2t.json")
+        include("core.js", "tts.js", "app.js", "style.css", "offline.html", "s2t.json")
     }
     into("src/main/assets/web")
 }

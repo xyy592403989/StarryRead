@@ -1,0 +1,67 @@
+"""数据库版本迁移：每次启动只跑还没执行过的步骤，解决「新库/老库字段不一致」。"""
+SCHEMA_VERSION = 3
+
+
+def _cols(c, table):
+    return [r[1] for r in c.execute("PRAGMA table_info(%s)" % table).fetchall()]
+
+
+def _add(c, table, name, ddl):
+    if name not in _cols(c, table):
+        c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
+
+
+def _v1(c):
+    """1.11 之前的归属/标签/段落评论字段。"""
+    _add(c, "books", "owner_id", "INTEGER DEFAULT 0")
+    _add(c, "books", "tags", "TEXT DEFAULT ''")
+    _add(c, "comments", "parent_id", "INTEGER DEFAULT 0")
+    _add(c, "comments", "para", "INTEGER DEFAULT 0")
+    _add(c, "comments", "pinned", "INTEGER DEFAULT 0")
+    _add(c, "books", "public", "INTEGER DEFAULT 1")
+
+
+def _v2(c):
+    """1.11–1.13：草稿/定时发布、搜索命中数、段落进度。"""
+    _add(c, "chapters", "status", "INTEGER DEFAULT 1")
+    _add(c, "chapters", "publish_at", "TEXT DEFAULT ''")
+    _add(c, "books", "publish_at", "TEXT DEFAULT ''")
+    _add(c, "search_log", "hits", "INTEGER DEFAULT -1")
+    _add(c, "user_state", "last_para", "INTEGER DEFAULT 0")
+
+
+def _v3(c):
+    """1.14：行为事件表（转化漏斗/搜索热度）。"""
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS events(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT DEFAULT '',
+        book_id INTEGER DEFAULT 0,
+        chapter_id INTEGER DEFAULT 0,
+        device TEXT DEFAULT '',
+        user_id INTEGER DEFAULT 0,
+        day TEXT DEFAULT '',
+        created_at TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS ix_event_book ON events(book_id, kind);
+    CREATE INDEX IF NOT EXISTS ix_event_day ON events(day);
+    """)
+
+
+MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3)]
+
+
+def apply_migrations(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS schema_migrations(
+        version INTEGER PRIMARY KEY,
+        name TEXT DEFAULT '',
+        applied_at TEXT DEFAULT ''
+    )""")
+    done = {r[0] for r in c.execute("SELECT version FROM schema_migrations").fetchall()}
+    for ver, name, fn in MIGRATIONS:
+        if ver in done:
+            continue
+        fn(c)
+        c.execute("INSERT OR REPLACE INTO schema_migrations(version,name,applied_at) VALUES(?,?,datetime('now','localtime'))",
+                  (ver, name))
+    c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))

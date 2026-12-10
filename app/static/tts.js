@@ -1,0 +1,356 @@
+/* 番茄书城：听书引擎（1.15.0 从 app.js 拆出） */
+const tts = { playing: false, page: 0, idx: 0, mode: '', voice: '', follow: true, rate: 1, own: null };
+
+const TTS_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+function clampRate(r) {
+  r = parseFloat(r);
+  if (!isFinite(r)) r = 1;
+  return Math.min(3, Math.max(0.5, Math.round(r * 100) / 100));
+}
+
+try { tts.rate = clampRate(localStorage.getItem('novel:ttsRate') || 1); } catch (e) { }
+
+function applyRate(rate) {
+  tts.rate = clampRate(rate);
+  try { localStorage.setItem('novel:ttsRate', String(tts.rate)); } catch (e) { }
+  if (ttsAudio) { try { ttsAudio.playbackRate = serverRate(); } catch (e) { } }
+  if (window.AndroidTTS && window.AndroidTTS.setRate) {
+    try { window.AndroidTTS.setRate(tts.rate); } catch (e) { }
+  }
+}
+
+
+function ttsMode() {
+  const cfg0 = ttsCfg();
+  if (cfg0.engine === 'edge' || cfg0.engine === 'local' || cfg0.engine === 'baidu') return 'server';
+  try {
+    if (window.AndroidTTS) {
+      if (window.AndroidTTS.available && window.AndroidTTS.available()) return 'android';
+      // 有 APK 桥但系统没装中文语音引擎 → 用服务器在线合成
+      if (window.AndroidTTS.speakLine) return 'server';
+    }
+  } catch (e) { }
+  if (window.speechSynthesis && window.SpeechSynthesisUtterance) return 'web';
+  return 'server';
+}
+
+function setPlayUI() {
+  const b = document.getElementById('rdPlay');
+  if (b) b.textContent = tts.playing ? '⏹ 停止听书' : '▶ 听书';
+  const fp = document.getElementById('rdFloatPlay');
+  if (fp) fp.textContent = tts.playing ? '停' : '听';
+  const fb = document.getElementById('rdFloatBack');
+  if (fb) fb.style.display = (tts.playing && !tts.follow) ? '' : 'none';
+  const tbBtn = document.getElementById('rdTtsBtn');
+  if (tbBtn) {
+    const i = tbBtn.querySelector('i');
+    if (i) i.textContent = tts.playing ? '⏸' : '▶';
+    tbBtn.classList.toggle('on', !!tts.playing);
+  }
+  const live = document.getElementById('rdLive');
+  if (live) {
+    const away = !!(tts.playing && tts.own && rd.cid && tts.own.cid !== rd.cid);
+    live.style.display = away ? 'flex' : 'none';
+    const tx = document.getElementById('rdLiveTxt');
+    if (tx) tx.textContent = away ? ('朗读在「' + String(tts.own.title || '另一章') + '」，你看的是「' + String(rd.ctitle || '') + '」') : '';
+  }
+}
+
+function stopTts() {
+  tts.playing = false;
+  tts.follow = true;
+  tts.own = null;
+  if (window.AndroidTTS) { try { window.AndroidTTS.stop(); } catch (e) { } }
+  if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (e) { } }
+  if (ttsAudio) { try { ttsAudio.pause(); } catch (e) { } }
+  ttsPre = null;
+  rdHighlight(-1);
+  setPlayUI();
+}
+
+function voiceList() {
+  const mode = tts.mode || ttsMode();
+  if (mode === 'android' && window.AndroidTTS && window.AndroidTTS.voices) {
+    try {
+      const raw = window.AndroidTTS.voices();
+      const arr = JSON.parse(raw || '[]');
+      if (arr.length) return arr.map(v => ({ n: v.n, l: v.l }));
+    } catch (e) { }
+  }
+  if (mode === 'server') {
+    return [{ n: '在线朗读·女声', l: '网络合成 标准语速' }, { n: '在线朗读·慢速', l: '网络合成 慢语速' }];
+  }
+  if (window.speechSynthesis) {
+    return (speechSynthesis.getVoices() || []).filter(v => /zh|cmn/i.test(v.lang || ''))
+      .map(v => ({ n: v.name, l: v.lang + (/female|女/i.test(v.name) ? ' 女声' : '') }));
+  }
+  return [];
+}
+
+function rdHighlight(i) {
+  const box = document.getElementById('rdBody');
+  if (!box) return;
+  box.querySelectorAll('.rd-s.on').forEach(el => el.classList.remove('on'));
+  if (i >= 0) {
+    const el = box.querySelector('.rd-s[data-i="' + i + '"]');
+    if (el) el.classList.add('on');
+  }
+}
+
+function webSpeakLine(text) {
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'zh-CN'; u.rate = clampRate(tts.rate); u.pitch = 1;
+  if (tts.voice) u.voice = (speechSynthesis.getVoices() || []).find(v => v.name === tts.voice) || null;
+  u.onend = () => { window.__ttsLineDone && window.__ttsLineDone(); };
+  u.onerror = () => { window.__ttsLineDone && window.__ttsLineDone(); };
+  speechSynthesis.speak(u);
+}
+
+// 把整章正文拆成句子（带段落下标 pi），给「朗读自己的章节」用
+function ttsSplitText(content) {
+  const out = [];
+  String(content || '').split(/\n+/).forEach((par, pi) => {
+    par.split(/(?<=[。！？!?；;])/).forEach(s => {
+      const t = (s || '').replace(/\s+/g, '').trim();
+      if (t) out.push({ t: t, pi: pi });
+    });
+  });
+  return out;
+}
+
+// 朗读锁定到「当前看的这一章」，之后用户翻多少章都不改变朗读进度
+function ttsOwnFromReader(startPage) {
+  const flat = [];
+  let idx = 0;
+  (rd.sent || []).forEach((pg, p) => {
+    (pg || []).forEach(x => {
+      if (String(x.t || '').trim()) {
+        if (p < (startPage || 0)) idx++;
+        flat.push({ t: x.t, pi: x.pi });
+      }
+    });
+  });
+  tts.own = { cid: rd.cid, bookId: rd.bookId, title: rd.ctitle || '', next: rd.next || 0, lines: flat, idx: idx };
+}
+
+function ttsAdvanceChapter() {
+  const own = tts.own;
+  if (!own) { tts.playing = false; setPlayUI(); return; }
+  if (localStorage.getItem('novel:ttsLoop') === '1' && own.lines && own.lines.length) {
+    own.idx = 0; speakCurrent(); return;      // 单章循环
+  }
+  if (!own.next) { tts.playing = false; setPlayUI(); toast('这本书读完了'); return; }
+  api('/api/chapters/' + own.next).then(d => {
+    if (!tts.playing) return;
+    const ch = (d && d.chapter) || {};
+    const lines = ttsSplitText(ch.content);
+    if (!lines.length) { tts.playing = false; setPlayUI(); toast('下一章没有正文'); return; }
+    tts.own = { cid: ch.id, bookId: ch.book_id || own.bookId, title: ch.title || '', next: (d && d.next_id) || 0,
+      lines: lines, idx: 0 };
+    setPlayUI();
+    speakCurrent();
+  }).catch(() => { toast('下一章加载失败，听书已暂停'); tts.playing = false; setPlayUI(); });
+}
+
+function speakCurrent() {
+  if (!tts.playing) return;
+  if (tts.sleepAt && Date.now() > tts.sleepAt) {
+    tts.sleepAt = 0; localStorage.setItem('novel:ttsSleep', '0');
+    toast('听书定时结束，已停止');
+    tts.playing = false; setPlayUI(); return;
+  }
+  if (!tts.own) ttsOwnFromReader(tts.page || 0);
+  const own = tts.own;
+  if (!own) return;
+  if (own.idx >= own.lines.length) return ttsAdvanceChapter();
+  const line = own.lines[own.idx];
+  if (!line || !String(line.t || '').trim()) { own.idx++; return speakCurrent(); }
+  // 只有正在看的就是朗读那一章，才在正文里高亮当前句
+  if (own.cid === rd.cid) {
+    const arr = rd.sent[rd.page] || [];
+    const pos = arr.findIndex(x => Number(x.pi) === Number(line.pi) && String(x.t || '') === line.t);
+    rdHighlight(pos);
+  } else {
+    rdHighlight(-1);
+  }
+  const text = line.t;
+  if (tts.mode === 'android' && window.AndroidTTS && window.AndroidTTS.speakLine) {
+    try {
+      const want = wantVoiceFor(text);
+      if (want && want !== tts.__curV && window.AndroidTTS.setVoice) { window.AndroidTTS.setVoice(want); tts.__curV = want; }
+      window.AndroidTTS.speakLine(text);
+    } catch (e) { tts.playing = false; setPlayUI(); }
+  } else if (tts.mode === 'server') {
+    serverSpeakLine(text);
+  } else {
+    webSpeakLine(text);
+  }
+}
+
+// 双音色：旁白/对话自动换音色（仅系统离线 TTS 生效）
+function wantVoiceFor(text) {
+  const dv = localStorage.getItem('novel:ttsDialogVoice') || '';
+  if (!dv || tts.mode !== 'android') return '';
+  const talk = /[“「『]/.test(String(text || ''));
+  return talk ? dv : (tts.voice || dv);
+}
+
+// 在线朗读：服务端合成 mp3，WebView 里直接播放
+let ttsAudio = null;
+let ttsPre = null;
+function ttsSpd() {
+  // 百度档位 1–7（5 为常速），Edge/本地引擎可到 15（3×），超出交给 playbackRate 补
+  const maxSpd = ttsCfg().engine === 'edge' ? 15 : 7;
+  return Math.min(maxSpd, Math.max(1, Math.round(5 * clampRate(tts.rate))));
+}
+function serverRate() {
+  const spd = ttsSpd();
+  return Math.min(3, Math.max(0.5, clampRate(tts.rate) / (spd / 5)));
+}
+function ttsCfg() {
+  return {
+    engine: localStorage.getItem('novel:ttsEngine') || 'auto',
+    voice: localStorage.getItem('novel:ttsEdgeVoice') || '',
+    model: localStorage.getItem('novel:ttsModel') || '',
+  };
+}
+function ttsUrl(text) {
+  const c = ttsCfg();
+  let u = '/api/tts?spd=' + ttsSpd() + '&t=' + encodeURIComponent(String(text).slice(0, 200));
+  if (c.engine && c.engine !== 'auto') u += '&engine=' + encodeURIComponent(c.engine);
+  if (c.engine === 'edge' && c.voice) u += '&voice=' + encodeURIComponent(c.voice);
+  if (c.engine === 'local' && c.model) u += '&model=' + encodeURIComponent(c.model);
+  return u;
+}
+const TTS_CACHE_NAME = 'novel-tts-v1';
+function ttsCacheWarm(text) {
+  if (!('caches' in window)) return;
+  const url = ttsUrl(text);
+  try {
+    caches.open(TTS_CACHE_NAME).then(c => c.match(url)).then(hit => {
+      if (hit) return;
+      return fetch(url).then(r => { if (r.ok) return caches.open(TTS_CACHE_NAME).then(c => c.put(url, r.clone())); }).catch(() => { });
+    }).catch(() => { });
+  } catch (e) { }
+}
+
+function serverSpeakLine(text) {
+  const t = (text || '').trim();
+  if (!t) { window.__ttsLineDone(); return; }
+  const a = ttsAudio || (ttsAudio = new Audio());
+  try { a.pause(); } catch (e) { }
+  a.onended = () => { if (tts.playing) window.__ttsLineDone(); };
+  a.onerror = () => { if (tts.playing) window.__ttsLineDone(); };
+  if (ttsPre && ttsPre.dataset && ttsPre.dataset.txt === t) {
+    ttsPre.dataset.txt = '';
+    if (ttsPre.readyState >= 2) { a.src = ttsPre.src; }
+    else a.src = ttsUrl(t);
+  } else {
+    a.src = ttsUrl(t);
+  }
+  const p = a.play();
+  try { a.playbackRate = serverRate(); } catch (e) { }
+  if (p && p.catch) p.catch(() => { if (tts.playing) window.__ttsLineDone(); });
+  // 预取下一句，减少停顿
+  const arr = (tts.own && tts.own.lines) || rd.sent[tts.page] || [];
+  const nx = arr[(tts.own ? tts.own.idx : tts.idx) + 1];
+  if (nx && nx.t) {
+    ttsPre = new Audio();
+    ttsPre.preload = 'auto';
+    ttsPre.dataset.txt = nx.t;
+    ttsPre.src = ttsUrl(nx.t);
+    ttsCacheWarm(nx.t);
+  } else ttsPre = null;
+}
+
+window.__ttsLineDone = function () {
+  if (!tts.playing) return;
+  if (tts.own) tts.own.idx++;
+  else tts.idx++;
+  speakCurrent();
+};
+window.__ttsDone = window.__ttsLineDone;
+
+function ttsWarmup() {
+  try { if (window.AndroidTTS && window.AndroidTTS.warmup) window.AndroidTTS.warmup(); } catch (e) { }
+}
+
+function startTts(fromPage) {
+  if (tts.playing) { stopTts(); return; }
+  ttsWarmup();
+  const mode = ttsMode();
+  if (!mode) { toast('暂时无法朗读，请稍后再试'); return; }
+  tts.mode = mode;
+  if (mode === 'android' && window.AndroidTTS && window.AndroidTTS.setRate) {
+    try { window.AndroidTTS.setRate(clampRate(tts.rate)); } catch (e) { }
+  }
+  tts.playing = true;
+  tts.follow = true;
+  const sm = Number(localStorage.getItem('novel:ttsSleep') || 0);
+  if (sm > 0 && (!tts.sleepAt || tts.sleepAt < Date.now())) tts.sleepAt = Date.now() + sm * 60000;
+  tts.page = typeof fromPage === 'number' ? fromPage : rd.page;
+  tts.idx = 0;
+  ttsOwnFromReader(tts.page);
+  setPlayUI();
+  speakCurrent();
+}
+
+function loadNotes(book, chapter) {
+  rdNotes = {};
+  if (OFFLINE) { markNotes(); return; }
+  api('/api/notes?book=' + book + '&chapter=' + chapter).then(d => {
+    (d.items || []).forEach(n => { if (!rdNotes[n.para]) rdNotes[n.para] = n; });
+    markNotes();
+  }).catch(() => { });
+}
+
+function markNotes() {
+  const body = document.getElementById('rdBody');
+  if (!body) return;
+  body.querySelectorAll('p[data-pi]').forEach(p => {
+    const pi = Number(p.getAttribute('data-pi')) + 1;
+    p.classList.toggle('has-note', !!rdNotes[pi]);
+  });
+}
+
+function startTtsAtPara(pi) {
+  if (!rd.sent || !rd.sent.length) return;
+  let pg = -1, idx = 0;
+  for (let p = 0; p < rd.sent.length; p++) {
+    const hit = (rd.sent[p] || []).findIndex(x => Number(x.pi) === Number(pi) && String(x.t || '').trim());
+    if (hit >= 0) { pg = p; idx = hit; break; }
+  }
+  if (pg < 0) { toast('这一段没有可朗读的内容'); return; }
+  if (tts.playing) stopTts();
+  const mode = ttsMode();
+  if (!mode) { toast('暂时无法朗读，请稍后再试'); return; }
+  tts.mode = mode;
+  if (mode === 'android' && window.AndroidTTS && window.AndroidTTS.setRate) {
+    try { window.AndroidTTS.setRate(clampRate(tts.rate)); } catch (e) { }
+  }
+  tts.playing = true; tts.follow = true;
+  tts.page = pg; tts.idx = idx;
+  rd.page = pg; rdRenderPage();
+  ttsOwnFromReader(pg);
+  tts.own.idx = idx;
+  setPlayUI();
+  speakCurrent();
+}
+
+function prefetchChapter(cid) {
+  if (!cid || OFFLINE) return;
+  window.__chPre = window.__chPre || {};
+  if (window.__chPre[cid]) return;
+  api('/api/chapters/' + cid).then(d => { if (d && d.chapter) window.__chPre[cid] = d; }).catch(() => { });
+}
+
+function listenFromHere() {
+  // 显式点「从本页听」才把朗读挪到当前这一章这一页
+  tts.page = rd.page; tts.idx = 0; tts.follow = true;
+  if (!tts.playing) { startTts(rd.page); return; }
+  ttsOwnFromReader(rd.page);
+  setPlayUI();
+  speakCurrent();
+}
+

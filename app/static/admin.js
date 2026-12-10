@@ -916,7 +916,10 @@ async function loadBackups() {
     btn.__b = 1;
     btn.onclick = async () => {
       btn.disabled = true; btn.textContent = '备份中…';
-      try { const d = await api('/api/admin/backups', { method: 'POST' }); alert('备份完成：' + d.name); loadBackups(); }
+      try {
+        const enc = $('bkEnc') && $('bkEnc').checked ? '?encrypt=1' : '?encrypt=0';
+        const d = await api('/api/admin/backups' + enc, { method: 'POST' }); alert('备份完成：' + d.name); loadBackups();
+      }
       catch (e) { alert('备份失败：' + e.message); }
       btn.disabled = false; btn.textContent = '立即备份';
     };
@@ -935,7 +938,7 @@ async function loadBackups() {
     const d = await api('/api/admin/backups');
     box.innerHTML = (d.items || []).length ? `<table>
       <tr><th>文件</th><th>类型</th><th>大小</th><th>时间</th><th>操作</th></tr>
-      ${d.items.map(x => `<tr><td>${esc(x.name)}</td><td>${x.kind === 'delta' ? '增量' : '整库'}</td>
+      ${d.items.map(x => `<tr><td>${esc(x.name)}</td><td>${x.kind === 'delta' ? '增量' : (x.kind === 'enc' ? '整库·加密' : (x.kind === 'legacy' ? '旧整库' : '整库'))}</td>
         <td>${(x.size / 1024).toFixed(0)}KB</td><td>${esc(x.at)}</td>
         <td><button class="mini" data-bd="${esc(x.name)}">下载</button>
         <button class="mini" data-bl="${esc(x.name)}">外链</button>
