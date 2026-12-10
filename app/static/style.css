@@ -674,35 +674,11 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 .adm table td .mini,.adm .mini{white-space:nowrap}
 .adm table th{white-space:nowrap}
 
-/* 1.16.5 阅读插屏广告 + 免广告入口 */
-.rd-ad-free{display:block;width:100%;border:0;background:transparent;color:#8a8378;font-size:13px;text-align:center;padding:2px 0 6px;letter-spacing:.5px}
-.rd-ad-free:active{opacity:.6}
-.rd-ad-mask{position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;padding:20px;animation:rdAdIn .18s ease-out}
-@keyframes rdAdIn{from{opacity:0}to{opacity:1}}
-.rd-ad-box{position:relative;width:min(92vw,420px);max-height:88vh;border-radius:16px;overflow:hidden;background:#111;display:flex;flex-direction:column}
-.rd-ad-head{position:absolute;top:0;left:0;right:0;z-index:3;display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:linear-gradient(180deg,rgba(0,0,0,.55),rgba(0,0,0,0))}
-.rd-ad-head span{color:#fff;font-size:12px;opacity:.8;background:rgba(0,0,0,.25);padding:2px 7px;border-radius:8px}
-.rd-ad-skip{border:0;border-radius:14px;background:rgba(0,0,0,.55);color:#fff;font-size:13px;padding:6px 12px;min-width:96px}
-.rd-ad-skip:disabled{opacity:.75}
-.rd-ad-skip:not(:disabled){background:#ff5a2c}
-.rd-ad-media{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000}
-.rd-ad-media img,.rd-ad-media video{display:block;max-width:100%;max-height:80vh;width:auto;height:auto;object-fit:contain}
-.rd-ad-media video{width:100%;height:auto;background:#000}
-.rd-ad-title{position:absolute;left:0;right:0;bottom:0;padding:22px 14px 12px;color:#fff;font-size:13px;line-height:1.5;background:linear-gradient(0deg,rgba(0,0,0,.65),rgba(0,0,0,0));z-index:3}
-
-/* 视频广告：自动播放被拦截时的兜底播放键 */
-.rd-ad-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;display:none;align-items:center;justify-content:center;min-width:150px;height:52px;padding:0 22px;border:0;border-radius:26px;background:rgba(0,0,0,.72);color:#fff;font-size:15px;letter-spacing:.5px}
-.rd-ad-play:active{transform:translate(-50%,-50%) scale(.96)}
-
 /* 后台定时上架：年/月/日/时/分选择器 */
 .pubat{display:flex;gap:5px;align-items:center}
 .pubat select{width:auto;min-width:54px;padding:7px 6px;border:1px solid #ddd;border-radius:8px;background:#fff;font-size:13px}
 .pubat #b_pubY{min-width:82px}
 .pubat select:disabled{background:#f5f5f5;color:#aaa}
-
-/* 视频广告静音开关（右上角，跳过按钮左侧） */
-.rd-ad-mute{position:absolute;top:10px;right:122px;z-index:5;width:38px;height:34px;border:0;border-radius:17px;background:rgba(0,0,0,.55);color:#fff;font-size:17px;line-height:34px;padding:0}
-.rd-ad-mute:active{opacity:.7}
 
 /* 阅读页左上返回：加大点击区，避免挤到旁边的加入书架 */
 .rd-top .rd-tb[aria-label="返回"]{flex:none;min-width:56px;height:48px;padding:0 8px 0 12px;margin-left:-10px;margin-right:4px;position:relative;z-index:3;font-size:30px;border-radius:14px}

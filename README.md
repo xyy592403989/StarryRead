@@ -1,21 +1,20 @@
 # 星空书城 StarryRead
 
-自建的小说阅读站，跑在飞牛 fnOS 上：前台是手机端阅读站（首页 / 分类 / 搜索 / 详情 / 阅读页），后台自己传书、传封面、配广告。
+自建的小说阅读站，跑在飞牛 fnOS 上：前台是手机端阅读站（首页 / 分类 / 搜索 / 详情 / 阅读页），后台自己传书、传封面、管书单。
 
 三套交付形态：
 
 | 形态 | 产物 | 怎么用 |
 |---|---|---|
 | Docker | `Dockerfile` + `docker-compose.yml` | 飞牛 Docker 项目 / 命令行 `docker compose up -d` |
-| 飞牛应用 | `dist/novelsite-1.19.8.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
+| 飞牛应用 | `dist/novelsite-1.19.9.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
 | 安卓 | `android/` 工程 → APK | GitHub Actions 自动出包，或 Android Studio 打开直接编译 |
 
 ## 一、功能
 
-- 阅读端：首页轮播广告、分类、热门/最近更新、书籍详情、目录、阅读页（字号调节、夜间模式、阅读进度记忆）、搜索、整本下载/我的下载
+- 阅读端：首页推荐、分类、热门/最近更新、书籍详情、目录、阅读页（字号调节、夜间模式、阅读进度记忆）、搜索、整本下载/我的下载
 - 连接：手机 App 可自动搜索局域网内的星空书城，也可手填局域网 IP 或反向代理域名
-- 后台 `/admin`：书籍 CRUD、章节单章添加、整本粘贴按「第X章」自动切分导入、分类管理、封面/广告图片上传、广告位管理、站点名称与公告
-- 广告位：`home_banner` 首页轮播、`feed` 首页信息流、`reader_bottom` 阅读页底部
+- 后台 `/admin`：书籍 CRUD、章节单章添加、整本粘贴按「第X章」自动切分导入、分类管理、封面上传、站点名称与公告
 - 数据：SQLite + 上传图片都在 `/data`（Docker 是命名卷 `novelsite-data`，FPK 同样挂在容器 `/data`）
 
 ## 二、Docker 部署（最省事）
@@ -34,12 +33,12 @@ docker compose up -d --build
 ## 三、飞牛 FPK 安装
 
 ```bash
-python scripts/build_fpk.py     # 生成 dist/novelsite-1.19.8.fpk
+python scripts/build_fpk.py     # 生成 dist/novelsite-1.19.9.fpk
 ```
 
 本机没有官方 `fnpack` 时，脚本按 FPK 目录规范打 tar.gz 并命名 `.fpk`，用于结构自检；正式安装包建议在 Linux 上装 fnpack 后重新打包。
 
-安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-1.19.8.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。
+安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-1.19.9.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。
 
 FPK 使用飞牛原生 Python 运行，安装 `python312` 依赖，不依赖 Docker。
 
@@ -56,11 +55,11 @@ FPK 使用飞牛原生 Python 运行，安装 `python312` 依赖，不依赖 Doc
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/site` | 站点设置 |
-| GET | `/api/home` | 首页（轮播/分类/热门/最新/信息流广告） |
+| GET | `/api/home` | 首页（分类/热门/最新） |
 | GET | `/api/books?category_id=&q=&page=&size=` | 书籍列表 |
 | GET | `/api/books/{id}` | 详情 + 目录 |
 | GET | `/api/chapters/{id}` | 正文 + 上下章 |
-| GET | `/api/ads?position=` | 指定广告位 |
+| GET | `/api/ads?position=` | 老客户端兼容接口，始终返回空数组 |
 | POST | `/api/admin/login` | 取后台 token（`X-Admin-Token`） |
 | POST | `/api/admin/upload` | 上传图片 |
 | POST | `/api/admin/books/{id}/chapters/bulk` | 整本导入 |
@@ -89,7 +88,7 @@ StarryRead/
 - `USER_SECRET` / `OWNER_SECRET` / `ADMIN_SECRET` / `ADMIN_TOKEN` 未配置时会在数据目录生成随机密钥文件；升级或换数据目录后用户需要重新登录。
 - `/api/tts` 单独限制每 IP 每分钟 30 次；全站 API 仍为每分钟 240 次。
 - 已内置 `pytest` 安全回归：公开配置不泄露、封面穿越/内网地址、飞牛登录接口删除、默认密码强制修改、改密后旧 token 失效。
-- 阅读页插屏广告已整体下架，`/api/ads` 与 `/api/ads/interstitial` 保留兼容但不再返回素材；后台广告管理入口也已隐藏。
+- 阅读页插屏广告与后台广告管理模块均已移除；`/api/ads` 与 `/api/ads/interstitial` 仅为老客户端保留空响应。
 
 **不要把 8090 直接映射到公网。** 只让反代（Fonu / Nginx 等）对外，8090 仅在内网可达。
 

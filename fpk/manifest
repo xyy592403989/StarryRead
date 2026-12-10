@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.8
+version=1.19.9
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.8：安全与稳定性整改：后台密码加密+哈希、默认密码强制修改、代理限流、TTS 限流、封面 SSRF 加固、接口安全回归测试；阅读页插屏广告整体下架；书籍详情操作区和猜你喜欢布局重做。手机连接只保留局域网 IP / 反向代理域名；移除 FN Connect、FN ID 和飞牛账号登录；应用中心图标直接打开书城前台。
+changelog=1.19.9：阅读页插屏广告及后台广告管理模块整体移除；安全与稳定性整改：后台密码加密+哈希、默认密码强制修改、代理限流、TTS 限流、封面 SSRF 加固、接口安全回归测试；书籍详情操作区和猜你喜欢布局重做。手机连接只保留局域网 IP / 反向代理域名；移除 FN Connect、FN ID 和飞牛账号登录；应用中心图标直接打开书城前台。

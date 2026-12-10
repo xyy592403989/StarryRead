@@ -60,7 +60,7 @@ $('loginBtn').onclick = async () => {
 
 // ---------- tab ----------
 const TAB_TITLES = { books: '书籍', review: '审核', chapters: '章节', rec: '智能推荐', cats: '分类', tts: '语音听书', collections: '书单',
-  comments: '评论', users: '用户', stats: '数据', ads: '广告', tools: '工具', about: '关于' };
+  comments: '评论', users: '用户', stats: '数据', tools: '工具', about: '关于' };
 document.querySelectorAll('.tabs button').forEach(btn => {
   btn.onclick = () => {
     const h = $('admTitle');
@@ -73,7 +73,6 @@ document.querySelectorAll('.tabs button').forEach(btn => {
     if (btn.dataset.tab === 'about') loadAbout();
     if (btn.dataset.tab === 'stats') { loadStats(); loadRetention(); fillFunBooks(); loadConversion(); loadSearchWords(); }
     if (btn.dataset.tab === 'tools') { bindTools(); loadBackups(); }
-    if (btn.dataset.tab === 'ads') initAds();
     if (btn.dataset.tab === 'review') loadReviewBooks();
   };
 });
@@ -1201,162 +1200,4 @@ async function loadTagOps() {
       } catch (e) { $('tagOpsMsg').textContent = '保存失败：' + e.message; }
     };
   }
-}
-
-
-// ---------- 广告管理 ----------
-let __ads = [], __adsBound = false, __adEditId = 0;
-function adFormReset() {
-  __adEditId = 0;
-  $('adPos').value = 'reader_interstitial';
-  $('adKind').value = 'image';
-  $('adTitle').value = ''; $('adUrl').value = ''; $('adLink').value = '';
-  $('adSec').value = '5'; $('adSkip').value = '5'; $('adSort').value = '0'; $('adWeight').value = '1';
-  $('adOn').checked = true;
-  $('adAdd').textContent = '添加广告';
-  $('adCancel').style.display = 'none';
-  $('adAddMsg').textContent = '';
-}
-function adFormEdit(ad) {
-  __adEditId = Number(ad.id);
-  $('adPos').value = ad.position || 'reader_interstitial';
-  $('adKind').value = (ad.media_type || 'image') === 'video' ? 'video' : 'image';
-  $('adTitle').value = ad.title || '';
-  $('adUrl').value = ad.image || '';
-  $('adLink').value = ad.link || '';
-  $('adSec').value = String(ad.seconds || 5);
-  $('adSkip').value = String(ad.skip_after || 5);
-  $('adSort').value = String(ad.sort || 0);
-  $('adWeight').value = String(ad.weight || 1);
-  $('adOn').checked = Number(ad.enabled) ? true : false;
-  $('adAdd').textContent = '保存修改';
-  $('adCancel').style.display = 'inline-block';
-  $('adAddMsg').textContent = '正在编辑广告 #' + ad.id;
-  $('adUrl').scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
-function initAds() {
-  if (!__adsBound) {
-    __adsBound = true;
-    $('adCfgSave').onclick = async () => {
-      $('adCfgMsg').textContent = '保存中…';
-      try {
-        await api('/api/admin/settings', json('PUT', { values: {
-          ad_inter_enabled: $('adEnabled').checked ? '1' : '0',
-          ad_inter_every: String(Math.max(1, Number($('adEvery').value) || 20)),
-          ad_image_seconds: String(Math.max(1, Number($('adImageSec').value) || 10)),
-          ad_image_free_minutes: String(Math.max(1, Number($('adImageFree').value) || 10)),
-          ad_video_seconds: String(Math.max(1, Number($('adVideoSec').value) || 30)),
-          ad_video_free_minutes: String(Math.max(1, Number($('adVideoFree').value) || 20)),
-        } }));
-        $('adCfgMsg').textContent = '已保存';
-      } catch (e) { $('adCfgMsg').textContent = '保存失败：' + e.message; }
-    };
-    $('adPick').onclick = () => $('adFile').click();
-    $('adFile').onchange = async () => {
-      const f = $('adFile').files && $('adFile').files[0];
-      if (!f) return;
-      $('adUpMsg').textContent = '上传中…';
-      const fd = new FormData(); fd.append('file', f);
-      try {
-        const r = await fetch('/api/admin/ad/upload', { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd });
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
-        $('adUrl').value = d.url;
-        $('adUpMsg').textContent = '上传完成';
-      } catch (e) { $('adUpMsg').textContent = '上传失败：' + e.message; }
-      $('adFile').value = '';
-    };
-    $('adAdd').onclick = async () => {
-      const image = $('adUrl').value.trim();
-      if (!image) { $('adAddMsg').textContent = '请先填写或上传素材'; return; }
-      const body = {
-        position: $('adPos').value,
-        media_type: $('adKind').value,
-        title: $('adTitle').value.trim(),
-        image: image,
-        link: $('adLink').value.trim(),
-        seconds: Math.max(1, Number($('adSec').value) || 5),
-        skip_after: Math.max(0, Number($('adSkip').value) || 0),
-        sort: Number($('adSort').value) || 0,
-        weight: Math.max(1, Number($('adWeight').value) || 1),
-        enabled: $('adOn').checked ? 1 : 0,
-      };
-      try {
-        if (__adEditId) {
-          await api('/api/admin/ads/' + __adEditId, json('PUT', body));
-          $('adAddMsg').textContent = '修改已保存';
-        } else {
-          await api('/api/admin/ads', json('POST', body));
-          $('adAddMsg').textContent = '已添加';
-        }
-        adFormReset();
-        loadAdList();
-      } catch (e) { $('adAddMsg').textContent = '保存失败：' + e.message; }
-    };
-    $('adCancel').onclick = () => adFormReset();
-    $('adList').onclick = async e => {
-      const b = e.target.closest('button[data-ad-act]');
-      if (!b) return;
-      const id = Number(b.getAttribute('data-ad-id'));
-      const ad = __ads.find(x => Number(x.id) === id);
-      if (!ad) return;
-      const act = b.getAttribute('data-ad-act');
-      if (act === 'edit') {
-        adFormEdit(ad);
-        return;
-      }
-      if (act === 'del') {
-        if (!confirm('删除这条广告？')) return;
-        try {
-          await api('/api/admin/ads/' + id, { method: 'DELETE' });
-          if (__adEditId === id) adFormReset();
-          loadAdList();
-        } catch (err) { alert(err.message); }
-      } else {
-        try {
-          await api('/api/admin/ads/' + id, json('PUT', {
-            position: ad.position || 'reader_interstitial', title: ad.title || '', image: ad.image || '',
-            link: ad.link || '', sort: Number(ad.sort || 0), enabled: ad.enabled ? 0 : 1,
-            media_type: ad.media_type || 'image', seconds: Number(ad.seconds || 5), skip_after: Number(ad.skip_after || 5), weight: Math.max(1, Number(ad.weight || 1)),
-          }));
-          loadAdList();
-        } catch (err) { alert(err.message); }
-      }
-    };
-  }
-  loadAdCfg();
-  loadAdList();
-}
-async function loadAdCfg() {
-  try {
-    const d = await api('/api/admin/settings');
-    const v = d.values || {};
-    $('adEnabled').checked = v.ad_inter_enabled === '1';
-    $('adEvery').value = v.ad_inter_every || 20;
-    $('adImageSec').value = v.ad_image_seconds || 10;
-    $('adImageFree').value = v.ad_image_free_minutes || 10;
-    $('adVideoSec').value = v.ad_video_seconds || 30;
-    $('adVideoFree').value = v.ad_video_free_minutes || 20;
-  } catch (e) { }
-}
-async function loadAdList() {
-  try {
-    __ads = await api('/api/admin/ads') || [];
-    if (!__ads.length) { $('adList').innerHTML = '<div class="hint">还没有广告素材</div>'; return; }
-    const posName = { reader_interstitial: '阅读页插屏', home_banner: '首页 banner', feed: '列表流', reader_bottom: '阅读页底部' };
-    $('adList').innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:13px">'
-      + '<thead><tr style="text-align:left;color:#888"><th style="padding:6px">位置</th><th>类型</th><th>标题</th><th>素材</th><th>秒数/跳过</th><th>权重</th><th>状态</th><th>操作</th></tr></thead><tbody>'
-      + __ads.map(ad => '<tr style="border-top:1px solid #eee">'
-        + '<td style="padding:7px">' + esc(posName[ad.position] || ad.position) + '</td>'
-        + '<td>' + ((ad.media_type || 'image') === 'video' ? '视频' : '图片') + '</td>'
-        + '<td>' + esc(ad.title || '') + '</td>'
-        + '<td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(ad.image || '') + '</td>'
-        + '<td>' + Number(ad.seconds || 5) + 's / ' + Number(ad.skip_after || 0) + 's</td>'
-        + '<td>' + Math.max(1, Number(ad.weight || 1)) + '</td>'
-        + '<td>' + (Number(ad.enabled) ? '<span style="color:#12a150">启用</span>' : '<span style="color:#999">停用</span>') + '</td>'
-        + '<td><button class="mini" data-ad-act="edit" data-ad-id="' + ad.id + '">编辑</button> '
-        + '<button class="mini" data-ad-act="toggle" data-ad-id="' + ad.id + '">' + (Number(ad.enabled) ? '停用' : '启用') + '</button> '
-        + '<button class="mini" data-ad-act="del" data-ad-id="' + ad.id + '" style="color:#d4380d">删除</button></td></tr>').join('')
-      + '</tbody></table>';
-  } catch (e) { $('adList').innerHTML = '<div class="hint">加载失败：' + esc(e.message) + '</div>'; }
 }

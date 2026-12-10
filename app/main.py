@@ -300,15 +300,6 @@ CREATE TABLE IF NOT EXISTS chapters(
     created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_chapter_book ON chapters(book_id, idx);
-CREATE TABLE IF NOT EXISTS ads(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    position TEXT NOT NULL,
-    title TEXT DEFAULT '',
-    image TEXT DEFAULT '',
-    link TEXT DEFAULT '',
-    sort INTEGER DEFAULT 0,
-    enabled INTEGER DEFAULT 1
-);
 CREATE TABLE IF NOT EXISTS chapter_reads(
     chapter_id INTEGER NOT NULL,
     book_id INTEGER NOT NULL,
@@ -454,16 +445,6 @@ DEFAULT_SETTINGS = {
     "force_update": "0",
     "min_version": "1.0.0",
     "user_reg": "1",
-    "ad_inter_enabled": "0",
-    "ad_inter_every": "20",
-    "ad_image_seconds": "10",
-    "ad_image_free_minutes": "10",
-    "ad_video_seconds": "30",
-    "ad_video_free_minutes": "20",
-    "ad_free_after": "3",
-    "ad_free_minutes": "30",
-    "ad_long_after": "10",
-    "ad_long_hour": "6",
     "author_reg": "1",
 }
 
@@ -1066,7 +1047,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.19.8"
+APP_VERSION = "1.19.9"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -2194,54 +2175,6 @@ def admin_cat_delete(cat_id: int, x_admin_token: str = Header(default="")):
     return {"ok": True}
 
 
-class AdIn(BaseModel):
-    position: str
-    title: str = ""
-    image: str = ""
-    link: str = ""
-    sort: int = 0
-    enabled: int = 1
-    media_type: str = "image"
-    seconds: int = 5
-    skip_after: int = 5
-    weight: int = 1
-
-
-@app.get("/api/admin/ads")
-def admin_ads(x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
-    with db() as c:
-        return rows(c, "SELECT * FROM ads ORDER BY position, sort, id")
-
-
-@app.post("/api/admin/ads")
-def admin_ad_add(body: AdIn, x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
-    with db() as c:
-        cur = c.execute("INSERT INTO ads(position,title,image,link,sort,enabled,media_type,seconds,skip_after,weight) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        (body.position, body.title, body.image, body.link, body.sort, body.enabled,
-                         body.media_type, body.seconds, body.skip_after, body.weight))
-    return {"id": cur.lastrowid}
-
-
-@app.put("/api/admin/ads/{ad_id}")
-def admin_ad_update(ad_id: int, body: AdIn, x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
-    with db() as c:
-        c.execute("UPDATE ads SET position=?,title=?,image=?,link=?,sort=?,enabled=?,media_type=?,seconds=?,skip_after=?,weight=? WHERE id=?",
-                  (body.position, body.title, body.image, body.link, body.sort, body.enabled,
-                   body.media_type, body.seconds, body.skip_after, body.weight, ad_id))
-    return {"ok": True}
-
-
-@app.delete("/api/admin/ads/{ad_id}")
-def admin_ad_delete(ad_id: int, x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
-    with db() as c:
-        c.execute("DELETE FROM ads WHERE id=?", (ad_id,))
-    return {"ok": True}
-
-
 class SettingsIn(BaseModel):
     values: dict
 
@@ -2251,6 +2184,9 @@ def admin_settings_get(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     d = settings_dict()
     for k in ("admin_password", "admin_password_enc", "admin_pwd_hash"):
+        d.pop(k, None)
+    # 广告模块已移除，老库里的 ad_* 配置不再对后台暴露
+    for k in [k for k in d if k.startswith("ad_")]:
         d.pop(k, None)
     return {"values": d}
 
@@ -2441,33 +2377,6 @@ async def admin_upload(file: UploadFile = File(...), x_admin_token: str = Header
         raise HTTPException(400, "图片不能超过 10MB")
     # 1.12.0 上传即压缩；1.14.0 改到线程里跑，避免大图卡住事件循环
     name = await asyncio.to_thread(_compress_upload, raw, ext)
-    return {"url": f"/uploads/{name}"}
-
-
-AD_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".webm", ".mov", ".m4v"}
-
-
-@app.post("/api/admin/ad/upload")
-async def admin_ad_upload(file: UploadFile = File(...), x_admin_token: str = Header(default="")):
-    """广告素材上传：图片走压缩转 webp，视频原样保存到 uploads。"""
-    require_admin(x_admin_token)
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in AD_EXTS:
-        raise HTTPException(400, "只允许 jpg/png/gif/webp/mp4/webm/mov/m4v")
-    raw = await file.read()
-    if len(raw) > 80 * 1024 * 1024:
-        raise HTTPException(400, "广告素材不能超过 80MB")
-    if ext in {".mp4", ".webm", ".mov", ".m4v"}:
-        name = "ad_" + uuid.uuid4().hex + ext
-        (UPLOAD_DIR / name).write_bytes(raw)
-    else:
-        name = await asyncio.to_thread(_compress_upload, raw, ext)
-        new = "ad_" + name
-        try:
-            os.replace(UPLOAD_DIR / name, UPLOAD_DIR / new)
-        except Exception:
-            new = name
-        name = new
     return {"url": f"/uploads/{name}"}
 
 

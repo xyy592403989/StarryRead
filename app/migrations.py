@@ -7,7 +7,11 @@ def _cols(c, table):
 
 
 def _add(c, table, name, ddl):
-    if name not in _cols(c, table):
+    cols = _cols(c, table)
+    if not cols:
+        # 表已被移除（如广告模块下线），不再补列
+        return
+    if name not in cols:
         c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
 
 
