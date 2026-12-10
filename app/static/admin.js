@@ -15,9 +15,12 @@ const json = (method, body) => ({ method, headers: { 'Content-Type': 'applicatio
 function logout() {
   token = '';
   localStorage.removeItem('novel:admin');
+  localStorage.removeItem('novel:adminRole');
   $('main').style.display = 'none';
   $('loginPanel').style.display = 'block';
 }
+
+$('admLogout').onclick = () => { if (confirm('退出登录？')) logout(); };
 
 $('loginBtn').onclick = async () => {
   const pwd = $('pwd').value.trim();
@@ -28,6 +31,7 @@ $('loginBtn').onclick = async () => {
       ? await fetch('/api/admin/sub-login', json('POST', { username: uname, password: pwd })).then(x => x.json())
       : await api('/api/admin/login', json('POST', { password: pwd }));
     if (uname && !d.token) throw new Error(d.detail || '账号或密码错误');
+    localStorage.setItem('novel:adminRole', (d.role || 'owner'));
     token = d.token;
     localStorage.setItem('novel:admin', token);
     boot();
@@ -35,8 +39,12 @@ $('loginBtn').onclick = async () => {
 };
 
 // ---------- tab ----------
+const TAB_TITLES = { books: '书籍', rec: '智能推荐', cats: '分类', tts: '语音听书', collections: '书单',
+  comments: '评论', users: '用户', stats: '数据', tools: '工具', about: '关于' };
 document.querySelectorAll('.tabs button').forEach(btn => {
   btn.onclick = () => {
+    const h = $('admTitle');
+    if (h) h.textContent = TAB_TITLES[btn.dataset.tab] || '后台';
     document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('on'));
     btn.classList.add('on');
     document.querySelectorAll('.tabpane').forEach(p => p.style.display = 'none');
@@ -711,6 +719,13 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 async function boot() {
+  const who = $('admWho');
+  if (who) who.textContent = ({ owner: '站长', editor: '编辑' }[localStorage.getItem('novel:adminRole')] || '站长');
+  const wrapMain = $('main'); if (wrapMain) wrapMain.style.display = 'block';
+  api('/api/about').then(d => {
+    const v = $('admVer'); if (v) v.textContent = 'v' + (d.version || '--');
+  }).catch(() => { });
+
   $('loginPanel').style.display = 'none';
   $('main').style.display = 'block';
   try {
