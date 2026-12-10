@@ -965,10 +965,11 @@ public class MainActivity extends Activity {
             else sp.edit().remove(KEY_USER).apply();
             pendingUser = user == null ? "" : user.trim();
             pendingPass = pass == null ? "" : pass;
+            final String target = u;
             runOnUiThread(() -> {
                 hideError();
-                web.loadUrl(u);
-                checkUpdate(u);
+                web.loadUrl(target);
+                checkUpdate(target);
             });
         }
 
