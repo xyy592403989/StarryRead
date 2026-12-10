@@ -135,6 +135,9 @@ const SV = {
   filter: '<svg viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></svg>',
   order: '<svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>',
   clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.8"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 5-2.5 6.5-2.5 8h17c0-1.5-2.5-3-2.5-8Z"/><path d="M9.8 20.5h4.4"/></svg>',
+  update: '<svg viewBox="0 0 24 24"><path d="M12 4 21 8.5 12 13 3 8.5z"/><path d="M3 12.5l9 4.5 9-4.5"/><path d="M3 16.5l9 4.5 9-4.5"/></svg>',
+  save: '<svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7M8 20v-6h8v6"/></svg>',
   msg: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 8-8h4a4 4 0 0 1 0 8H9l-5 4v-4Z"/><circle cx="15" cy="16.5" r="3.5"/></svg>',
   pen: '<svg viewBox="0 0 24 24"><path d="M14 4.5 19 9.5 9.5 19H4.5v-5z"/><path d="M13 6 18 11"/></svg>',
   cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>'
@@ -1090,9 +1093,9 @@ async function renderMine() {
     </div>
     <div class="me-icons">
       <a class="me-ic" href="#/history">${SV.clock}<span>浏览历史</span></a>
-      <button class="me-ic" id="meNotice">🔔<span>消息中心${noticeBadge ? '<b class="dot">' + noticeBadge + '</b>' : ''}</span></button>
-      <button class="me-ic" id="meFollow">📚<span>追更${followBadge ? '<b class="dot">' + followBadge + '</b>' : ''}</span></button>
-      <button class="me-ic" id="meStore">💾<span>离线存储</span></button>
+      <button class="me-ic" id="meNotice">${SV.bell}<span>消息中心${noticeBadge ? '<b class="dot">' + noticeBadge + '</b>' : ''}</span></button>
+      <button class="me-ic" id="meFollow">${SV.update}<span>追更${followBadge ? '<b class="dot">' + followBadge + '</b>' : ''}</span></button>
+      <button class="me-ic" id="meStore">${SV.save}<span>离线存储</span></button>
     </div>
     <div class="set-list">
       ${uTok() ? '<button class="set-row" onclick="go(\'#/mybooks\')"><span>我的书库</span><i class="val">上架 / 管理我的书 ›</i></button>' : ''}

@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=true
 ctl_stop=true
-changelog=1.16.1：修复飞牛安装时 Python 依赖联网安装失败——改为内置纯 Python wheel 离线解包，不再依赖外网与 pip；未声明 TTS 可选依赖失败不再阻断安装。
+changelog=1.16.1：修复飞牛安装时 Python 依赖联网失败——改为内置纯 Python wheel 离线解包，不再依赖外网和 pip；「我的」页浏览历史、消息中心、追更、离线存储统一为线性图标并等宽居中，修正图标风格与位置不一致。
