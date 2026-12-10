@@ -55,6 +55,7 @@
       <button data-tab="collections">书单</button>
       <button data-tab="comments">评论</button>
       <button data-tab="users">用户</button>
+      <button data-tab="about">关于</button>
     </div>
 
     <div id="tab-books" class="tabpane">
@@ -234,10 +235,46 @@
         </div>
       </div>
     </div>
+
+    <div id="tab-about" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>关于番茄书城</h3>
+        <div class="hint" style="line-height:1.9;margin:0 0 10px">自建小说阅读站：手机端阅读前台（番茄风）+ 单一后台，传书、自动配封面、段评、听书，支持整本离线。数据全在自己 NAS 上，不依赖第三方书城。</div>
+        <div style="display:flex;flex-wrap:wrap;gap:18px;font-size:14px;line-height:2">
+          <a href="https://github.com/xyy592403989/novel-site" target="_blank" rel="noopener" style="color:#ff5a2c;text-decoration:none">GitHub 项目</a>
+          <a href="https://github.com/xyy592403989/novel-site/issues" target="_blank" rel="noopener" style="color:#ff5a2c;text-decoration:none">问题反馈</a>
+          <a href="https://github.com/xyy592403989/novel-site/blob/main/LICENSE" target="_blank" rel="noopener" style="color:#ff5a2c;text-decoration:none">开源协议（MIT）</a>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>版本信息</h3>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <span style="font-size:15px">当前版本：<b id="abVer">--</b></span>
+          <span id="abBadge" class="hint" style="margin:0;padding:2px 10px;border-radius:12px;background:#f2f4f7"></span>
+          <button class="mini" id="abCheck" style="margin-left:auto">检查更新</button>
+        </div>
+        <div class="hint" id="abMsg" style="margin-top:8px"></div>
+      </div>
+
+      <div class="panel">
+        <h3 style="display:flex;align-items:center">更新日志
+          <a href="https://github.com/xyy592403989/novel-site/releases" target="_blank" rel="noopener" style="margin-left:auto;font-size:13px;font-weight:400;color:#ff5a2c;text-decoration:none">全部版本</a>
+        </h3>
+        <div class="hint" style="margin:0 0 10px">最近 5 个版本，点版本号展开查看发布说明</div>
+        <div id="abLog"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" style="text-align:center;font-size:13px;color:#8a8f99;line-height:1.9">
+    <div>项目开源地址：<a href="https://github.com/xyy592403989/novel-site" target="_blank" rel="noopener" style="color:#ff5a2c;text-decoration:none;font-weight:600">github.com/xyy592403989/novel-site</a></div>
+    <div>最新版本 / 更新日志 / 安卓 APK：<a href="https://github.com/xyy592403989/novel-site/releases/latest" target="_blank" rel="noopener" style="color:#ff5a2c;text-decoration:none">releases/latest</a></div>
+    <div class="hint">遇到问题可在 GitHub 提 Issue，或在设置里把服务器地址换成你自己的</div>
   </div>
 </div>
 <script src="/static/admin.js"></script>
+
+
 </body>
 </html>
-
-

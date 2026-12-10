@@ -637,7 +637,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.7.5"
+APP_VERSION = "1.7.6"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -675,6 +675,83 @@ def notes_text():
             except Exception:
                 return ""
     return ""
+
+
+REPO_URL = "https://github.com/xyy592403989/novel-site"
+REPO_ISSUES = REPO_URL + "/issues"
+REPO_RELEASES = REPO_URL + "/releases"
+LICENSE_NAME = "MIT License"
+# 本地兜底更新日志（GitHub 拉不到时用）
+LOCAL_CHANGELOG = [
+    ("1.7.6", "点段评气泡只开段评不再翻页；阅读页下拉手势添加/取消书签；阅读页禁用下拉刷新；后台新增「关于」页。"),
+    ("1.7.5", "阅读页真实像素测量分页，正文铺满整屏；顶部章节名+正文铺满+底部页码电量。"),
+    ("1.7.4", "阅读页测量分页（初版），去掉废弃底栏留白。"),
+    ("1.7.3", "去掉浮动听钮；仅点正文中间唤出底栏；长按段落打开全屏段评。"),
+    ("1.7.2", "段评只在有评论时显示气泡；音色并入设置面板。"),
+    ("1.7.1", "首次打开不再弹服务器地址，直接使用内置地址。"),
+    ("1.7.0", "支持整本离线阅读与离线书库；修复 APK 更新包版本错配。"),
+]
+_releases_cache = {"ts": 0, "data": None}
+
+
+def _fetch_releases(limit=15):
+    """拉 GitHub Release 列表，带 30 分钟缓存与失败兜底。"""
+    now = time.time()
+    if _releases_cache["data"] is not None and now - _releases_cache["ts"] < 1800:
+        return _releases_cache["data"]
+    items = []
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/xyy592403989/novel-site/releases?per_page=%d" % limit,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "novelsite/%s" % APP_VERSION},
+        )
+        with urllib.request.urlopen(req, timeout=6) as r:
+            raw = json.loads(r.read().decode("utf-8"))
+        if isinstance(raw, list):
+            for it in raw:
+                if not isinstance(it, dict):
+                    continue
+                items.append({
+                    "tag": (it.get("tag_name") or "").lstrip("v"),
+                    "name": it.get("name") or it.get("tag_name") or "",
+                    "published": (it.get("published_at") or "")[:10],
+                    "body": (it.get("body") or "").strip()[:1200],
+                    "url": it.get("html_url") or REPO_RELEASES,
+                })
+    except Exception:
+        items = []
+    if not items:
+        items = [{"tag": v, "name": "v" + v, "published": "", "body": n, "url": REPO_RELEASES} for v, n in LOCAL_CHANGELOG]
+    items.sort(key=lambda x: [int(p) if p.isdigit() else 0 for p in re.findall(r"\d+", x["tag"]) or [0]], reverse=True)
+    _releases_cache["data"] = items
+    _releases_cache["ts"] = now
+    return items
+
+
+@app.get("/api/about")
+def api_about():
+    """「关于番茄书城」页数据：项目信息 + 版本信息 + 更新日志。"""
+    rels = _fetch_releases()
+    latest = rels[0]["tag"] if rels else APP_VERSION
+
+    def vkey(v):
+        return [int(p) if p.isdigit() else 0 for p in re.findall(r"\d+", v or "")] or [0]
+
+    is_latest = vkey(APP_VERSION) >= vkey(latest)
+    return {
+        "name": "番茄书城",
+        "version": APP_VERSION,
+        "latest": latest,
+        "is_latest": bool(is_latest),
+        "repo": REPO_URL,
+        "issues": REPO_ISSUES,
+        "releases": REPO_RELEASES,
+        "license": LICENSE_NAME,
+        "license_url": REPO_URL + "/blob/main/LICENSE",
+        "desc": "自建小说阅读站：手机端阅读前台（番茄风）+ 单一后台，传书、自动配封面、段评、听书，支持整本离线。",
+        "recent": rels[:5],
+        "all": rels,
+    }
 
 
 @app.get("/api/app/version")

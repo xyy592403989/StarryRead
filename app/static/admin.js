@@ -37,8 +37,58 @@ document.querySelectorAll('.tabs button').forEach(btn => {
     btn.classList.add('on');
     document.querySelectorAll('.tabpane').forEach(p => p.style.display = 'none');
     $('tab-' + btn.dataset.tab).style.display = 'block';
+    if (btn.dataset.tab === 'about') loadAbout();
   };
 });
+
+// ---------- 关于 ----------
+let aboutData = null;
+async function loadAbout(force) {
+  const log = $('abLog'); if (!log) return;
+  if (!aboutData || force) {
+    log.innerHTML = '<div class="hint">读取中…</div>';
+    try { aboutData = await api('/api/about'); } catch (e) { aboutData = null; }
+  }
+  const d = aboutData;
+  if (!d) { log.innerHTML = '<div class="hint">读取失败，请检查服务器能否访问 GitHub</div>'; return; }
+  $('abVer').textContent = 'v' + d.version;
+  const badge = $('abBadge');
+  badge.textContent = d.is_latest ? '已是最新版本' : '有新版本 v' + d.latest;
+  badge.style.background = d.is_latest ? '#eaf7e8' : '#fff2e8';
+  badge.style.color = d.is_latest ? '#389e0d' : '#d46b08';
+  $('abMsg').textContent = d.is_latest ? ('最新发布：v' + d.latest) : ('最新发布：v' + d.latest + '，可到 GitHub Release 下载 FPK / APK');
+  const rows = (d.recent || []).map((r, i) => {
+    const body = esc(r.body || '（暂无说明）').replace(/\n/g, '<br>');
+    return `<div style="border-bottom:1px solid #f0f2f5;padding:8px 0">
+      <div class="abrow" data-i="${i}" style="display:flex;align-items:center;gap:10px;cursor:pointer">
+        <b style="font-size:14px">v${esc(r.tag)}</b>
+        <span class="hint" style="margin:0">${esc(r.published || '')}</span>
+        <span style="margin-left:auto;font-size:12px;color:#8a8f99">展开</span>
+      </div>
+      <div class="abbody" data-i="${i}" style="display:none;font-size:13px;color:#555;line-height:1.8;margin-top:6px">${body}</div>
+    </div>`;
+  }).join('');
+  log.innerHTML = rows || '<div class="hint">暂无更新日志</div>';
+  log.querySelectorAll('.abrow').forEach(row => {
+    row.onclick = () => {
+      const b = log.querySelector('.abbody[data-i="' + row.dataset.i + '"]');
+      const on = b.style.display === 'none';
+      b.style.display = on ? 'block' : 'none';
+      row.lastElementChild.textContent = on ? '收起' : '展开';
+    };
+  });
+  const btn = $('abCheck');
+  if (btn && !btn.dataset.bound) {
+    btn.dataset.bound = '1';
+    btn.onclick = async () => {
+      btn.textContent = '检查中…';
+      await loadAbout(true);
+      btn.textContent = '检查更新';
+      const d2 = aboutData || {};
+      $('abMsg').textContent = d2.is_latest ? ('当前 v' + d2.version + ' 已是最新版本') : ('发现新版本 v' + d2.latest + '，请到 GitHub Release 下载');
+    };
+  }
+}
 
 async function uploadFile(file) {
   const fd = new FormData();

@@ -397,6 +397,7 @@ async function refreshFeed() {
 function bindPull() {
   const ptr = document.getElementById('ptr');
   if (!ptr) return;
+  if (document.querySelector('.reader2')) return;   // 阅读页不做下拉刷新
   const TH = 60;
   let sy = 0, pulling = false, dy = 0;
   window.addEventListener('touchstart', e => {
@@ -1547,9 +1548,18 @@ function rdBind() {
     setPlayUI();
   };
 
-  let sx = 0, sy = 0, st = 0, moved = false, lastTap = 0;
-  const TAP_MS = 260, TAP_PX = 10;
+  let sx = 0, sy = 0, st = 0, moved = false, lastTap = 0, tapEl = null, pullHint = null;
+  const TAP_MS = 260, TAP_PX = 10, PULL_PX = 90;
   const barHidden = () => { const pg = document.querySelector('.reader2'); return !!(pg && pg.classList.contains('imm')); };
+  const pullTip = txt => {
+    if (!pullHint) {
+      pullHint = document.createElement('div');
+      pullHint.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:60;padding:6px 14px;border-radius:16px;background:rgba(0,0,0,.62);color:#fff;font-size:13px;pointer-events:none;opacity:0;transition:opacity .15s';
+      document.body.appendChild(pullHint);
+    }
+    pullHint.textContent = txt;
+    pullHint.style.opacity = txt ? '1' : '0';
+  };
   const tapAt = (clientX, clientY) => {
     const r = wrap.getBoundingClientRect();
     const w = wrap.clientWidth || r.width;
@@ -1562,16 +1572,26 @@ function rdBind() {
   };
   wrap.addEventListener('touchstart', e => {
     const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); moved = false;
+    tapEl = e.target && e.target.closest ? e.target.closest('.pa-cm') : null;
+    pullTip('');
   }, { passive: true });
   wrap.addEventListener('touchmove', e => {
     const t = e.touches[0];
     if (Math.abs(t.clientX - sx) > TAP_PX || Math.abs(t.clientY - sy) > TAP_PX) moved = true;
+    const dy = t.clientY - sy;
+    if (dy > 36 && Math.abs(t.clientX - sx) < 40) pullTip(dy >= PULL_PX ? '松开' + (bmHas() ? '取消' : '添加') + '书签' : '下拉添加书签');
+    else if (pullHint) pullTip('');
   }, { passive: true });
   wrap.addEventListener('touchend', e => {
     const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    pullTip('');
+    // 下拉手势：加/取消书签，不翻页
+    if (dy >= PULL_PX && Math.abs(dx) < 60) { toggleBookmark(); return; }
     if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) { rdTurn(dx < 0 ? 1 : -1); return; }
     if (moved || Date.now() - st > TAP_MS || Math.abs(dx) >= TAP_PX || Math.abs(dy) >= TAP_PX) return;
     lastTap = Date.now();
+    // 点中段评气泡：只开段评，绝不翻页
+    if (tapEl) { const el = tapEl; tapEl = null; el.click(); return; }
     tapAt(t.clientX, t.clientY);          // 只有“短按且没位移”才算点击
   }, { passive: true });
   wrap.onclick = e => {
@@ -1583,6 +1603,24 @@ function rdBind() {
   window.onresize = () => { clearTimeout(tm); tm = setTimeout(() => rdLayout(true), 250); };
 }
 
+// ---------- 阅读页书签（下拉手势添加/取消） ----------
+function bmBookId() { return (rd.book && rd.book.id) || rd.bookId || 0; }
+function bmKey() { return 'novel:bm:' + bmBookId(); }
+function bmList() { try { return JSON.parse(localStorage.getItem(bmKey()) || '[]') || []; } catch (e) { return []; } }
+function bmHas(cid) {
+  cid = cid || rd.cid || rd.chapterId || 0;
+  return bmList().some(x => Number(x.cid) === Number(cid));
+}
+function toggleBookmark() {
+  const cid = rd.cid || rd.chapterId; if (!cid) return;
+  const list = bmList();
+  const i = list.findIndex(x => Number(x.cid) === Number(cid));
+  if (i >= 0) { list.splice(i, 1); localStorage.setItem(bmKey(), JSON.stringify(list)); toast('已取消书签'); return; }
+  const off = rd.offsets && rd.offsets[rd.page] ? rd.offsets[rd.page] : 0;
+  list.unshift({ cid: Number(cid), page: rd.page || 0, offset: off, title: rd.title || '', ts: Date.now() });
+  localStorage.setItem(bmKey(), JSON.stringify(list.slice(0, 50)));
+  toast('已添加书签 · 第' + ((rd.page || 0) + 1) + '页');
+}
 async function startBattery() {
   const el = document.getElementById('rdBatt');
   if (!el) return;

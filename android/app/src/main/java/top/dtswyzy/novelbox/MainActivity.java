@@ -127,6 +127,7 @@ public class MainActivity extends Activity {
         // 听书在线朗读是连续播放，必须允许无需手势自动播放
         s.setMediaPlaybackRequiresUserGesture(false);
 
+        web.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
