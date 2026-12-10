@@ -557,3 +557,12 @@ body.night .reader2{background:#141416}
 .reader2.imm .rd-status{display:flex;position:static;bottom:auto;margin-top:6px;padding:0 2px;font-size:12px;color:#a3a3ad;pointer-events:none}
 .reader2.imm .rd-status{width:100%;box-sizing:border-box}
 html,body{overscroll-behavior-y:none}
+
+/* 1.8.0 阅读页章节名可点跳转 */
+.reader2 .rd-title{display:flex;align-items:center;gap:6px;cursor:pointer}
+.rd-jump-ic{font-size:12px;color:#b0b0ba;border:1px solid #ddd;border-radius:6px;padding:0 5px;line-height:1.5}
+body.night .rd-jump-ic{border-color:#333;color:#888}
+.jump-row{display:flex;align-items:center;gap:10px;padding:10px 0;font-size:14px}
+.jump-row>span{color:#8d8d96;flex:none;width:64px}
+.jump-row .set-in{flex:1;border:1px solid #e6e6ea;border-radius:8px;padding:8px 10px;font-size:14px;background:#fff}
+body.night .jump-row .set-in{background:#1b1b1f;border-color:#333;color:#ddd}

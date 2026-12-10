@@ -475,6 +475,23 @@ function shItem(b) {
   </a>`;
 }
 
+function setShelfFilter(f, rerender) {
+  window.shelfFilter = f;
+  if (rerender) renderShelf('shelf');
+}
+function openShelfSort() {
+  const m = openSheet('书架排序',
+    '<div class="set-list">'
+    + '<button class="set-row" data-s="recent"><span>最近添加</span><i class="val">' + (window.shelfSort === 'recent' || !window.shelfSort ? '✓' : '') + '</i></button>'
+    + '<button class="set-row" data-s="title"><span>按书名排序</span><i class="val">' + (window.shelfSort === 'title' ? '✓' : '') + '</i></button>'
+    + '<button class="set-row" data-s="reading"><span>在读优先</span><i class="val">' + (window.shelfSort === 'reading' ? '✓' : '') + '</i></button>'
+    + '</div>');
+  m.querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
+    window.shelfSort = b.getAttribute('data-s');
+    closeSheet(); renderShelf('shelf');
+  });
+}
+
 function shelfTap(id, ev) {
   if (!window.shelfEdit) return;
   if (ev) { ev.preventDefault(); ev.stopPropagation(); }
@@ -494,7 +511,13 @@ async function renderShelf(tab) {
   tab = tab || 'shelf';
   headerShelf(tab);
   window.scrollTo(0, 0);
-  const list = tab === 'history' ? getHistory() : getShelf();
+  let list = tab === 'history' ? getHistory() : getShelf();
+  const filter = window.shelfFilter || 'all';
+  if (filter === 'reading') list = list.filter(b => !!getProgress(b.id));
+  if (filter === 'done') list = list.filter(b => String(b.status || '') === '完结');
+  const sort = window.shelfSort || 'recent';
+  if (sort === 'title') list = list.slice().sort((a, b) => String(a.title).localeCompare(String(b.title), 'zh'));
+  if (sort === 'reading') list = list.slice().sort((a, b) => (getProgress(b.id) ? 1 : 0) - (getProgress(a.id) ? 1 : 0));
   const showBanner = localStorage.getItem('novel:bannerOff') !== '1' && list.length > 0;
   const mins = Math.min(240, list.length * 3);
 
@@ -513,11 +536,11 @@ async function renderShelf(tab) {
       <button class="x" onclick="hideBanner()">×</button>
     </div>` : ''}
     <div class="filters">
-      <span class="chip on">全部</span>
-      <span class="chip" onclick="toast('筛选：只显示在读的书')">阅读</span>
-      <span class="chip" onclick="toast('漫剧暂未接入')">漫剧</span>
+      <span class="chip${(window.shelfFilter || 'all') === 'all' ? ' on' : ''}" onclick="setShelfFilter('all',1)">全部</span>
+      <span class="chip${window.shelfFilter === 'reading' ? ' on' : ''}" onclick="setShelfFilter('reading',1)">在读</span>
+      <span class="chip${window.shelfFilter === 'done' ? ' on' : ''}" onclick="setShelfFilter('done',1)">完结</span>
       <span class="sp"></span>
-      <button class="sort" onclick="toast('可按最近阅读 / 加入时间排序')">${SV.filter}筛选</button>
+      <button class="sort" onclick="openShelfSort()">${window.shelfSort === 'title' ? '书名排序' : (window.shelfSort === 'reading' ? '在读优先' : '最近添加')}⌄</button>
     </div>
     ${list.length ? `<div class="sh-grid">${(window.shelfAll ? list : list.slice(0, 6)).map(shItem).join('')}</div>` : ''}
     ${list.length > 6 && !window.shelfAll ? `<div class="expand"><span class="ln"></span><b onclick="shelfAllOn()">展开全部⌄</b><span class="ln"></span></div>` : ''}
@@ -1709,6 +1732,33 @@ function bmSync(bid) {
     if (list.length) { try { localStorage.setItem(bmKey(bid), JSON.stringify(list)); } catch (e) { } }
   }).catch(() => { });
 }
+function openJump(cid, bookId) {
+  const m = openSheet('跳转到',
+    '<div class="jump-row"><span>本页</span><b>' + ((rd.page || 0) + 1) + ' / ' + rd.pages + '</b></div>'
+    + '<div class="jump-row"><input id="jumpPct" type="range" min="1" max="100" value="' + bmPct() + '" style="flex:1">'
+    + '<b id="jumpPctVal">' + bmPct() + '%</b></div>'
+    + '<div class="jump-row"><span>跳到页码</span><input class="set-in" id="jumpPage" type="number" min="1" max="' + rd.pages + '" placeholder="1-' + rd.pages + '"></div>'
+    + '<div class="set-list" style="margin-top:10px">'
+    + '<button class="set-row" id="jumpPrevCh"><span>上一章</span><i class="val">›</i></button>'
+    + '<button class="set-row" id="jumpNextCh"><span>下一章</span><i class="val">›</i></button>'
+    + '<button class="set-row" id="jumpToc"><span>目录</span><i class="val">›</i></button>'
+    + '</div>');
+
+  const pct = m.querySelector('#jumpPct');
+  const pctVal = m.querySelector('#jumpPctVal');
+  const go = p => { rd.page = Math.max(0, Math.min(rd.pages - 1, Number(p) || 0)); rdRenderPage(); closeSheet(); };
+  pct.oninput = () => {
+    const v = Number(pct.value) || 1; pctVal.textContent = v + '%';
+    rd.page = Math.max(0, Math.min(rd.pages - 1, Math.round((v / 100) * (rd.pages - 1)))); rdRenderPage();
+  };
+  pct.onchange = () => closeSheet();
+  m.querySelector('#jumpPage').onkeydown = e => { if (e.key === 'Enter') go(Number(e.target.value) - 1); };
+  m.querySelector('#jumpPage').onblur = () => { if (m.querySelector('#jumpPage').value) go(Number(m.querySelector('#jumpPage').value) - 1); };
+  m.querySelector('#jumpPrevCh').onclick = () => { closeSheet(); if (rd.prev) { stopTts(); rdPendingLast = true; location.hash = '#/read/' + rd.prev; } else toast('已是第一章'); };
+  m.querySelector('#jumpNextCh').onclick = () => { closeSheet(); if (rd.next) { stopTts(); location.hash = '#/read/' + rd.next; } else toast('已是最后一章'); };
+  m.querySelector('#jumpToc').onclick = () => { closeSheet(); openTocSheet(bookId, cid); };
+}
+
 async function startBattery() {
   const el = document.getElementById('rdBatt');
   if (!el) return;
@@ -1767,7 +1817,7 @@ async function renderRead(cid) {
         <span class="rd-sp"></span>
         <button class="rd-tb" id="rdMoreBtn" aria-label="更多">⋮</button>
       </div>
-      <h2>${esc(ch.title)}</h2>
+      <h2 id="rdTitleBtn" class="rd-title" title="点击跳转">${esc(ch.title)}<span class="rd-jump-ic">↕</span></h2>
       <div class="meta">${esc(b.title || '')}${b.author ? ' · ' + esc(b.author) : ''}</div>
       <div class="rd-wrap" id="rdWrap">
         <div class="rd-body" id="rdBody" style="font-size:${getFont()}px"></div>
@@ -1781,7 +1831,6 @@ async function renderRead(cid) {
         <div class="rd-acts">
           <button id="rdTocBtn"><i>☰</i><span>目录</span></button>
           <button onclick="toggleNight()"><i>☾</i><span>夜间</span></button>
-          <button id="rdCmBtn"><i>💬</i><span>本章说</span></button>
           <button onclick="openSettings('look')"><i>⚙</i><span>设置</span></button>
           <button id="rdTtsBtn"><i>▶</i><span>听书</span></button>
         </div>
@@ -1797,12 +1846,24 @@ async function renderRead(cid) {
   if (pg0) { pg0.classList.add('imm'); pg0.setAttribute('data-bar', '0'); }
   rdLayout(false);
   rdBind();
+  if (!localStorage.getItem('novel:tipsShown')) {
+    localStorage.setItem('novel:tipsShown', '1');
+    setTimeout(() => {
+      const m = openSheet('阅读手势',
+        '<div class="set-note" style="line-height:2;font-size:14px">'
+        + '· 点正文<b>正中间</b>：唤出/收起底栏菜单<br>'
+        + '· 点<b>左/右两侧</b>：翻上一页/下一页<br>'
+        + '· <b>下拉</b>：添加书签，再下拉取消<br>'
+        + '· <b>长按段落</b>：打开这一段的段评<br>'
+        + '· 左右<b>横滑</b>：也能翻页</div>'
+        + '<div class="set-list" style="margin-top:10px"><button class="set-row" id="tipsOk"><span>知道了</span><i class="val">›</i></button></div>');
+      const ok = m.querySelector('#tipsOk'); if (ok) ok.onclick = closeSheet;
+    }, 500);
+  }
   // 首屏是空内容时量不到真实高度，稍微再排一次版，避免一页只显示两三行
   requestAnimationFrame(() => setTimeout(() => { try { rdLayout(true); } catch (e) { } }, 60));
   const rdToc = document.getElementById('rdTocBtn');
   if (rdToc) rdToc.onclick = () => openTocSheet(ch.book_id, ch.id);
-  const rdCm = document.getElementById('rdCmBtn');
-  if (rdCm) rdCm.onclick = () => openChapterComments(ch.book_id, ch.id, ch.title);
   startBattery();
   let jump = null;
   try { jump = JSON.parse(sessionStorage.getItem('novel:jump') || 'null'); } catch (e) { jump = null; }
@@ -1818,7 +1879,9 @@ async function renderRead(cid) {
     rd.book.author = rd.book.author || bk.author || '';
     rd.chapterCount = bk.chapter_count || 0;
     rd.bookStatus = bk.status || '连载';
-    syncReaderShelf();
+    const titleBtn = document.getElementById('rdTitleBtn');
+  if (titleBtn) titleBtn.onclick = () => openJump(ch.id, ch.book_id);
+  syncReaderShelf();
   bmSync(ch.book_id);
   }).catch(() => { });
   if (rdAutoPlayNext) { rdAutoPlayNext = false; setTimeout(() => startTts(0), 350); }
@@ -2047,6 +2110,14 @@ function undislike(id) { saveDislike(getDislike().filter(x => x !== Number(id)))
 function isDisliked(id) { return getDislike().includes(Number(id)); }
 function disParam() { const l = getDislike(); return l.length ? '&dis=' + encodeURIComponent(l.join(',')) : ''; }
 
+function bmTime(t) {
+  try {
+    const d = new Date(Number(t) * 1000);
+    const p = n => (n < 10 ? '0' : '') + n;
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  } catch (e) { return ''; }
+}
+
 async function openBookMore() {
   if (!rd.book) return;
   const b = rd.book, id = b.id;
@@ -2061,7 +2132,7 @@ async function openBookMore() {
     + '<div class="bm-avg">' + (st.count ? '平均 ' + st.avg + ' 分 · ' + st.count + ' 人评' : '还没有人评分') + '</div>'
     + '</div></div>'
     + (bms.length ? '<div class="bm-bms">' + bms.map((x, i) => '<div class="bm-bm"><button class="bm-jump" data-i="' + i + '">'
-      + '<b>' + esc(x.title || ('第 ' + (x.cid || 0) + ' 章')) + '</b><span>' + (x.pct ? x.pct + '%' : '') + '</span></button>'
+      + '<b>' + esc(x.title || ('第 ' + (x.cid || 0) + ' 章')) + '</b><span>' + (x.pct ? x.pct + '%' : '') + (x.t ? ' · ' + bmTime(x.t) : '') + '</span></button>'
       + '<button class="bm-x" data-d="' + i + '">×</button></div>').join('') + '</div>' : '')
     + '<div class="set-list">'
     + '<button class="set-row" id="bmCm"><span>查看评论</span><i class="val">›</i></button>'

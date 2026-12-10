@@ -38,8 +38,70 @@ document.querySelectorAll('.tabs button').forEach(btn => {
     document.querySelectorAll('.tabpane').forEach(p => p.style.display = 'none');
     $('tab-' + btn.dataset.tab).style.display = 'block';
     if (btn.dataset.tab === 'about') loadAbout();
+    if (btn.dataset.tab === 'stats') loadStats();
+    if (btn.dataset.tab === 'tools') bindTools();
   };
 });
+
+async function loadStats() {
+  try {
+    const d = await api('/api/admin/stats');
+    const cards = [['书籍', d.books], ['章节', d.chapters], ['注册用户', d.users], ['有效评论', d.comments], ['有在读记录', d.reads]];
+    $('stCards').innerHTML = cards.map(([k, v]) =>
+      '<div style="background:#fafafa;border-radius:12px;padding:14px;text-align:center">'
+      + '<div style="font-size:22px;font-weight:700;color:#ff5a2c">' + (v || 0) + '</div>'
+      + '<div class="hint" style="margin:4px 0 0">' + k + '</div></div>').join('');
+    $('stDays').innerHTML = (d.days || []).map(x => x.d + '　评论 ' + x.comments + '　在读 ' + x.reads).join('<br>') || '暂无数据';
+    const hot = (d.hot || []);
+    $('stHot').innerHTML = hot.length
+      ? hot.map((x, i) => '<div style="display:flex;padding:6px 0;border-bottom:1px solid #f2f2f4"><span style="width:24px;color:#999">' + (i + 1) + '</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title) + '</span><b style="color:#ff5a2c">' + x.n + ' 人</b></div>').join('')
+      : '<div class="hint">还没有在读数据</div>';
+  } catch (e) { $('stCards').innerHTML = '<div class="hint">加载失败：' + esc(e.message || '') + '</div>'; }
+}
+
+let toolsBound = false;
+function bindTools() {
+  if (toolsBound) return;
+  toolsBound = true;
+  const files = $('tlFiles');
+  $('tlPick').onclick = () => files.click();
+  files.onchange = async () => {
+    if (!files.files || !files.files.length) return;
+    const fd = new FormData();
+    [...files.files].forEach(f => fd.append('files', f));
+    $('tlMsg').textContent = '上传导入中…';
+    try {
+      const r = await fetch('/api/admin/import/upload', { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd }).then(x => x.json());
+      const ok = (r.items || []).filter(x => x.ok);
+      $('tlMsg').innerHTML = '成功导入 ' + ok.length + ' 本：' + ok.map(x => esc(x.title) + '(' + x.chapters + '章)').join('、')
+        + ((r.items || []).length - ok.length ? '<br>跳过：' + (r.items || []).filter(x => !x.ok).map(x => esc(x.title || '') + ' ' + esc(x.reason || '')).join('；') : '');
+      files.value = '';
+    } catch (e) { $('tlMsg').textContent = '导入失败：' + (e.message || ''); }
+  };
+  $('tlBackup').onclick = async () => {
+    try {
+      const r = await fetch('/api/admin/backup', { headers: { 'X-Admin-Token': token } });
+      if (!r.ok) throw new Error('导出失败');
+      const b = await r.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b);
+      a.download = 'novelsite-backup-' + new Date().toISOString().slice(0, 10) + '.zip';
+      a.click();
+      $('tlRestoreMsg').textContent = '已导出，请妥善保存';
+    } catch (e) { $('tlRestoreMsg').textContent = '导出失败：' + (e.message || ''); }
+  };
+  $('tlRestore').onclick = () => $('tlRestoreFile').click();
+  $('tlRestoreFile').onchange = async () => {
+    const f = $('tlRestoreFile').files[0]; if (!f) return;
+    if (!confirm('恢复会覆盖当前数据库，确定继续？')) { $('tlRestoreFile').value = ''; return; }
+    const fd = new FormData(); fd.append('file', f);
+    $('tlRestoreMsg').textContent = '恢复中…';
+    try {
+      const r = await fetch('/api/admin/restore', { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd }).then(x => x.json());
+      $('tlRestoreMsg').textContent = r.ok ? '已恢复，请刷新页面' : ('失败：' + (r.detail || ''));
+    } catch (e) { $('tlRestoreMsg').textContent = '恢复失败：' + (e.message || ''); }
+  };
+}
 
 async function checkServerOutdated() {
   try {

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -637,7 +637,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.7.8"
+APP_VERSION = "1.8.0"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -720,6 +720,16 @@ def _fetch_releases(limit=15):
                 })
     except Exception:
         items = []
+    if items:
+        try:
+            (DATA_DIR / "releases_cache.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+    if not items:
+        try:
+            items = json.loads((DATA_DIR / "releases_cache.json").read_text(encoding="utf-8")) or []
+        except Exception:
+            items = []
     if not items:
         items = [{"tag": v, "name": "v" + v, "published": "", "body": n, "url": REPO_RELEASES} for v, n in LOCAL_CHANGELOG]
     items.sort(key=lambda x: [int(p) if p.isdigit() else 0 for p in re.findall(r"\d+", x["tag"]) or [0]], reverse=True)
@@ -1438,10 +1448,19 @@ class LoginIn(BaseModel):
     password: str
 
 
+_login_fails = {}
+
+
 @app.post("/api/admin/login")
-def admin_login(body: LoginIn):
+def admin_login(body: LoginIn, request: Request):
+    ip = (request.client.host if request.client else "?") or "?"
+    rec = _login_fails.get(ip) or [0, 0.0]
+    if rec[0] >= 5 and time.time() - rec[1] < 600:
+        raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")
     if not hmac.compare_digest(body.password, admin_password()):
+        _login_fails[ip] = [rec[0] + 1, time.time()]
         raise HTTPException(401, "密码错误")
+    _login_fails.pop(ip, None)
     return {"token": admin_token(), "need_change": admin_password() == "admin",
             "expires_in_days": TOKEN_DAYS}
 
@@ -1785,6 +1804,70 @@ def admin_covers_fill(limit: int = 5, x_admin_token: str = Header(default="")):
             c.execute("UPDATE books SET cover=? WHERE id=?", (p, b["id"]))
         done.append({"id": b["id"], "title": b["title"], "cover": p})
     return {"filled": len(done), "items": done, "remain": max(0, len(miss) - limit)}
+
+
+@app.get("/api/admin/stats")
+def admin_stats(x_admin_token: str = Header(default="")):
+    """后台数据看板：总量 + 近 7 天 + 热门榜。"""
+    require_admin(x_admin_token)
+    out = {}
+    with db() as c:
+        out["books"] = c.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        out["chapters"] = c.execute("SELECT COUNT(*) FROM chapters").fetchone()[0]
+        out["users"] = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        out["comments"] = c.execute("SELECT COUNT(*) FROM comments WHERE status=1").fetchone()[0]
+        out["reads"] = c.execute("SELECT COUNT(*) FROM user_state WHERE last_ch>0").fetchone()[0]
+        days = []
+        for i in range(6, -1, -1):
+            d = time.strftime("%Y-%m-%d", time.localtime(time.time() - i * 86400))
+            n = c.execute("SELECT COUNT(*) FROM comments WHERE substr(created_at,1,10)=?", (d,)).fetchone()[0]
+            r = c.execute("SELECT COUNT(*) FROM user_state WHERE substr(updated_at,1,10)=?", (d,)).fetchone()[0]
+            days.append({"d": d[5:], "comments": n, "reads": r})
+        out["days"] = days
+        out["hot"] = rows(c, "SELECT b.id, b.title, COUNT(s.id) AS n FROM user_state s "
+                            "JOIN books b ON b.id=s.book_id WHERE s.last_ch>0 "
+                            "GROUP BY s.book_id ORDER BY n DESC LIMIT 8")
+    return out
+
+
+@app.get("/api/admin/backup")
+def admin_backup(x_admin_token: str = Header(default="")):
+    """导出数据包：数据库 + 上传的封面/图片，zip 下载。"""
+    require_admin(x_admin_token)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        if DB_PATH.exists():
+            z.write(DB_PATH, "app.db")
+        for f in UPLOAD_DIR.glob("*"):
+            if f.is_file():
+                z.write(f, "uploads/" + f.name)
+        z.writestr("VERSION", APP_VERSION)
+    buf.seek(0)
+    name = "novelsite-backup-%s.zip" % time.strftime("%Y%m%d-%H%M")
+    return StreamingResponse(buf, media_type="application/zip",
+                             headers={"Content-Disposition": "attachment; filename=%s" % name})
+
+
+@app.post("/api/admin/restore")
+async def admin_restore(file: UploadFile = File(...), x_admin_token: str = Header(default="")):
+    """上传备份包恢复数据库与封面。恢复前会把当前库另存一份。"""
+    require_admin(x_admin_token)
+    raw = await file.read()
+    if len(raw) < 1000:
+        raise HTTPException(400, "备份包有问题")
+    try:
+        z = zipfile.ZipFile(io.BytesIO(raw))
+    except Exception:
+        raise HTTPException(400, "不是有效的备份 zip")
+    if "app.db" not in z.namelist():
+        raise HTTPException(400, "备份包里没有 app.db")
+    if DB_PATH.exists():
+        (DATA_DIR / ("app.db.before-restore-%s" % time.strftime("%Y%m%d%H%M%S"))).write_bytes(DB_PATH.read_bytes())
+    DB_PATH.write_bytes(z.read("app.db"))
+    for n in z.namelist():
+        if n.startswith("uploads/") and not n.endswith("/"):
+            (UPLOAD_DIR / Path(n).name).write_bytes(z.read(n))
+    return {"ok": True, "at": now()}
 
 
 @app.post("/api/admin/upload")

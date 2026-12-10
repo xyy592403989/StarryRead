@@ -565,8 +565,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    private android.os.PowerManager.WakeLock ttsLock = null;
+
+    private void keepAwake(boolean on) {
+        try {
+            if (on) {
+                if (ttsLock == null) {
+                    android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+                    ttsLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "novelbox:tts");
+                    ttsLock.setReferenceCounted(false);
+                }
+                if (!ttsLock.isHeld()) ttsLock.acquire(30 * 60 * 1000L);
+            } else if (ttsLock != null && ttsLock.isHeld()) {
+                ttsLock.release();
+            }
+        } catch (Exception e) { }
+    }
+
     private void ttsStart(final String text) {
         if (!ttsReady || tts == null) return;
+        keepAwake(true);
         runOnUiThread(() -> {
             tts.stop();
             ttsQueue.clear();
@@ -582,6 +600,7 @@ public class MainActivity extends Activity {
 
     private void ttsSpeakLine(final String text) {
         if (!ttsReady || tts == null) return;
+        keepAwake(true);
         runOnUiThread(() -> {
             tts.stop();
             ttsQueue.clear();
@@ -595,6 +614,7 @@ public class MainActivity extends Activity {
     }
 
     private void ttsStop() {
+        keepAwake(false);
         ttsSpeaking = false;
         lineMode = false;
         ttsQueue.clear();

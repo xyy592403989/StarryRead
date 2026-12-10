@@ -55,6 +55,8 @@
       <button data-tab="collections">书单</button>
       <button data-tab="comments">评论</button>
       <button data-tab="users">用户</button>
+      <button data-tab="stats">数据</button>
+      <button data-tab="tools">工具</button>
       <button data-tab="about">关于</button>
     </div>
 
@@ -233,6 +235,39 @@
           2. 阅读页点中间「听」开始朗读，点「音色」选择女声/慢速。<br>
           3. 本地离线引擎：上面传模型包点「上传并启用」，状态显示「已启用」后点「试听一句」确认出声；没装也能用站内在线合成。
         </div>
+      </div>
+    </div>
+
+    <div id="tab-stats" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>数据看板</h3>
+        <div id="stCards" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px"></div>
+      </div>
+      <div class="panel">
+        <h3>近 7 天</h3>
+        <div id="stDays" class="hint" style="line-height:2.1"></div>
+      </div>
+      <div class="panel">
+        <h3>最多人在读</h3>
+        <div id="stHot"></div>
+      </div>
+    </div>
+
+    <div id="tab-tools" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>批量导入</h3>
+        <div class="hint" style="margin:0 0 10px">支持 txt / epub（epub 保留封面与分章），可多选</div>
+        <input type="file" id="tlFiles" multiple accept=".txt,.md,.epub" style="display:none">
+        <button class="mini" id="tlPick">选择文件</button>
+        <div class="hint" id="tlMsg" style="margin-top:8px"></div>
+      </div>
+      <div class="panel">
+        <h3>备份 / 恢复</h3>
+        <div class="hint" style="margin:0 0 10px">导出包含数据库与全部封面图片的 zip；恢复前会自动存一份当前库</div>
+        <button class="mini" id="tlBackup">导出备份</button>
+        <button class="mini" id="tlRestore" style="margin-left:8px">从备份恢复</button>
+        <input type="file" id="tlRestoreFile" accept=".zip" style="display:none">
+        <div class="hint" id="tlRestoreMsg" style="margin-top:8px"></div>
       </div>
     </div>
 
