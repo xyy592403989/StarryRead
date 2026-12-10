@@ -48,6 +48,27 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "app.db"
 ADMIN_ENV_PWD = (os.environ.get("ADMIN_PASSWORD") or "").strip()
 TRUST_PROXY = (os.environ.get("TRUST_PROXY") or "0").strip().lower() in ("1", "true", "yes", "on")
+TRUSTED_PROXY_IPS = [x.strip() for x in (os.environ.get("TRUSTED_PROXY_IPS") or "").split(",") if x.strip()]
+
+
+def _is_trusted_proxy(host):
+    """配置了 TRUSTED_PROXY_IPS 只接受列表内 IP/CIDR；为空时只信本机、内网和 Docker 网段。"""
+    try:
+        ip = ipaddress.ip_address((host or "").strip())
+    except ValueError:
+        return False
+    if not TRUSTED_PROXY_IPS:
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    for item in TRUSTED_PROXY_IPS:
+        try:
+            if "/" in item:
+                if ip in ipaddress.ip_network(item, strict=False):
+                    return True
+            elif ip == ipaddress.ip_address(item):
+                return True
+        except ValueError:
+            continue
+    return False
 
 def admin_password():
     """后台密码：优先 settings 表里的加密值，其次老库明文/环境变量（迁移期兼容）。"""
@@ -1084,7 +1105,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.19.15"
+APP_VERSION = "1.19.16"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -2809,13 +2830,23 @@ def _check_name(u):
     return u
 
 
+def _forwarded_for_ip(request):
+    """兼容常见反代：Fonu/Lucky/Nginx/NPM/Caddy 都能命中其中一种。"""
+    for name in ("x-forwarded-for", "x-real-ip", "cf-connecting-ip"):
+        raw = (request.headers.get(name) or "").strip()
+        if raw:
+            return raw.split(",")[0].strip().strip('"')
+    # 标准 Forwarded: for=1.2.3.4;proto=https
+    m = re.search(r'(?:^|[;,\s])for\s*=\s*"?\[?([0-9a-fA-F:.]+)\]?"?', request.headers.get("forwarded") or "")
+    return m.group(1) if m else ""
+
+
 def client_ip(request):
-    # 只有明确配置了 TRUST_PROXY 才信代理头；直接暴露 8090 时不让 X-Forwarded-For 伪造 IP
-    if TRUST_PROXY:
-        fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-        real = (request.headers.get("x-real-ip") or "").strip()
-        return fwd or real or (request.client.host if request.client else "")
-    return (request.client.host if request.client else "") or "?"
+    remote = (request.client.host if request.client else "") or "?"
+    # 只有开启 TRUST_PROXY 且来源在可信反代列表内，才读取转发头，避免直连伪造
+    if not TRUST_PROXY or not _is_trusted_proxy(remote):
+        return remote
+    return _forwarded_for_ip(request) or remote
 
 
 def _do_register(body: RegIn, request: Request, role: str):

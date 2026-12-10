@@ -537,8 +537,8 @@ public class MainActivity extends Activity {
             try {
                 outFile.getParentFile().mkdirs();
                 HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(20000);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
                 conn.connect();
                 int total = conn.getContentLength();
                 InputStream in = conn.getInputStream();
@@ -565,7 +565,12 @@ public class MainActivity extends Activity {
                 outFile.delete();
                 runOnUiThread(() -> {
                     dlg.dismiss();
-                    toastNative("下载失败：" + e.getMessage());
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("下载失败")
+                            .setMessage("网络中断或下载超时。\n可以重试，或改用浏览器打开发布页手动下载。")
+                            .setPositiveButton("重试", (d, w) -> startInAppUpdate(base, path, ver))
+                            .setNegativeButton("浏览器下载", (d, w) -> openUrl("https://github.com/xyy592403989/StarryRead/releases/latest"))
+                            .show();
                 });
             }
         }).start();

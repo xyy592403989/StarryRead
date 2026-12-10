@@ -24,12 +24,26 @@ jobs:
 
   fpk:
     name: 飞牛 FPK
+    needs: apk
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: novelbox-apk
+          path: app/apk
+      - name: 把当前 APK 打进 FPK（站内更新直接下载）
+        run: |
+          VER=$(grep -m1 'APP_VERSION =' app/main.py | sed -E 's/.*"([0-9.]+)".*/\1/')
+          f=$(find app/apk -maxdepth 1 -name '*.apk' | head -1)
+          test -n "$f"
+          if [ "$f" != "app/apk/StarryRead-$VER-release.apk" ]; then
+            cp "$f" "app/apk/StarryRead-$VER-release.apk"
+          fi
+          ls -lh app/apk
       - name: 组装 FPK 应用包
         run: python scripts/build_fpk.py
       - uses: actions/upload-artifact@v4

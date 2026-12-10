@@ -192,3 +192,23 @@ def test_trust_proxy_reads_forwarded_for(monkeypatch):
     assert main.client_ip(req) == "1.2.3.4"
     monkeypatch.setattr(main, "TRUST_PROXY", False)
     assert main.client_ip(req) == "192.168.1.99"
+
+
+def test_trust_proxy_ignores_public_direct_spoof(monkeypatch):
+    from starlette.requests import Request
+    req = Request({"type": "http", "headers": [(b"x-forwarded-for", b"1.2.3.4")], "client": ("8.8.8.8", 1234)})
+    monkeypatch.setattr(main, "TRUST_PROXY", True)
+    monkeypatch.setattr(main, "TRUSTED_PROXY_IPS", [])
+    assert main.client_ip(req) == "8.8.8.8"
+
+
+def test_trust_proxy_ip_whitelist_and_headers(monkeypatch):
+    from starlette.requests import Request
+    monkeypatch.setattr(main, "TRUST_PROXY", True)
+    monkeypatch.setattr(main, "TRUSTED_PROXY_IPS", ["192.168.1.0/24"])
+    req = Request({"type": "http", "headers": [(b"x-real-ip", b"5.6.7.8")], "client": ("192.168.1.99", 1)})
+    assert main.client_ip(req) == "5.6.7.8"
+    req2 = Request({"type": "http", "headers": [(b"forwarded", b'for="9.9.9.9";proto=https')], "client": ("192.168.1.99", 1)})
+    assert main.client_ip(req2) == "9.9.9.9"
+    req3 = Request({"type": "http", "headers": [(b"x-forwarded-for", b"1.1.1.1")], "client": ("10.0.0.1", 1)})
+    assert main.client_ip(req3) == "10.0.0.1"

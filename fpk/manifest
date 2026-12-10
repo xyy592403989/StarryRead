@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.19.15
+version=1.19.16
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.15：后台用户支持删除；FPK/Docker 默认信任 Fonu 反代传来的 X-Forwarded-For，后台可显示真实 IP。
+changelog=1.19.16：兼容 Fonu/Lucky/Nginx/NPM/Caddy 等反代真实 IP；默认只信本机/内网/Docker 来源，可配可信反代 IP 白名单。
