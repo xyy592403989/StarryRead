@@ -358,6 +358,7 @@ CREATE TABLE IF NOT EXISTS users(
     nickname TEXT DEFAULT '',
     created_at TEXT,
     last_login TEXT,
+    last_ip TEXT DEFAULT '',
     enabled INTEGER DEFAULT 1,
     public INTEGER DEFAULT 0,
     token_ver INTEGER DEFAULT 1,
@@ -624,6 +625,8 @@ def init_db():
         ucols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
         if "token_ver" not in ucols:
             c.execute("ALTER TABLE users ADD COLUMN token_ver INTEGER DEFAULT 1")
+        if "last_ip" not in ucols:
+            c.execute("ALTER TABLE users ADD COLUMN last_ip TEXT DEFAULT ''")
         # 每天自动备份一份数据库（只留最近一份，出错能回退）
         try:
             bak = DATA_DIR / "app.db.bak"
@@ -1081,7 +1084,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.19.11"
+APP_VERSION = "1.19.12"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -2833,8 +2836,8 @@ def _do_register(body: RegIn, request: Request, role: str):
         c.execute("INSERT INTO reg_log(ip, ts) VALUES(?,?)", (ip, time.time()))
         if c.execute("SELECT 1 FROM users WHERE username=?", (u,)).fetchone():
             raise HTTPException(400, "用户名已被注册")
-        cur = c.execute("INSERT INTO users(username,pwd,nickname,created_at,last_login,enabled,public,token_ver,role) "
-                        "VALUES(?,?,?,?,?,1,0,1,?)", (u, hash_pwd(u, p), nick, now(), now(), role))
+        cur = c.execute("INSERT INTO users(username,pwd,nickname,created_at,last_login,last_ip,enabled,public,token_ver,role) "
+                        "VALUES(?,?,?,?,?,?,1,0,1,?)", (u, hash_pwd(u, p), nick, now(), now(), ip[:64], role))
         uid = cur.lastrowid
     return {"ok": True, "token": user_token(uid),
             "user": {"id": uid, "username": u, "nickname": nick, "public": 0, "role": role}}
@@ -2876,7 +2879,7 @@ def user_login(body: RegIn, request: Request):
         if not r["enabled"]:
             raise HTTPException(403, "账号已被停用")
         c.execute("DELETE FROM login_fail WHERE ip=?", (key,))
-        c.execute("UPDATE users SET last_login=? WHERE id=?", (now(), r["id"]))
+        c.execute("UPDATE users SET last_login=?, last_ip=? WHERE id=?", (now(), ip[:64], r["id"]))
     return {"ok": True, "token": user_token(r["id"], ver=int(r["token_ver"] or 1)),
             "user": {"id": r["id"], "username": r["username"], "nickname": r["nickname"],
                      "public": r["public"], "role": (r["role"] or "reader")}}
@@ -3235,9 +3238,24 @@ def admin_comments(page: int = 1, size: int = 20, q: str = "", book: int = 0,
             params.append(status)
         w = (" WHERE " + " AND ".join(where)) if where else ""
         total = c.execute("SELECT COUNT(*) FROM comments c" + w, params).fetchone()[0]
-        items = rows(c, "SELECT c.*, b.title AS book_title FROM comments c "
-                        "LEFT JOIN books b ON b.id=c.book_id" + w + " ORDER BY c.id DESC LIMIT ? OFFSET ?",
-                     params + [size, (page - 1) * size])
+        rows_raw = rows(c, "SELECT c.*, b.title AS book_title, ch.title AS chapter_title, ch.idx AS chapter_idx, "
+                           "ch.content AS chapter_content FROM comments c "
+                           "LEFT JOIN books b ON b.id=c.book_id "
+                           "LEFT JOIN chapters ch ON ch.id=c.chapter_id" + w +
+                           " ORDER BY c.id DESC LIMIT ? OFFSET ?",
+                        params + [size, (page - 1) * size])
+        items = []
+        for raw in rows_raw:
+            item = dict(raw)
+            body = item.pop("chapter_content", "") or ""
+            para = int(item.get("para") or 0)
+            quote = ""
+            if body and para > 0:
+                paras = [x.strip() for x in body.replace("\r", "").split("\n") if x.strip()]
+                if 0 <= para - 1 < len(paras):
+                    quote = paras[para - 1][:120]
+            item["quote"] = quote
+            items.append(item)
     return {"total": total, "items": items}
 
 
@@ -3268,7 +3286,7 @@ def admin_users(page: int = 1, size: int = 20, x_admin_token: str = Header(defau
     page = max(1, page)
     with db() as c:
         total = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        items = rows(c, "SELECT u.id,u.username,u.nickname,u.enabled,u.public,u.role,u.created_at,u.last_login,"
+        items = rows(c, "SELECT u.id,u.username,u.nickname,u.enabled,u.public,u.role,u.created_at,u.last_login,u.last_ip,"
                         "(SELECT COUNT(*) FROM books WHERE owner_id=u.id) AS books,"
                         "(SELECT COUNT(*) FROM comments WHERE user_id=u.id) AS comments "
                         "FROM users u ORDER BY u.id DESC LIMIT ? OFFSET ?", [size, (page - 1) * size])
