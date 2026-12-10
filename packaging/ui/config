@@ -5,7 +5,7 @@
       "icon": "images/icon-{0}.png",
       "type": "iframe",
       "protocol": "http",
-      "port": 8090,
+      "port": "8090",
       "url": "/admin",
       "allUsers": true
     }
