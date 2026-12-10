@@ -41,6 +41,22 @@ document.querySelectorAll('.tabs button').forEach(btn => {
   };
 });
 
+async function checkServerOutdated() {
+  try {
+    const d = await api('/api/about');
+    if (!d || d.is_latest) return;
+    const main = $('main'); if (!main) return;
+    if (document.getElementById('verWarn')) { document.getElementById('verWarn').remove(); }
+    const div = document.createElement('div');
+    div.id = 'verWarn';
+    div.className = 'panel';
+    div.style.cssText = 'border-left:4px solid #fa8c16;background:#fff7e6;font-size:13px;color:#ad6800;line-height:1.8';
+    div.innerHTML = '服务端当前 v' + esc(d.version) + '，GitHub 上已有 v' + esc(d.latest) + '。'
+      + '<a href="https://github.com/xyy592403989/novel-site/releases/latest" target="_blank" rel="noopener" style="color:#d46b08;margin-left:6px">去下载新版 FPK / APK</a>';
+    main.insertBefore(div, main.firstChild);
+  } catch (e) { }
+}
+
 // ---------- 关于 ----------
 let aboutData = null;
 async function loadAbout(force) {
@@ -56,7 +72,9 @@ async function loadAbout(force) {
   badge.textContent = d.is_latest ? '已是最新版本' : '有新版本 v' + d.latest;
   badge.style.background = d.is_latest ? '#eaf7e8' : '#fff2e8';
   badge.style.color = d.is_latest ? '#389e0d' : '#d46b08';
-  $('abMsg').textContent = d.is_latest ? ('最新发布：v' + d.latest) : ('最新发布：v' + d.latest + '，可到 GitHub Release 下载 FPK / APK');
+  const checked = new Date().toLocaleString('zh-CN', { hour12: false }).slice(0, 16);
+  try { localStorage.setItem('admin:abChecked', checked); } catch (e) { }
+  $('abMsg').textContent = (d.is_latest ? ('最新发布：v' + d.latest) : ('最新发布：v' + d.latest + '，可到 GitHub Release 下载 FPK / APK')) + ' · 检查于 ' + checked;
   const rows = (d.recent || []).map((r, i) => {
     const body = esc(r.body || '（暂无说明）').replace(/\n/g, '<br>');
     return `<div style="border-bottom:1px solid #f0f2f5;padding:8px 0">
@@ -526,6 +544,7 @@ async function boot() {
   try {
     await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts(), loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections()]);
     await loadDirs();
+    checkServerOutdated();
   } catch (e) { console.warn(e); }
 }
 

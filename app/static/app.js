@@ -174,6 +174,20 @@ const setProgress = (id, cid) => localStorage.setItem('novel:progress:' + id, St
 const readCount = () => Object.keys(localStorage).filter(k => k.startsWith('novel:progress:')).length;
 
 const getFont = () => Number(localStorage.getItem('novel:font') || 17);
+const getLH = () => { const v = Number(localStorage.getItem('novel:lh') || 0); return v > 0 ? v : 1.85; };
+const getPM = () => { const v = Number(localStorage.getItem('novel:pm') || 0); return v > 0 ? v : 0.78; };
+function applyLook() {
+  try {
+    document.documentElement.style.setProperty('--rd-lh', String(getLH()));
+    document.documentElement.style.setProperty('--rd-pm', getPM() + 'em');
+  } catch (e) { }
+}
+function setLH(v) { localStorage.setItem('novel:lh', String(v)); applyLook(); refreshReader(); }
+function setPM(v) { localStorage.setItem('novel:pm', String(v)); applyLook(); refreshReader(); }
+function refreshReader() {
+  const b = document.getElementById('rdBody');
+  if (b && typeof rdLayout === 'function') rdLayout(true);
+}
 function setFont(v) {
   v = Math.min(24, Math.max(13, Number(v) || 17));
   localStorage.setItem('novel:font', String(v));
@@ -394,39 +408,47 @@ async function refreshFeed() {
   await loadFeed();
 }
 
+function pullAllowed() {          // 只有书城首页才允许下拉刷新
+  const h = location.hash || '#/';
+  if (!(h === '#/' || h === '#/home')) return false;
+  if (document.querySelector('.reader2')) return false;
+  const ptr = document.getElementById('ptr');
+  return !!ptr && ptr.parentElement === document.getElementById('view');
+}
 function bindPull() {
   const ptr = document.getElementById('ptr');
   if (!ptr) return;
-  if (document.querySelector('.reader2')) return;   // 阅读页不做下拉刷新
+  if (window.__pullBound) return;
+  window.__pullBound = true;
   const TH = 60;
   let sy = 0, pulling = false, dy = 0;
   window.addEventListener('touchstart', e => {
+    if (!pullAllowed()) { pulling = false; return; }
     if (window.scrollY > 0) return;
     sy = e.touches[0].clientY; pulling = true; dy = 0;
   }, { passive: true });
   window.addEventListener('touchmove', e => {
-    if (!pulling) return;
+    if (!pulling || !pullAllowed()) { pulling = false; return; }
+    const p = document.getElementById('ptr'); if (!p) { pulling = false; return; }
     dy = Math.max(0, e.touches[0].clientY - sy);
-    ptr.style.height = Math.min(52, dy / 2) + 'px';
-    ptr.querySelector('span').textContent = dy >= TH ? '松开刷新' : '下拉刷新换一批';
+    p.style.height = Math.min(52, dy / 2) + 'px';
+    p.querySelector('span').textContent = dy >= TH ? '松开刷新' : '下拉刷新换一批';
   }, { passive: true });
   const end = async () => {
     if (!pulling) return;
-    pulling = false; ptr.style.height = '0px';
-    if (dy >= TH) { toast('正在刷新推荐…'); await refreshFeed(); }
+    pulling = false;
+    const p = document.getElementById('ptr');
+    if (p) p.style.height = '0px';
+    if (dy >= TH && pullAllowed()) { toast('正在刷新推荐…'); await refreshFeed(); }
     dy = 0;
   };
   window.addEventListener('touchend', end);
   window.addEventListener('touchcancel', end);
   let wheel = 0;
   window.addEventListener('wheel', e => {
-    if (window.scrollY > 0) { wheel = 0; return; }
+    if (!pullAllowed() || window.scrollY > 0) { wheel = 0; return; }
     if (e.deltaY < 0) wheel += -e.deltaY; else wheel = 0;
     if (wheel > 420) { wheel = 0; refreshFeed(); toast('推荐已更新'); }
-  }, { passive: true });
-  window.addEventListener('scroll', () => {
-    if (!document.getElementById('feed') || feed.loading || feed.done) return;
-    if (document.documentElement.scrollHeight - window.scrollY - window.innerHeight < 500) loadFeed();
   }, { passive: true });
 }
 
@@ -730,8 +752,16 @@ function openSettings(kind) {
       + [['小', 14], ['标准', 17], ['大', 20], ['特大', 23]].map(x =>
         `<button data-fs="${x[1]}" class="${getFont() === x[1] ? 'on' : ''}">${x[0]}</button>`).join('')
       + '<button data-fs-d="-1">A−</button><button data-fs-d="1">A＋</button></div>'
+      + '<div class="set-hd-sub" style="margin-top:12px">行距</div>'
+      + '<div class="fs-row" id="lhRow">'
+      + [[1.6, '紧凑'], [1.85, '标准'], [2.1, '宽松']].map(x => `<button data-lh="${x[0]}" class="${Math.abs(getLH() - x[0]) < 0.01 ? 'on' : ''}">${x[1]}</button>`).join('')
+      + '</div>'
+      + '<div class="set-hd-sub" style="margin-top:12px">段距</div>'
+      + '<div class="fs-row" id="pmRow">'
+      + [[0.45, '紧凑'], [0.78, '标准'], [1.2, '宽松']].map(x => `<button data-pm="${x[0]}" class="${Math.abs(getPM() - x[0]) < 0.01 ? 'on' : ''}">${x[1]}</button>`).join('')
+      + '</div>'
       + '<button class="set-row" id="fsVoice" style="margin-top:12px"><span>听书音色</span><i class="val">' + esc(voiceLabel()) + ' ›</i></button>'
-      + '<div class="set-note">字号改完立刻生效；阅读页也可以点正文中间调出设置。长按任意段落可以给这一段写评论。</div>');
+      + '<div class="set-note">字号、行距、段距改完立刻重排；阅读页点正文中间可调出设置。长按段落给这一段写评论，下拉加书签。</div>');
     m.querySelectorAll('.set-row').forEach(b => {
       b.onclick = () => { setTheme(b.getAttribute('data-t')); toast('已切换为' + themeName(b.getAttribute('data-t'))); closeSheet(); };
     });
@@ -745,6 +775,16 @@ function openSettings(kind) {
     };
     m.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { setFont(Number(b.getAttribute('data-fs'))); refreshFs(); });
     m.querySelectorAll('[data-fs-d]').forEach(b => b.onclick = () => { setFont(getFont() + Number(b.getAttribute('data-fs-d'))); refreshFs(); });
+    m.querySelectorAll('[data-lh]').forEach(b => b.onclick = () => {
+      setLH(Number(b.getAttribute('data-lh')));
+      m.querySelectorAll('[data-lh]').forEach(x => x.classList.toggle('on', x === b));
+      toast('行距已调整');
+    });
+    m.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => {
+      setPM(Number(b.getAttribute('data-pm')));
+      m.querySelectorAll('[data-pm]').forEach(x => x.classList.toggle('on', x === b));
+      toast('段距已调整');
+    });
     return;
   }
 
@@ -1347,6 +1387,7 @@ function rdLayout(keepPage) {
   const body = document.getElementById('rdBody');
   if (!wrap || !body) return;
   const fs = getFont();
+  const lh = getLH(), pm = getPM();
   body.style.fontSize = fs + 'px';
   const width = Math.max(240, body.clientWidth || wrap.clientWidth);
   let avail = body.clientHeight || wrap.clientHeight;
@@ -1361,6 +1402,26 @@ function rdLayout(keepPage) {
     let first = true;
     sents.forEach(st => { if (!st) return; items.push({ t: st, brk: first, pi: pi }); first = false; });
   });
+
+  // 分页缓存：同章 + 同字号/行距/段距 + 同宽度可直接复用
+  const cacheKey = 'novel:pgc:' + (rd.cid || 0) + ':' + fs + ':' + width + ':' + lh + ':' + pm;
+  if (items.length && !rd._splitting) {
+    try {
+      const counts = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+      if (Array.isArray(counts) && counts.length) {
+        const total = counts.reduce((a, b) => a + b, 0);
+        if (total === items.length) {
+          const pages = []; let idx = 0;
+          counts.forEach(c => { pages.push(items.slice(idx, idx + c)); idx += c; });
+          rd.sent = pages; rd.pages = pages.length;
+          let acc2 = 0;
+          rd.offsets = pages.map(pg => { const st0 = acc2; pg.forEach(x => acc2 += x.t.length); return st0; });
+          rd.page = keepPage ? Math.min(rd.page, rd.pages - 1) : 0;
+          rdRenderPage(); return;
+        }
+      }
+    } catch (e) { }
+  }
   if (!items.length) {
     rd.sent = [[{ t: '（本章暂无正文）', brk: true, pi: 0 }]];
     rd.pages = 1; rd.page = 0; rdRenderPage(); return;
@@ -1369,7 +1430,7 @@ function rdLayout(keepPage) {
   // 用真实排版测量分页，保证每页填满（不再按字数估算）
   const probe = document.createElement('div');
   probe.className = 'rd-body';
-  probe.style.cssText = 'position:absolute;left:-99999px;top:0;height:auto;overflow:visible;line-height:1.85;font-size:' + fs + 'px;width:' + width + 'px';
+  probe.style.cssText = 'position:absolute;left:-99999px;top:0;height:auto;overflow:visible;line-height:' + lh + ';font-size:' + fs + 'px;width:' + width + 'px';
   document.body.appendChild(probe);
 
   const paint = (from, to) => {
@@ -1399,6 +1460,7 @@ function rdLayout(keepPage) {
       const hOne = paint(start, start + 1);
       let cut = Math.max(6, Math.floor(it.t.length * avail / Math.max(1, hOne)));
       if (cut >= it.t.length) cut = Math.max(1, it.t.length - 1);
+      rd._splitting = true;
       items.splice(start, 1,
         { t: it.t.slice(0, cut), brk: it.brk, pi: it.pi },
         { t: it.t.slice(cut), brk: false, pi: it.pi });
@@ -1410,6 +1472,12 @@ function rdLayout(keepPage) {
   probe.remove();
 
   rd.sent = pages.length ? pages : [[{ t: '（本章暂无正文）', brk: true, pi: 0 }]];
+  if (!rd._splitting) {
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(rd.sent.map(pg => pg.length)));
+    } catch (e) { }
+  }
+  rd._splitting = false;
   rd.pages = rd.sent.length;
   let acc = 0;
   rd.offsets = rd.sent.map(pg => { const st0 = acc; pg.forEach(x => acc += x.t.length); return st0; });
@@ -1426,7 +1494,7 @@ function rdRenderPage() {
   const closePara = () => {
     if (!open) return;
     const n = (rd.pc && rd.pc[curPi]) || 0;
-    if (n) html += `<button class="pa-cm has" data-pi="${curPi}">💬${n}</button>`;
+    if (n) html += `<button class="pa-cm has${n >= 5 ? " hot" : ""}" data-pi="${curPi}">💬${n}${n >= 5 ? "🔥" : ""}</button>`;
     html += '</p>';
     open = false;
   };
@@ -1548,7 +1616,7 @@ function rdBind() {
     setPlayUI();
   };
 
-  let sx = 0, sy = 0, st = 0, moved = false, lastTap = 0, tapEl = null, pullHint = null;
+  let sx = 0, sy = 0, st = 0, moved = false, lastTap = 0, tapEl = null, pullHint = null, pullDone = false;
   const TAP_MS = 260, TAP_PX = 10, PULL_PX = 90;
   const barHidden = () => { const pg = document.querySelector('.reader2'); return !!(pg && pg.classList.contains('imm')); };
   const pullTip = txt => {
@@ -1571,7 +1639,7 @@ function rdBind() {
     else if (x >= w * 0.72) rdTurn(1);
   };
   wrap.addEventListener('touchstart', e => {
-    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); moved = false;
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); moved = false; pullDone = false;
     tapEl = e.target && e.target.closest ? e.target.closest('.pa-cm') : null;
     pullTip('');
   }, { passive: true });
@@ -1579,14 +1647,16 @@ function rdBind() {
     const t = e.touches[0];
     if (Math.abs(t.clientX - sx) > TAP_PX || Math.abs(t.clientY - sy) > TAP_PX) moved = true;
     const dy = t.clientY - sy;
-    if (dy > 36 && Math.abs(t.clientX - sx) < 40) pullTip(dy >= PULL_PX ? '松开' + (bmHas() ? '取消' : '添加') + '书签' : '下拉添加书签');
-    else if (pullHint) pullTip('');
+    if (dy > 36 && Math.abs(t.clientX - sx) < 40) {
+      pullTip(dy >= PULL_PX ? '松开' + (bmHas() ? '取消' : '添加') + '书签' : '下拉添加书签');
+      if (dy >= PULL_PX && !pullDone) { pullDone = true; toggleBookmark(); }
+    } else if (pullHint) pullTip('');
   }, { passive: true });
   wrap.addEventListener('touchend', e => {
     const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
     pullTip('');
-    // 下拉手势：加/取消书签，不翻页
-    if (dy >= PULL_PX && Math.abs(dx) < 60) { toggleBookmark(); return; }
+    // 下拉手势：加/取消书签，不翻页（move 阶段已触发过就不再重复）
+    if ((dy >= PULL_PX || pullDone) && Math.abs(dx) < 60) { if (!pullDone) { pullDone = true; toggleBookmark(); } return; }
     if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) { rdTurn(dx < 0 ? 1 : -1); return; }
     if (moved || Date.now() - st > TAP_MS || Math.abs(dx) >= TAP_PX || Math.abs(dy) >= TAP_PX) return;
     lastTap = Date.now();
@@ -1603,23 +1673,41 @@ function rdBind() {
   window.onresize = () => { clearTimeout(tm); tm = setTimeout(() => rdLayout(true), 250); };
 }
 
-// ---------- 阅读页书签（下拉手势添加/取消） ----------
+// ---------- 阅读页书签（下拉手势添加/取消，本地与服务端 state 双写） ----------
 function bmBookId() { return (rd.book && rd.book.id) || rd.bookId || 0; }
-function bmKey() { return 'novel:bm:' + bmBookId(); }
-function bmList() { try { return JSON.parse(localStorage.getItem(bmKey()) || '[]') || []; } catch (e) { return []; } }
+function bmKey(bid) { return 'novel:bm:' + (bid || bmBookId()); }
+function bmList(bid) { try { return JSON.parse(localStorage.getItem(bmKey(bid)) || '[]') || []; } catch (e) { return []; } }
 function bmHas(cid) {
   cid = cid || rd.cid || rd.chapterId || 0;
   return bmList().some(x => Number(x.cid) === Number(cid));
 }
-function toggleBookmark() {
+function bmPct() {
+  const p = rd.pages > 1 ? rd.page / (rd.pages - 1) : 1;
+  return Math.max(1, Math.min(100, Math.round(p * 100)));
+}
+async function toggleBookmark() {
   const cid = rd.cid || rd.chapterId; if (!cid) return;
-  const list = bmList();
+  const bid = bmBookId(); if (!bid) return;
+  let list = bmList(bid).slice();
   const i = list.findIndex(x => Number(x.cid) === Number(cid));
-  if (i >= 0) { list.splice(i, 1); localStorage.setItem(bmKey(), JSON.stringify(list)); toast('已取消书签'); return; }
-  const off = rd.offsets && rd.offsets[rd.page] ? rd.offsets[rd.page] : 0;
-  list.unshift({ cid: Number(cid), page: rd.page || 0, offset: off, title: rd.title || '', ts: Date.now() });
-  localStorage.setItem(bmKey(), JSON.stringify(list.slice(0, 50)));
-  toast('已添加书签 · 第' + ((rd.page || 0) + 1) + '页');
+  const pos = (rd.offsets && rd.offsets[rd.page]) || 0;
+  if (i >= 0) {
+    list.splice(i, 1);
+    toast('已取消书签');
+    try { await pushState(bid, { mark_delete: Number(cid) }); } catch (e) { }
+  } else {
+    const bm = { cid: Number(cid), title: rd.ctitle || rd.title || '', pct: bmPct(), pos: pos, t: Date.now() };
+    list.unshift(bm);
+    toast('已添加书签 · 第' + ((rd.page || 0) + 1) + '页');
+    try { await pushState(bid, { bookmark: bm }); } catch (e) { }
+  }
+  try { localStorage.setItem(bmKey(bid), JSON.stringify(list.slice(0, 50))); } catch (e) { }
+}
+function bmSync(bid) {
+  loadState(bid).then(st => {
+    const list = (st && st.bookmarks) || [];
+    if (list.length) { try { localStorage.setItem(bmKey(bid), JSON.stringify(list)); } catch (e) { } }
+  }).catch(() => { });
 }
 async function startBattery() {
   const el = document.getElementById('rdBatt');
@@ -1731,6 +1819,7 @@ async function renderRead(cid) {
     rd.chapterCount = bk.chapter_count || 0;
     rd.bookStatus = bk.status || '连载';
     syncReaderShelf();
+  bmSync(ch.book_id);
   }).catch(() => { });
   if (rdAutoPlayNext) { rdAutoPlayNext = false; setTimeout(() => startTts(0), 350); }
 }
@@ -2703,6 +2792,7 @@ window.openBookForm = openBookForm;
 window.openBookChapters = openBookChapters;
 
 (async function boot() {
+  applyLook();
   applyTheme();
   if (OFFLINE) {
     document.title = '番茄书城 · 离线';
