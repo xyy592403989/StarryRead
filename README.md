@@ -34,26 +34,11 @@ docker compose up -d --build
 python scripts/build_fpk.py     # 生成 dist/novelsite-1.19.0.fpk
 ```
 
-本机没有官方 `fnpack` 时，脚本按 FPK 目录规范打 tar.gz 并命名 `.fpk`，用于结构自检；**正式安装包建议在 Linux 上装 fnpack 后重新打包**（`fnpack build --nosign`），因为 fnOS 新版对安装包有签名校验。
+本机没有官方 `fnpack` 时，脚本按 FPK 目录规范打 tar.gz 并命名 `.fpk`，用于结构自检；正式安装包建议在 Linux 上装 fnpack 后重新打包。
 
-安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-1.19.0.fpk`。安装后桌面出现「星空书城」，入口走 `app/ui/config` 的 iframe（8090 端口），后台入口仅管理员可见。
+安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-1.19.0.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。
 
-FPK 目录即工程本身：
-
-```
-fpk/
-├── manifest              # appname / version / service_port=8090 / 桌面入口
-├── ICON.PNG, ICON_256.PNG
-├── config/privilege      # run-as=package
-├── config/resource       # docker-project（app/docker）+ 无共享目录
-├── cmd/                  # install/upgrade/uninstall 生命周期脚本
-└── app/
-    ├── docker/docker-compose.yaml   # 由 fnOS Docker 项目拉起容器
-    ├── novelsite/                   # 构建时从 app/ 同步进来的源码
-    └── ui/config + images/icon_*.png
-```
-
-> 注意：FPK 依赖飞牛上已安装 Docker 应用；`build: ../novelsite` 让 compose 现场构建镜像，不需要预推镜像仓库。
+FPK 使用飞牛原生 Python 运行，安装 `python312` 依赖，不依赖 Docker。
 
 ## 四、安卓 APK
 
