@@ -1109,7 +1109,21 @@ function openSettings(kind) {
       + (clientVer() ? '<div class="set-list"><div class="set-row"><span>手机客户端</span><i class="val">' + clientVer() + '</i></div>'
         + '<div class="set-row" id="ckUpd"><span>检查更新</span><i class="val">›</i></div></div>' : ''));
     const ck = document.getElementById('ckUpd');
-    if (ck) ck.onclick = () => { try { window.AndroidTTS.checkUpdateNow(); } catch (e) { } };
+    if (ck) ck.onclick = () => {
+      if (window.AndroidTTS && window.AndroidTTS.checkUpdateNow) {
+        try { window.AndroidTTS.checkUpdateNow(); return; } catch (e) { }
+      }
+      // 网页端兜底：直接比对服务端版本
+      api('/api/app/version').then(v => {
+        const cur = clientVer() || v.version;
+        const num = x => String(x || '').split('.').map(n => Number(n) || 0);
+        const a = num(cur), b = num(v.version);
+        let newer = false;
+        for (let i = 0; i < 3; i++) { if ((b[i] || 0) > (a[i] || 0)) { newer = true; break; } if ((b[i] || 0) < (a[i] || 0)) break; }
+        if (newer) location.href = v.apk_page || '/';
+        else toast('当前已是最新版本（' + cur + '）');
+      }).catch(() => toast('检查更新失败，请检查网络'));
+    };
     api('/api/app/version').then(v => {
       const el = document.getElementById('aboutVer');
       if (el && v && v.version) el.textContent = '服务端 ' + v.version + (clientVer() ? ' · 客户端 ' + clientVer() : '');

@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.14.0
+version=1.14.1
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.14.0：备份改为整站 zip（含封面）并加恢复维护保护，静态资源指纹长缓存、CSP 安全头，过期数据自动清理与 WAL 收缩，标签精确匹配，新增转化漏斗、搜索热度/零结果词、评论敏感词待审、书籍定时上架、章内查找、追更本地通知。
+changelog=1.14.1：检查更新点击反馈修复（已最新会提示、非最新直接下载安装）+ 备份改为整站 zip（含封面）并加恢复维护保护，静态资源指纹长缓存、CSP 安全头，过期数据自动清理与 WAL 收缩，标签精确匹配，新增转化漏斗、搜索热度/零结果词、评论敏感词待审、书籍定时上架、章内查找、追更本地通知。

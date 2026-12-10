@@ -278,6 +278,11 @@ public class MainActivity extends Activity {
 
     // ---------- 版本检查 ----------
     private void checkUpdate(final String base) {
+        checkUpdate(base, false);
+    }
+
+    private void checkUpdate(final String base, final boolean manual) {
+        if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this, "正在检查更新…", android.widget.Toast.LENGTH_SHORT).show());
         new Thread(() -> {
             try {
                 HttpURLConnection conn = (HttpURLConnection) new URL(base + "/api/app/version").openConnection();
@@ -297,7 +302,16 @@ public class MainActivity extends Activity {
                 final String notes = o.optString("notes", "");
                 final boolean force = o.optInt("force", 0) == 1;
                 final int apkSize = o.optInt("apk_size", 0);
-                if (ver.isEmpty() || compareVersion(ver, BuildConfigVersion()) <= 0) return;
+                if (ver.isEmpty()) {
+                    if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this,
+                            "检查更新失败：服务端没有返回版本信息", android.widget.Toast.LENGTH_LONG).show());
+                    return;
+                }
+                if (compareVersion(ver, BuildConfigVersion()) <= 0) {
+                    if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this,
+                            "当前已是最新版本（" + BuildConfigVersion() + "）", android.widget.Toast.LENGTH_LONG).show());
+                    return;
+                }
                 StringBuilder msg = new StringBuilder();
                 if (!notes.isEmpty()) msg.append(notes).append("\n\n");
                 msg.append("当前版本 ").append(BuildConfigVersion()).append(" → 新版本 ").append(ver);
@@ -315,7 +329,9 @@ public class MainActivity extends Activity {
                     if (!force) b.setNegativeButton("以后再说", (d, w) -> { });
                     b.show();
                 });
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this,
+                        "检查更新失败，请检查网络或服务器地址", android.widget.Toast.LENGTH_LONG).show());
             }
         }).start();
     }
@@ -899,7 +915,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void checkUpdateNow() {
             String base = sp.getString(KEY_URL, DEFAULT_URL);
-            MainActivity.this.runOnUiThread(() -> checkUpdate(base));
+            MainActivity.this.runOnUiThread(() -> checkUpdate(base, true));
         }
 
         /** 供网页端「设置 → 服务器地址」读取当前地址 */
