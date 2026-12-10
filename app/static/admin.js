@@ -39,7 +39,7 @@ $('loginBtn').onclick = async () => {
 };
 
 // ---------- tab ----------
-const TAB_TITLES = { books: '书籍', chapters: '章节', rec: '智能推荐', cats: '分类', tts: '语音听书', collections: '书单',
+const TAB_TITLES = { books: '书籍', review: '审核', chapters: '章节', rec: '智能推荐', cats: '分类', tts: '语音听书', collections: '书单',
   comments: '评论', users: '用户', stats: '数据', ads: '广告', tools: '工具', about: '关于' };
 document.querySelectorAll('.tabs button').forEach(btn => {
   btn.onclick = () => {
@@ -54,6 +54,7 @@ document.querySelectorAll('.tabs button').forEach(btn => {
     if (btn.dataset.tab === 'stats') { loadStats(); loadRetention(); fillFunBooks(); loadConversion(); loadSearchWords(); }
     if (btn.dataset.tab === 'tools') { bindTools(); loadBackups(); }
     if (btn.dataset.tab === 'ads') initAds();
+    if (btn.dataset.tab === 'review') loadReviewBooks();
   };
 });
 
@@ -340,6 +341,33 @@ async function loadCats() {
       <td><button class="mini" onclick="delCat(${c.id})">删除</button></td></tr>`).join('')}</table>`;
 }
 
+async function loadReviewBooks() {
+  try {
+    const d = await api('/api/admin/books/review?status=pending');
+    const items = d.items || [];
+    if (!items.length) { $('reviewList').innerHTML = '<div class="hint">暂无待审核的书</div>'; return; }
+    $('reviewList').innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:13px">'
+      + '<tr style="text-align:left;color:#888"><th>ID</th><th>书名</th><th>作者</th><th>投稿人</th><th>章节</th><th>状态</th><th>操作</th></tr>'
+      + items.map(b => '<tr style="border-top:1px solid #eee">'
+        + '<td style="padding:6px">' + b.id + '</td>'
+        + '<td>' + esc(b.title || '') + '</td>'
+        + '<td>' + esc(b.author || '') + '</td>'
+        + '<td>' + esc(b.owner_name || b.owner_nick || '') + '</td>'
+        + '<td>' + Number(b.chapter_count || 0) + '</td>'
+        + '<td>' + esc(b.review_status || '') + '</td>'
+        + '<td><button class="mini" data-rv="' + b.id + '" data-ok="1" style="color:#12a150">通过</button> '
+        + '<button class="mini" data-rv="' + b.id + '" data-ok="0" style="color:#d4380d">驳回</button></td></tr>').join('')
+      + '</table>';
+    document.querySelectorAll('#reviewList [data-rv]').forEach(btn => btn.onclick = async () => {
+      const id = Number(btn.dataset.rv), ok = btn.dataset.ok === '1';
+      if (!confirm((ok ? '通过' : '驳回') + '这本书？')) return;
+      try {
+        await api('/api/admin/books/' + id + '/review', json('POST', { approve: ok }));
+        alert(ok ? '已通过并上架' : '已驳回'); loadReviewBooks();
+      } catch (e) { alert('操作失败：' + e.message); }
+    });
+  } catch (e) { $('reviewList').innerHTML = '<div class="hint">加载失败：' + esc(e.message) + '</div>'; }
+}
 async function loadBooks() {
   const d = await api('/api/admin/books?size=100');
   const catName = id => {
@@ -783,8 +811,8 @@ async function loadUsersAdmin(page) {
   try {
     const d = await api('/api/admin/users?page=' + usPage + '&size=20');
     $('usTotal').textContent = '共 ' + d.total + ' 个用户';
-    $('usTable').innerHTML = d.items.length ? ('<table><tr><th>用户名</th><th>昵称</th><th>书</th><th>评论</th><th>注册</th><th>书库公开</th><th>账号</th></tr>'
-      + d.items.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.nickname || '') + '</td><td>' + (u.books || 0) + '</td>'
+    $('usTable').innerHTML = d.items.length ? ('<table><tr><th>用户名</th><th>昵称</th><th>角色</th><th>书</th><th>评论</th><th>注册</th><th>书库公开</th><th>账号</th></tr>'
+      + d.items.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.nickname || '') + '</td><td>' + (u.role === 'author' ? '作者' : '读者') + '</td><td>' + (u.books || 0) + '</td>'
         + '<td>' + (u.comments || 0) + '</td><td>' + esc((u.created_at || '').slice(0, 10)) + '</td>'
         + '<td><button class="mini" data-p="' + u.id + '" data-v="' + (u.public ? 0 : 1) + '">' + (u.public ? '已公开·点此关闭' : '仅自己·点此公开') + '</button></td>'
         + '<td><button class="mini" data-e="' + u.id + '" data-v="' + (u.enabled ? 0 : 1) + '">' + (u.enabled ? '正常·点此停用' : '已停用·点此恢复') + '</button> '
@@ -831,8 +859,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
 async function boot() {
   const who = $('admWho');
-  if (who) who.textContent = ({ owner: '站长', editor: '编辑' }[localStorage.getItem('novel:adminRole')] || '站长');
+  const role = localStorage.getItem('novel:adminRole') || 'owner';
+  if (who) who.textContent = ({ owner: '站长', editor: '编辑' }[role] || '站长');
   const wrapMain = $('main'); if (wrapMain) wrapMain.style.display = 'block';
+  // 站长只做审核：隐藏书籍/章节的编辑入口；作者在手机端上传
+  document.querySelectorAll('.tabs button').forEach(b => {
+    if (role === 'owner' && (b.dataset.tab === 'books' || b.dataset.tab === 'chapters')) b.style.display = 'none';
+    if (role !== 'owner' && b.dataset.tab === 'review') b.style.display = 'none';
+  });
+  if (role === 'owner') {
+    const tb = $('tab-books'), tr = $('tab-review');
+    if (tb) tb.style.display = 'none';
+    if (tr) tr.style.display = 'block';
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('on'));
+    const rb = document.querySelector('.tabs button[data-tab="review"]');
+    if (rb) rb.classList.add('on');
+    const h = $('admTitle'); if (h) h.textContent = '审核';
+    loadReviewBooks();
+  }
   api('/api/about').then(d => {
     const v = $('admVer'); if (v) v.textContent = 'v' + (d.version || '--');
   }).catch(() => { });

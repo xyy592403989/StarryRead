@@ -1,5 +1,5 @@
 """数据库版本迁移：每次启动只跑还没执行过的步骤，解决「新库/老库字段不一致」。"""
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def _cols(c, table):
@@ -59,7 +59,17 @@ def _v5(c):
     _add(c, "ads", "weight", "INTEGER DEFAULT 1")
 
 
-MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3), (4, "阅读插屏广告", _v4), (5, "广告播放权重", _v5)]
+def _v6(c):
+    """1.18：读者/作者角色与作者投稿审核。"""
+    _add(c, "users", "role", "TEXT DEFAULT 'reader'")
+    _add(c, "books", "review_status", "TEXT DEFAULT 'approved'")
+    # 老库里已经有书的自建用户，直接认定为作者，避免升级后失去“我的书库”
+    c.execute("UPDATE users SET role='author' WHERE id IN (SELECT owner_id FROM books WHERE owner_id>0)")
+    # 老书默认已审核，避免升级后全部从前台消失
+    c.execute("UPDATE books SET review_status='approved' WHERE review_status IS NULL OR review_status=''")
+
+
+MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3), (4, "阅读插屏广告", _v4), (5, "广告播放权重", _v5), (6, "作者角色与投稿审核", _v6)]
 
 
 def apply_migrations(c):

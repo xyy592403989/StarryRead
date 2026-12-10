@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.17.0
+version=1.18.0
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.17.0：视频广告看完手动关闭；看3个免30分钟、看10个免至次日6点；多个广告按权重随机播放；无广告素材时隐藏底部免广告入口。
+changelog=1.18.0：新增读者/作者双身份注册，登录共用；作者登录后多出「我的书库」，可上传书籍、章节并定时发布；站长后台改为审核，作者投稿通过后才上架。

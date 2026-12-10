@@ -81,6 +81,7 @@
     <div class="brand"><span class="logo">番</span><div><b>番茄书城</b><small>管理后台</small></div></div>
     <nav class="tabs">
       <button class="on" data-tab="books"><i>📚</i>书籍</button>
+      <button data-tab="review"><i>✅</i>审核</button>
       <button data-tab="rec"><i>✨</i>智能推荐</button>
       <button data-tab="chapters"><i>📄</i>章节</button>
       <button data-tab="cats"><i>🏷️</i>分类</button>
@@ -112,6 +113,14 @@
     </div>
 
     <div id="main" style="display:none">
+<div id="tab-review" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>作者投稿审核</h3>
+        <div class="hint" style="margin:0 0 10px">作者在手机端提交的书会先到这里；通过后才会在书城上架，驳回则退回作者。</div>
+        <div id="reviewList"></div>
+      </div>
+    </div>
+
 <div id="tab-books" class="tabpane">
       <div class="panel">
         <h3>新增 / 编辑书籍</h3>
