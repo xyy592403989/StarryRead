@@ -44,6 +44,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR = DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "app.db"
+ADMIN_ENV_PWD = (os.environ.get("ADMIN_PASSWORD") or "").strip()
 
 def admin_password():
     """后台密码：优先 settings 表里的 admin_password（手机端可改），其次环境变量。"""
@@ -367,7 +368,7 @@ DEFAULT_SETTINGS = {
     "tts_local_token": "",
     "tts_engine": "auto",
     "tts_edge_voice": "zh-CN-XiaoxiaoNeural",
-    "admin_password": "admin",
+    "admin_password": ADMIN_ENV_PWD or "admin",
     "force_update": "0",
     "min_version": "1.0.0",
     "user_reg": "1",
@@ -434,6 +435,11 @@ def init_db():
         for k, v in DEFAULT_SETTINGS.items():
             if k not in existing:
                 c.execute("INSERT INTO settings(key, value) VALUES(?,?)", (k, v))
+        # 老库如果还是默认 admin，而容器设置了 ADMIN_PASSWORD，则以环境变量为准
+        if ADMIN_ENV_PWD:
+            cur = c.execute("SELECT value FROM settings WHERE key='admin_password'").fetchone()
+            if cur and (cur["value"] or "").strip() == "admin":
+                c.execute("UPDATE settings SET value=? WHERE key='admin_password'", (ADMIN_ENV_PWD,))
         # 老库补字段：书籍归属用户（0=站长公共书库）
         cols = [r[1] for r in c.execute("PRAGMA table_info(books)").fetchall()]
         if "owner_id" not in cols:
