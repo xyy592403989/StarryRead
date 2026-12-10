@@ -637,7 +637,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -1453,7 +1453,8 @@ _login_fails = {}
 
 @app.post("/api/admin/login")
 def admin_login(body: LoginIn, request: Request):
-    ip = (request.client.host if request.client else "?") or "?"
+    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() \
+        or (request.client.host if request.client else "?") or "?"
     rec = _login_fails.get(ip) or [0, 0.0]
     if rec[0] >= 5 and time.time() - rec[1] < 600:
         raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")

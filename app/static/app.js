@@ -973,6 +973,7 @@ async function renderMine() {
     <div class="set-list">
       ${uTok() ? '<button class="set-row" onclick="go(\'#/mybooks\')"><span>我的书库</span><i class="val">上架 / 管理我的书 ›</i></button>' : ''}
       <button class="set-row" onclick="openSettings('look')"><span>外观</span><i class="val">${esc(themeName(getTheme()))} ›</i></button>
+      <button class="set-row" onclick="showReaderTips()"><span>阅读手势说明</span><i class="val">›</i></button>
       <button class="set-row" onclick="openSettings('user')"><span>用户管理</span><i class="val">修改登录密码 ›</i></button>
       <button class="set-row" onclick="openSettings('voice')"><span>语音配置</span><i class="val">${esc(engineLabel(ttsCfg().engine))} ›</i></button>
       <button class="set-row" onclick="openSettings('taste')"><span>不感兴趣管理</span><i class="val">${getDislike().length ? getDislike().length + ' 本 ›' : '›'}</i></button>
@@ -1732,6 +1733,18 @@ function bmSync(bid) {
     if (list.length) { try { localStorage.setItem(bmKey(bid), JSON.stringify(list)); } catch (e) { } }
   }).catch(() => { });
 }
+function showReaderTips() {
+  const m = openSheet('阅读手势',
+    '<div class="set-note" style="line-height:2;font-size:14px">'
+    + '· 点正文<b>正中间</b>：唤出/收起底栏菜单<br>'
+    + '· 点<b>左/右两侧</b>：翻上一页/下一页<br>'
+    + '· <b>下拉</b>：添加书签，再下拉取消<br>'
+    + '· <b>长按段落</b>：打开这一段的段评<br>'
+    + '· 左右<b>横滑</b>：也能翻页</div>'
+    + '<div class="set-list" style="margin-top:10px"><button class="set-row" id="tipsOk"><span>知道了</span><i class="val">›</i></button></div>');
+  const ok = m.querySelector('#tipsOk'); if (ok) ok.onclick = closeSheet;
+}
+
 function openJump(cid, bookId) {
   const m = openSheet('跳转到',
     '<div class="jump-row"><span>本页</span><b>' + ((rd.page || 0) + 1) + ' / ' + rd.pages + '</b></div>'
@@ -1848,17 +1861,7 @@ async function renderRead(cid) {
   rdBind();
   if (!localStorage.getItem('novel:tipsShown')) {
     localStorage.setItem('novel:tipsShown', '1');
-    setTimeout(() => {
-      const m = openSheet('阅读手势',
-        '<div class="set-note" style="line-height:2;font-size:14px">'
-        + '· 点正文<b>正中间</b>：唤出/收起底栏菜单<br>'
-        + '· 点<b>左/右两侧</b>：翻上一页/下一页<br>'
-        + '· <b>下拉</b>：添加书签，再下拉取消<br>'
-        + '· <b>长按段落</b>：打开这一段的段评<br>'
-        + '· 左右<b>横滑</b>：也能翻页</div>'
-        + '<div class="set-list" style="margin-top:10px"><button class="set-row" id="tipsOk"><span>知道了</span><i class="val">›</i></button></div>');
-      const ok = m.querySelector('#tipsOk'); if (ok) ok.onclick = closeSheet;
-    }, 500);
+    setTimeout(() => showReaderTips(), 500);
   }
   // 首屏是空内容时量不到真实高度，稍微再排一次版，避免一页只显示两三行
   requestAnimationFrame(() => setTimeout(() => { try { rdLayout(true); } catch (e) { } }, 60));

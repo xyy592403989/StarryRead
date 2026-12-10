@@ -575,7 +575,7 @@ public class MainActivity extends Activity {
                     ttsLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "novelbox:tts");
                     ttsLock.setReferenceCounted(false);
                 }
-                if (!ttsLock.isHeld()) ttsLock.acquire(30 * 60 * 1000L);
+                if (!ttsLock.isHeld()) ttsLock.acquire(2 * 60 * 60 * 1000L);
             } else if (ttsLock != null && ttsLock.isHeld()) {
                 ttsLock.release();
             }

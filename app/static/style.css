@@ -566,3 +566,9 @@ body.night .rd-jump-ic{border-color:#333;color:#888}
 .jump-row>span{color:#8d8d96;flex:none;width:64px}
 .jump-row .set-in{flex:1;border:1px solid #e6e6ea;border-radius:8px;padding:8px 10px;font-size:14px;background:#fff}
 body.night .jump-row .set-in{background:#1b1b1f;border-color:#333;color:#ddd}
+
+/* 1.8.1 夜间阅读页左右不再出现色块：阅读区与页面同色 */
+body.night .reader2{background:#141416}
+body.night .reader2 .rd-wrap{background:transparent;box-shadow:none}
+body.night .reader2 .rd-body{background:transparent;color:#cfcfd6}
+.reader2 .rd-wrap{background:transparent}
