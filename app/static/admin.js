@@ -756,6 +756,7 @@ async function boot() {
   try {
     await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts(), loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections()]);
     loadCoverLib();
+    loadTagOps();
     await loadDirs();
     checkServerOutdated();
   } catch (e) { console.warn(e); }
@@ -906,15 +907,33 @@ async function loadBackups() {
       btn.disabled = false; btn.textContent = '立即备份';
     };
   }
+  const dbtn = $('bkDelta');
+  if (dbtn && !dbtn.__b) {
+    dbtn.__b = 1;
+    dbtn.onclick = async () => {
+      dbtn.disabled = true; dbtn.textContent = '导出中…';
+      try { const d = await api('/api/admin/backups/delta', { method: 'POST' }); alert('增量备份完成：' + d.name + '（' + d.rows + ' 行）'); loadBackups(); }
+      catch (e) { alert('增量备份失败：' + e.message); }
+      dbtn.disabled = false; dbtn.textContent = '增量备份';
+    };
+  }
   try {
     const d = await api('/api/admin/backups');
     box.innerHTML = (d.items || []).length ? `<table>
-      <tr><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr>
-      ${d.items.map(x => `<tr><td>${esc(x.name)}</td><td>${(x.size / 1024).toFixed(0)}KB</td><td>${esc(x.at)}</td>
+      <tr><th>文件</th><th>类型</th><th>大小</th><th>时间</th><th>操作</th></tr>
+      ${d.items.map(x => `<tr><td>${esc(x.name)}</td><td>${x.kind === 'delta' ? '增量' : '整库'}</td>
+        <td>${(x.size / 1024).toFixed(0)}KB</td><td>${esc(x.at)}</td>
         <td><button class="mini" data-bd="${esc(x.name)}">下载</button>
+        <button class="mini" data-bl="${esc(x.name)}">外链</button>
         <button class="mini" data-br="${esc(x.name)}">恢复</button></td></tr>`).join('')}</table>
       <div class="hint" style="margin-top:8px">下载接口需要后台令牌，直接点浏览器链接会 401；这里的「下载」已带令牌。</div>`
       : '<div class="hint">还没有备份</div>';
+    box.querySelectorAll('[data-bl]').forEach(b => b.onclick = async () => {
+      try {
+        const d0 = await api('/api/admin/backups/' + encodeURIComponent(b.getAttribute('data-bl')) + '/link');
+        prompt('30 分钟有效，可在别的电脑/手机打开下载：', d0.url);
+      } catch (e) { alert('生成外链失败：' + e.message); }
+    });
     box.querySelectorAll('[data-bd]').forEach(b => b.onclick = async () => {
       try {
         const r = await fetch('/api/admin/backups/' + encodeURIComponent(b.getAttribute('data-bd')), { headers: { 'X-Admin-Token': token } });
@@ -927,8 +946,9 @@ async function loadBackups() {
     });
     box.querySelectorAll('[data-br]').forEach(b => b.onclick = async () => {
       const name = b.getAttribute('data-br');
-      if (!confirm('确定把整站数据恢复到「' + name + '」？当前数据会被覆盖。')) return;
-      if (!confirm('再确认一次：恢复后当前新增的书/评论会丢失，继续？')) return;
+      const isDelta = name.endsWith('.sql');
+      if (!confirm(isDelta ? '这是增量备份，会把它包含的变更回放到当前库，继续？' : '确定把整站数据恢复到「' + name + '」？当前数据会被覆盖。')) return;
+      if (!isDelta && !confirm('再确认一次：恢复后当前新增的书/评论会丢失，继续？')) return;
       try { await api('/api/admin/backups/' + encodeURIComponent(name) + '/restore', { method: 'POST' }); alert('已恢复，请刷新页面'); }
       catch (e) { alert('恢复失败：' + e.message); }
     });
@@ -976,4 +996,28 @@ async function showBookStats(id) {
       '\n评论：' + d.comments + '\n累计阅读：' + d.read_minutes + ' 分钟\n读完率：' + d.finish_rate + '%' +
       (worst && worst.drop ? '\n掉人最多：' + worst.title + '（-' + worst.drop + ' 人，留 ' + worst.keep + '%）' : ''));
   } catch (e) { alert('查询失败：' + e.message); }
+}
+
+/* ---------- 1.13.0 首页标签运营位 ---------- */
+async function loadTagOps() {
+  const box = $('tagOpsIn');
+  if (!box) return;
+  try {
+    const d = await api('/api/admin/tag-ops');
+    box.value = (d.items || []).map(x => (x.title || '') + '|' + (x.tags || []).join(',')).join('\n');
+  } catch (e) { }
+  const btn = $('tagOpsSave');
+  if (btn && !btn.__b) {
+    btn.__b = 1;
+    btn.onclick = async () => {
+      const items = box.value.split('\n').map(line => {
+        const [t, tags] = line.split('|');
+        return { title: (t || '').trim(), tags: (tags || '').split(/[,，\s]+/).filter(Boolean) };
+      }).filter(x => x.tags.length).slice(0, 6);
+      try {
+        const r = await api('/api/admin/tag-ops', json('POST', { items }));
+        $('tagOpsMsg').textContent = '已保存 ' + r.count + ' 个运营位（前台首页已生效）';
+      } catch (e) { $('tagOpsMsg').textContent = '保存失败：' + e.message; }
+    };
+  }
 }

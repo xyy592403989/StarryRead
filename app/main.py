@@ -205,6 +205,13 @@ CREATE TABLE IF NOT EXISTS ads(
     sort INTEGER DEFAULT 0,
     enabled INTEGER DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS chapter_reads(
+    chapter_id INTEGER NOT NULL,
+    book_id INTEGER NOT NULL,
+    device TEXT NOT NULL,
+    day TEXT DEFAULT '',
+    PRIMARY KEY(chapter_id, device)
+);
 CREATE TABLE IF NOT EXISTS settings(
     key TEXT PRIMARY KEY,
     value TEXT DEFAULT ''
@@ -856,7 +863,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.12.0"
+APP_VERSION = "1.13.0"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -1521,7 +1528,7 @@ def book_toc(book_id: int, offset: int = 0, limit: int = 80, x_user_token: str =
 
 
 @app.get("/api/chapters/{chapter_id}")
-def chapter_detail(chapter_id: int, x_user_token: str = Header(default="")):
+def chapter_detail(chapter_id: int, request: Request, x_user_token: str = Header(default="")):
     with db() as c:
         ch = c.execute("SELECT * FROM chapters WHERE id=?", (chapter_id,)).fetchone()
         if not ch:
@@ -1532,6 +1539,10 @@ def chapter_detail(chapter_id: int, x_user_token: str = Header(default="")):
                         " ORDER BY idx, id LIMIT 1", (ch["book_id"], ch["idx"])).fetchone()
         book = c.execute("SELECT id, title, author, COALESCE(owner_id,0) AS owner_id FROM books WHERE id=?",
                          (ch["book_id"],)).fetchone()
+        dev = (request.headers.get("x-device") or "")[:60] or "anon"
+        if dev != "anon":
+            c.execute("INSERT OR IGNORE INTO chapter_reads(chapter_id,book_id,device,day) VALUES(?,?,?,?)",
+                      (chapter_id, ch["book_id"], dev, time.strftime("%Y-%m-%d")))
     if book and not book_visible(dict(book), x_user_token):
         raise HTTPException(404, "章节不存在")
     return {"chapter": dict(ch), "book": dict(book) if book else None,
@@ -3698,6 +3709,11 @@ def make_backup(tag="auto"):
         src.backup(tgt)
     finally:
         tgt.close(); src.close()
+    try:
+        with db() as c:
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('backup_last_at',?)", (now(),))
+    except Exception:
+        pass
     # 只保留最近 14 份
     olds = sorted(BACKUP_DIR.glob("backup-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
     for p in olds[14:]:
@@ -3718,9 +3734,11 @@ def admin_backup_now(request: Request, x_admin_token: str = Header(default="")):
 def admin_backups(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     items = []
-    for p in sorted(BACKUP_DIR.glob("backup-*.db"), key=lambda x: x.stat().st_mtime, reverse=True):
+    for p in sorted(list(BACKUP_DIR.glob("backup-*.db")) + list(BACKUP_DIR.glob("delta-*.sql")),
+                    key=lambda x: x.stat().st_mtime, reverse=True):
         st = p.stat()
-        items.append({"name": p.name, "size": st.st_size, "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))})
+        items.append({"name": p.name, "size": st.st_size, "kind": "delta" if p.suffix == ".sql" else "full",
+                      "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))})
     return {"items": items}
 
 
@@ -3735,15 +3753,23 @@ def admin_backup_download(name: str, x_admin_token: str = Header(default="")):
 
 @app.post("/api/admin/backups/{name}/restore")
 def admin_backup_restore(name: str, request: Request, x_admin_token: str = Header(default="")):
-    """一键恢复：把备份写回在线库（SQLite backup API），成功后清缓存。"""
+    """一键恢复：.db 走 SQLite backup 覆盖整库，.sql 走增量回放。"""
     require_admin(x_admin_token, "owner")
     p = BACKUP_DIR / Path(name).name
     if not p.exists():
         raise HTTPException(404, "备份不存在")
-    src = sqlite3.connect(str(p), timeout=20)
-    with db() as c:
-        src.backup(c)
-    src.close()
+    if p.suffix.lower() == ".sql":
+        with db() as c:
+            c.execute("PRAGMA busy_timeout=8000")
+            for stmt in p.read_text(encoding="utf-8").split(";"):
+                line = "\n".join(x for x in stmt.splitlines() if not x.strip().startswith("--")).strip()
+                if line:
+                    c.execute(line)
+    else:
+        src = sqlite3.connect(str(p), timeout=20)
+        with db() as c:
+            src.backup(c)
+        src.close()
     _CACHE.clear()
     audit(request, "恢复备份", name)
     return {"ok": True, "name": name}
@@ -3848,11 +3874,16 @@ def admin_book_funnel(book_id: int, x_admin_token: str = Header(default="")):
     with db() as c:
         chs = c.execute("SELECT id, idx, title FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN +
                         " ORDER BY idx, id", (book_id,)).fetchall()
-        readers = c.execute("SELECT COUNT(DISTINCT device) FROM user_state WHERE book_id=?", (book_id,)).fetchone()[0]
+        readers = c.execute("SELECT COUNT(DISTINCT device) FROM chapter_reads WHERE book_id=?", (book_id,)).fetchone()[0]
+        if not readers:
+            readers = c.execute("SELECT COUNT(DISTINCT device) FROM user_state WHERE book_id=?", (book_id,)).fetchone()[0]
         reach = []
         for ch in chs:
-            n = c.execute("SELECT COUNT(DISTINCT device) FROM user_state WHERE book_id=? AND last_ch>=?",
-                          (book_id, ch["id"])).fetchone()[0]
+            n = c.execute("SELECT COUNT(DISTINCT device) FROM chapter_reads WHERE chapter_id=?",
+                          (ch["id"],)).fetchone()[0]
+            if not n:
+                n = c.execute("SELECT COUNT(DISTINCT device) FROM user_state WHERE book_id=? AND last_ch>=?",
+                              (book_id, ch["id"])).fetchone()[0]
             reach.append(n)
     items = []
     prev = readers
@@ -3878,6 +3909,137 @@ def admin_overview(x_admin_token: str = Header(default="")):
         today = c.execute("SELECT COUNT(DISTINCT device) FROM read_time WHERE day=date('now','localtime')").fetchone()[0]
     return {"users": u, "books": b, "chapters": ch, "comments": cm, "reads": rt[0],
             "minutes": round((rt[1] or 0) / 60), "today_readers": today}
+
+
+# ---------------- 1.13.0：增量备份/外链下载/运营标签位 ----------------
+
+DELTA_TABLES = [("books", "id", "updated_at"), ("chapters", "id", "created_at"),
+                ("categories", "id", None), ("comments", "id", "created_at"),
+                ("users", "id", "created_at"), ("notices", "id", "created_at"),
+                ("follows", "id", "created_at"), ("collections", "id", "created_at")]
+
+
+@app.post("/api/admin/backups/delta")
+def admin_backup_delta(request: Request, x_admin_token: str = Header(default="")):
+    """增量备份：只导出上次整备之后新增/修改的行，生成可回放的 SQL。"""
+    require_admin(x_admin_token, "owner")
+    with db() as c:
+        row = c.execute("SELECT value FROM settings WHERE key='backup_last_at'").fetchone()
+    since = (row["value"] if row else "") or "1970-01-01 00:00:00"
+    name = "delta-%s.sql" % time.strftime("%Y%m%d-%H%M%S")
+    path = BACKUP_DIR / name
+    lines = ["-- 增量备份 自 %s 起，生成 %s" % (since, now())]
+    total = 0
+    with db() as c:
+        for table, pk, tcol in DELTA_TABLES:
+            try:
+                cols = [r[1] for r in c.execute("PRAGMA table_info(%s)" % table).fetchall()]
+            except Exception:
+                continue
+            if not cols:
+                continue
+            sql = "SELECT * FROM %s" % table
+            params = ()
+            if tcol and tcol in cols:
+                sql += " WHERE COALESCE(%s,'') >= ?" % tcol
+                params = (since,)
+            try:
+                items = c.execute(sql, params).fetchall()
+            except Exception:
+                continue
+            for r in items:
+                vals = []
+                for k in cols:
+                    v = r[k]
+                    if v is None:
+                        vals.append("NULL")
+                    elif isinstance(v, (int, float)):
+                        vals.append(str(v))
+                    else:
+                        vals.append("'" + str(v).replace("'", "''") + "'")
+                lines.append("INSERT OR REPLACE INTO %s(%s) VALUES(%s);" % (table, ",".join(cols), ",".join(vals)))
+                total += 1
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    audit(request, "增量备份", "%s（%d 行）" % (name, total))
+    return {"ok": True, "name": name, "rows": total, "since": since}
+
+
+@app.get("/api/admin/backups/{name}/link")
+def admin_backup_link(name: str, request: Request, x_admin_token: str = Header(default="")):
+    """生成 30 分钟有效的外链，方便在另一台机器/手机上下载备份。"""
+    require_admin(x_admin_token)
+    nm = Path(name).name
+    exp = str(int(time.time()) + 1800)
+    sig = hmac.new(admin_password().encode("utf-8"), ("%s|%s" % (nm, exp)).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    base = str(request.base_url).rstrip("/")
+    return {"url": "%s/api/backups/%s?e=%s&k=%s" % (base, urllib.parse.quote(nm), exp, sig), "expires": int(exp)}
+
+
+@app.get("/api/backups/{name}")
+def public_backup(name: str, e: str = "", k: str = ""):
+    nm = Path(name).name
+    try:
+        exp = int(e or 0)
+    except Exception:
+        raise HTTPException(403, "链接无效")
+    sig = hmac.new(admin_password().encode("utf-8"), ("%s|%s" % (nm, e)).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    if not k or not hmac.compare_digest(sig, k) or exp < int(time.time()):
+        raise HTTPException(403, "链接无效或已过期")
+    p = BACKUP_DIR / nm
+    if not p.exists():
+        raise HTTPException(404, "备份不存在")
+    return FileResponse(str(p), filename=nm)
+
+
+@app.get("/api/tag-ops")
+def tag_ops_public():
+    try:
+        raw = settings_dict().get("tag_ops") or "[]"
+        items = json.loads(raw)
+    except Exception:
+        items = []
+    out = []
+    with db() as c:
+        for it in items[:6]:
+            tags = [t for t in (it.get("tags") or []) if t]
+            if not tags:
+                continue
+            where = "(" + PUB_BOOKS + ")"
+            params = []
+            for t in tags[:4]:
+                where += " AND b.tags LIKE ?"
+                params.append("%" + t + "%")
+            books = rows(c, "SELECT b.id, b.title, b.author, b.cover FROM books b WHERE " + where +
+                         " ORDER BY b.views DESC LIMIT 6", params)
+            if books:
+                out.append({"title": it.get("title") or ("+".join(tags)), "tags": tags, "books": books})
+    return {"items": out}
+
+
+@app.post("/api/admin/tag-ops")
+def admin_tag_ops_set(body: dict, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    items = []
+    for it in (body.get("items") or [])[:6]:
+        title = str(it.get("title") or "").strip()[:20]
+        tags = [str(t).strip()[:12] for t in (it.get("tags") or []) if str(t).strip()][:4]
+        if tags:
+            items.append({"title": title, "tags": tags})
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('tag_ops',?)",
+                  (json.dumps(items, ensure_ascii=False),))
+    audit(request, "更新运营标签位", str(len(items)))
+    return {"ok": True, "count": len(items)}
+
+
+@app.get("/api/admin/tag-ops")
+def admin_tag_ops_get(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    try:
+        items = json.loads(settings_dict().get("tag_ops") or "[]")
+    except Exception:
+        items = []
+    return {"items": items}
 
 
 # ---------------- 静态页面 ---------------------------

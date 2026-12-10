@@ -154,6 +154,14 @@
       </div>
 
       <div class="panel">
+        <h3>首页标签运营位</h3>
+        <div class="hint" style="margin:0 0 10px">每行一个运营位，格式「标题|标签1,标签2」，最多 6 行；首页会按标签自动聚合成横滑卡片。</div>
+        <textarea id="tagOpsIn" style="min-height:110px" placeholder="都市爽文|都市,爽文&#10;悬疑烧脑|悬疑,推理"></textarea>
+        <div class="btnline"><button class="btn2" id="tagOpsSave">保存运营位</button></div>
+        <div class="ok" id="tagOpsMsg"></div>
+      </div>
+
+      <div class="panel">
         <h3>导入书籍文件（txt / epub）</h3>
         <label>方式一：从电脑上传（可多选，自动分章、自动配封面、自动归类）</label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -361,7 +369,8 @@
       <div class="panel">
         <h3>备份与恢复</h3>
         <div class="hint" style="margin:0 0 10px">每天自动备份一份（保留最近 14 份），也可以手动备份。下载得到 .db 文件；恢复会把整库回到那份备份，谨慎操作。</div>
-        <div class="btnline"><button class="btn2" id="bkNow">立即备份</button></div>
+        <div class="btnline"><button class="btn2" id="bkNow">立即备份</button>
+          <button class="btn2 gray" id="bkDelta">增量备份</button></div>
         <div id="bkList" style="margin-top:10px"></div>
       </div>
       <div class="panel">

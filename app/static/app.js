@@ -429,10 +429,34 @@ async function renderHome(ch) {
   resetFeed();
   view.innerHTML = `
     <div class="ptr" id="ptr"><span>下拉刷新换一批</span></div>
+    <div id="tagOps"></div>
     <div class="feed" id="feed">${'<div class="skel-card"><div class="sk"></div><div class="sk s2"></div><div class="sk s3"></div></div>'.repeat(6)}</div>
     <div class="feed-more" id="feedMore">上滑加载更多</div>`;
   bindPull();
+  fillTagOps();
   await loadFeed();
+}
+
+async function fillTagOps() {
+  const box = document.getElementById('tagOps');
+  if (!box) return;
+  try {
+    const d = await api('/api/tag-ops');
+    if (!d.items || !d.items.length) { box.innerHTML = ''; return; }
+    box.innerHTML = d.items.map(g => `<div class="card" style="margin:10px 0;padding:12px 12px 4px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <b style="font-size:15px">${esc(g.title)}</b>
+          <span style="font-size:12px;color:#ff5a24;cursor:pointer" onclick="go('#/tag/${encodeURIComponent(g.tags.join('+'))}')">全部 ›</span>
+        </div>
+        <div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:8px">
+          ${g.books.map(b => `<div style="flex:none;width:76px;cursor:pointer" onclick="go('#/book/${b.id}')">
+            <div style="width:76px;height:102px;border-radius:6px;overflow:hidden;background:#eee">
+              ${b.cover ? `<img src="${esc(coverThumb(b.cover))}" style="width:100%;height:100%;object-fit:cover">` : ''}</div>
+            <div style="font-size:12px;color:#333;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.title)}</div>
+          </div>`).join('')}
+        </div>
+      </div>`).join('');
+  } catch (e) { box.innerHTML = ''; }
 }
 
 async function loadFeed() {

@@ -660,3 +660,7 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 .rd-wrap.pg-cover-back{animation:pgCoverBack .3s ease-out}
 .rd-wrap.pg-fade{animation:pgFade .28s ease-out}
 .tag-page-head{padding:16px 16px 8px}
+
+/* 1.13.0 后台小按钮与状态不换行 */
+.adm table td .mini,.adm .mini{white-space:nowrap}
+.adm table th{white-space:nowrap}

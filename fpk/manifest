@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.12.0
+version=1.13.0
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_applaunchname=novelsite.main
 service_port=8090
 checkport=true
 ctl_stop=true
-changelog=1.12.0：多设备阅读进度取最新、搜索结果直接跳到命中句并高亮、本地封面库与上传自动压缩、每日自动备份/手动备份/一键恢复、留存曲线与章节流失分析、标签多选组合筛选、锁屏上一句/下一句。
+changelog=1.13.0：增量备份与 30 分钟外链下载、章节流失按真实进章人数统计、首页标签运营位（后台可配）。
