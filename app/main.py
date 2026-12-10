@@ -2,6 +2,7 @@
 FastAPI + SQLite，自带后台管理（书籍/章节/分类/广告/图片上传/站点设置）
 """
 import asyncio
+import base64
 import hashlib
 import hmac
 import html as html_lib
@@ -25,6 +26,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
@@ -45,14 +47,21 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "app.db"
 ADMIN_ENV_PWD = (os.environ.get("ADMIN_PASSWORD") or "").strip()
+TRUST_PROXY = (os.environ.get("TRUST_PROXY") or "0").strip().lower() in ("1", "true", "yes", "on")
 
 def admin_password():
-    """后台密码：优先 settings 表里的 admin_password（手机端可改），其次环境变量。"""
+    """后台密码：优先 settings 表里的加密值，其次老库明文/环境变量（迁移期兼容）。"""
     try:
-        pwd = (settings_dict().get("admin_password") or "").strip()
+        d = settings_dict()
+        enc = (d.get("admin_password_enc") or "").strip()
+        if enc:
+            try:
+                return _admin_unseal(enc)
+            except Exception:
+                pass
+        return (d.get("admin_password") or "").strip() or os.environ.get("ADMIN_PASSWORD", "admin")
     except Exception:
-        pwd = ""
-    return pwd or os.environ.get("ADMIN_PASSWORD", "admin")
+        return os.environ.get("ADMIN_PASSWORD", "admin")
 
 
 TOKEN_DAYS = 7
@@ -62,7 +71,7 @@ def admin_token(pwd=None, day=None):
     """token 按天滚动，只保留最近 7 天有效，泄露了也不会长期可用。"""
     pwd = pwd or admin_password()
     day = day or time.strftime("%Y%m%d")
-    return hmac.new(b"novel-site-v1", (pwd + "|" + day).encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(ADMIN_TOKEN_KEY, (pwd + "|" + day).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 CH_PUB = "COALESCE(ch.status,1)=1 AND (COALESCE(ch.publish_at,'')='' OR ch.publish_at<=datetime('now','localtime'))"
@@ -114,6 +123,63 @@ def _load_secret(name: str, env_name: str, fallback: bytes) -> bytes:
 
 
 USER_SECRET = _load_secret("user_secret", "USER_SECRET", b"novel-site-user-v2")
+ADMIN_ENC_KEY = _load_secret("admin_secret", "ADMIN_SECRET", b"novel-site-admin-v1")
+ADMIN_TOKEN_KEY = _load_secret("admin_token", "ADMIN_TOKEN", b"novel-site-v1")
+
+
+def _admin_seal(plain: str) -> str:
+    """后台密码加密存储：随机 nonce + HMAC-SHA256 计数器流 + HMAC 校验，不依赖第三方库。"""
+    raw = (plain or "").encode("utf-8")
+    nonce = secrets.token_bytes(16)
+    ks = b"".join(hmac.new(ADMIN_ENC_KEY, nonce + i.to_bytes(8, "big"), hashlib.sha256).digest()
+                  for i in range((len(raw) + 31) // 32))
+    ct = bytes(a ^ b for a, b in zip(raw, ks))
+    mac = hmac.new(ADMIN_ENC_KEY, b"mac" + nonce + ct, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(nonce + ct + mac).decode("ascii")
+
+
+def _admin_unseal(token: str) -> str:
+    data = base64.urlsafe_b64decode((token or "").encode("ascii"))
+    if len(data) < 48:
+        raise ValueError("bad secret")
+    nonce, ct, mac = data[:16], data[16:-32], data[-32:]
+    want = hmac.new(ADMIN_ENC_KEY, b"mac" + nonce + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(mac, want):
+        raise ValueError("bad mac")
+    ks = b"".join(hmac.new(ADMIN_ENC_KEY, nonce + i.to_bytes(8, "big"), hashlib.sha256).digest()
+                  for i in range((len(ct) + 31) // 32))
+    return bytes(a ^ b for a, b in zip(ct, ks)).decode("utf-8")
+
+
+def admin_hash(plain: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", (plain or "").encode("utf-8"), b"novel-admin", 200000).hex()
+
+
+def verify_admin_password(plain: str) -> bool:
+    try:
+        h = (settings_dict().get("admin_pwd_hash") or "").strip()
+        if h:
+            return hmac.compare_digest(h, admin_hash(plain or ""))
+    except Exception:
+        pass
+    return hmac.compare_digest((plain or ""), admin_password())
+
+
+def set_admin_password(plain: str, conn=None) -> None:
+    h, e = admin_hash(plain), _admin_seal(plain)
+    c = conn
+    own = c is None
+    if own:
+        c = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('admin_pwd_hash',?)", (h,))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('admin_password_enc',?)", (e,))
+        c.execute("DELETE FROM settings WHERE key='admin_password'")
+        if own:
+            c.commit()
+    finally:
+        if own:
+            c.close()
 
 
 def hash_pwd(username, pwd):
@@ -385,7 +451,6 @@ DEFAULT_SETTINGS = {
     "tts_local_token": "",
     "tts_engine": "auto",
     "tts_edge_voice": "zh-CN-XiaoxiaoNeural",
-    "admin_password": ADMIN_ENV_PWD or "admin",
     "force_update": "0",
     "min_version": "1.0.0",
     "user_reg": "1",
@@ -400,7 +465,6 @@ DEFAULT_SETTINGS = {
     "ad_long_after": "10",
     "ad_long_hour": "6",
     "author_reg": "1",
-    "fnos_login": "1",
 }
 
 
@@ -452,11 +516,25 @@ def init_db():
         for k, v in DEFAULT_SETTINGS.items():
             if k not in existing:
                 c.execute("INSERT INTO settings(key, value) VALUES(?,?)", (k, v))
-        # 老库如果还是默认 admin，而容器设置了 ADMIN_PASSWORD，则以环境变量为准
-        if ADMIN_ENV_PWD:
-            cur = c.execute("SELECT value FROM settings WHERE key='admin_password'").fetchone()
-            if cur and (cur["value"] or "").strip() == "admin":
-                c.execute("UPDATE settings SET value=? WHERE key='admin_password'", (ADMIN_ENV_PWD,))
+        # 后台密码迁移：老库明文 admin_password → 加密值 + PBKDF2 哈希；新库直接用环境变量或 admin
+        legacy_row = c.execute("SELECT value FROM settings WHERE key='admin_password'").fetchone()
+        legacy = ((legacy_row["value"] if legacy_row else "") or "").strip()
+        has_hash = c.execute("SELECT COUNT(*) FROM settings WHERE key='admin_pwd_hash'").fetchone()[0]
+        if not has_hash:
+            plain = ADMIN_ENV_PWD if (ADMIN_ENV_PWD and (not legacy or legacy == "admin")) else (legacy or ADMIN_ENV_PWD or "admin")
+            set_admin_password(plain, c)
+        elif legacy:
+            c.execute("DELETE FROM settings WHERE key='admin_password'")
+        # 数据目录换了/密钥文件丢失时，加密密码解不开：用环境变量或 admin 重建，避免后台永久锁死
+        enc_row = c.execute("SELECT value FROM settings WHERE key='admin_password_enc'").fetchone()
+        if has_hash:
+            try:
+                if not enc_row:
+                    raise ValueError("missing encrypted password")
+                _admin_unseal((enc_row["value"] or "").strip())
+            except Exception:
+                set_admin_password(ADMIN_ENV_PWD or "admin", c)
+        c.execute("DELETE FROM settings WHERE key='fnos_login'")
         # 老库补字段：书籍归属用户（0=站长公共书库）
         cols = [r[1] for r in c.execute("PRAGMA table_info(books)").fetchall()]
         if "owner_id" not in cols:
@@ -596,6 +674,8 @@ def require_admin(x_admin_token: str = Header(default=""), need: str = "editor")
     role = admin_role(x_admin_token)
     if not role:
         raise HTTPException(status_code=401, detail="未授权，请先登录后台")
+    if admin_password() == "admin":
+        raise HTTPException(status_code=403, detail="当前仍是默认密码 admin，请先修改后台密码")
     if need == "owner" and role != "owner":
         raise HTTPException(status_code=403, detail="该操作仅站长账号可执行")
     return role
@@ -906,6 +986,19 @@ RATE_BUCKET = {}
 RATE_LOCK = threading.Lock()
 
 
+def rate_allow(key: str, limit: int) -> bool:
+    """轻量限流：key 里带分钟，避免长时间运行字典无限增长。"""
+    minute = int(time.time() // 60)
+    k = (key, minute)
+    with RATE_LOCK:
+        n = RATE_BUCKET.get(k, 0) + 1
+        RATE_BUCKET[k] = n
+        if len(RATE_BUCKET) > 5000:
+            for old in [x for x in RATE_BUCKET if x[1] != minute]:
+                RATE_BUCKET.pop(old, None)
+    return n <= limit
+
+
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
     """简单反爬：同一 IP 每分钟最多 240 次 API 请求，超出返回 429。"""
@@ -966,14 +1059,14 @@ def health():
 def site_info():
     d = settings_dict()
     # 后台密码、TTS 本地 token/地址绝不能出现在公开接口里
-    for k in ("admin_password", "tts_local_token", "tts_local_url"):
+    for k in ("admin_password", "admin_password_enc", "admin_pwd_hash", "tts_local_token", "tts_local_url"):
         d.pop(k, None)
     d["need_pwd_change"] = "1" if admin_password() == "admin" else "0"
     d.setdefault("user_reg", "1")
     return d
 
 
-APP_VERSION = "1.19.7"
+APP_VERSION = "1.19.8"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1402,8 +1495,10 @@ def _tts_response(data, ext, key):
 
 
 @app.get("/api/tts")
-def api_tts(t: str = "", spd: int = 5, engine: str = "", voice: str = "", model: str = ""):
+def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice: str = "", model: str = ""):
     """朗读音频。engine=local（本地离线引擎/自建地址）| edge（Edge 在线语音）| baidu；auto 走本地优先。"""
+    if not rate_allow("tts:" + (client_ip(request) or "?"), 30):
+        raise HTTPException(429, "语音合成太频繁，请稍后再试")
     text = (t or "").strip()[:200]
     if not text:
         raise HTTPException(400, "文本为空")
@@ -1459,12 +1554,12 @@ def api_tts(t: str = "", spd: int = 5, engine: str = "", voice: str = "", model:
 def home():
     with db() as c:
         cats = rows(c, "SELECT id,name FROM categories ORDER BY sort, id")
-        banners = rows(c, "SELECT id,title,image,link FROM ads WHERE position='home_banner' AND enabled=1 ORDER BY sort, id")
+        banners = []
         hot = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                       "FROM books b WHERE " + PUB_BOOKS + " ORDER BY b.views DESC, b.id DESC LIMIT 12")
         fresh = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                        "FROM books b WHERE " + PUB_BOOKS + " ORDER BY b.id DESC LIMIT 12")
-        feed_ads = rows(c, "SELECT id,title,image,link FROM ads WHERE position='feed' AND enabled=1 ORDER BY sort, id")
+        feed_ads = []
     return {"banners": banners, "categories": cats, "hot": hot, "fresh": fresh, "feed_ads": feed_ads}
 
 
@@ -1801,26 +1896,15 @@ def set_state(body: StateIn):
 
 @app.get("/api/ads")
 def ads(position: str = "reader_bottom"):
-    with db() as c:
-        return rows(c, "SELECT id,title,image,link FROM ads WHERE position=? AND enabled=1 ORDER BY sort, id", (position,))
+    # 广告功能已关闭：保留兼容接口，但不再返回任何素材
+    return []
 
 
 @app.get("/api/ads/interstitial")
 def ads_interstitial():
-    """阅读页插屏广告配置：图片/视频、倒计时、看几次免多久。"""
-    cfg = settings_dict()
-    with db() as c:
-        items = rows(c, "SELECT id,title,image,link,media_type,seconds,skip_after,weight FROM ads "
-                        "WHERE position='reader_interstitial' AND enabled=1 ORDER BY sort, id")
-    return {
-        "enabled": cfg.get("ad_inter_enabled", "0") == "1",
-        "every": max(1, int(cfg.get("ad_inter_every", "20") or 20)),
-        "image_seconds": max(1, int(cfg.get("ad_image_seconds", "10") or 10)),
-        "image_free_minutes": max(1, int(cfg.get("ad_image_free_minutes", "10") or 10)),
-        "video_seconds": max(1, int(cfg.get("ad_video_seconds", "30") or 30)),
-        "video_free_minutes": max(1, int(cfg.get("ad_video_free_minutes", "20") or 20)),
-        "items": items,
-    }
+    # 广告功能已关闭：老客户端也会收到 enabled=false，不会再弹插屏
+    return {"enabled": False, "every": 0, "image_seconds": 0, "image_free_minutes": 0,
+            "video_seconds": 0, "video_free_minutes": 0, "items": []}
 
 
 # ---------------- 后台 ---------------------------
@@ -1837,7 +1921,7 @@ def admin_login(body: LoginIn, request: Request):
         n = c.execute("SELECT COUNT(*) FROM login_fail WHERE ip=? AND ts>?", (ip, time.time() - 600)).fetchone()[0]
         if n >= 5:
             raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")
-        if not hmac.compare_digest(body.password, admin_password()):
+        if not verify_admin_password(body.password):
             c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (ip, time.time()))
             c.execute("DELETE FROM login_fail WHERE ts<?", (time.time() - 86400 * 7,))
             raise HTTPException(401, "密码错误")
@@ -1854,14 +1938,12 @@ class PasswordIn(BaseModel):
 @app.post("/api/password")
 def change_password(body: PasswordIn):
     """手机端「用户管理」改登录密码：用原密码校验，改完返回新 token。"""
-    cur = admin_password()
-    if not hmac.compare_digest(body.old or "", cur):
+    if not verify_admin_password(body.old or ""):
         raise HTTPException(401, "原密码不正确")
     nw = (body.new or "").strip()
     if len(nw) < 4:
         raise HTTPException(400, "新密码至少 4 位")
-    with db() as c:
-        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('admin_password', ?)", (nw,))
+    set_admin_password(nw)
     return {"ok": True, "token": admin_token(nw)}
 
 
@@ -1966,7 +2048,7 @@ def admin_book_delete(book_id: int, request: Request, x_admin_token: str = Heade
                       x_admin_pwd: str = Header(default="")):
     require_admin(x_admin_token, "owner")
     # 危险操作二次验证：必须再带一次后台密码
-    if not hmac.compare_digest((x_admin_pwd or ""), admin_password()):
+    if not verify_admin_password(x_admin_pwd or ""):
         raise HTTPException(403, "请再次输入后台密码确认删除")
     with db() as c:
         title = c.execute("SELECT title FROM books WHERE id=?", (book_id,)).fetchone()
@@ -2167,7 +2249,10 @@ class SettingsIn(BaseModel):
 @app.get("/api/admin/settings")
 def admin_settings_get(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
-    return {"values": settings_dict()}
+    d = settings_dict()
+    for k in ("admin_password", "admin_password_enc", "admin_pwd_hash"):
+        d.pop(k, None)
+    return {"values": d}
 
 
 @app.put("/api/admin/settings")
@@ -2707,8 +2792,12 @@ def _check_name(u):
 
 
 def client_ip(request):
-    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    return fwd or (request.headers.get("x-real-ip") or "").strip() or (request.client.host if request.client else "")
+    # 只有明确配置了 TRUST_PROXY 才信代理头；直接暴露 8090 时不让 X-Forwarded-For 伪造 IP
+    if TRUST_PROXY:
+        fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        real = (request.headers.get("x-real-ip") or "").strip()
+        return fwd or real or (request.client.host if request.client else "")
+    return (request.client.host if request.client else "") or "?"
 
 
 def _do_register(body: RegIn, request: Request, role: str):
@@ -3257,17 +3346,35 @@ COVER_CACHE = UPLOAD_DIR / "_covercache"
 COVER_CACHE.mkdir(exist_ok=True)
 
 
+DNS_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="cover-dns")
+
+
+def _public_ip(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast)
+    except Exception:
+        return False
+
+
 def safe_remote_cover_url(src: str) -> bool:
     """公开封面代理只允许 http(s) 公网地址，阻止拿 NAS 当 SSRF 跳板。"""
     try:
         p = urllib.parse.urlsplit(src)
         if p.scheme not in ("http", "https") or not p.hostname:
             return False
-        host = p.hostname
-        if host.lower() in ("localhost", "127.0.0.1", "::1"):
+        host = p.hostname.lower()
+        if host in ("localhost", "127.0.0.1", "::1"):
             return False
-        ip = ipaddress.ip_address(host) if re.match(r"^[0-9.]+$", host) else ipaddress.ip_address(socket.gethostbyname(host))
-        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+        try:
+            ipaddress.ip_address(host)
+            return _public_ip(host)
+        except ValueError:
+            pass
+        # 给 DNS 解析加 2 秒上限，避免恶意域名拖住工作线程
+        infos = DNS_POOL.submit(socket.getaddrinfo, host, 0, socket.AF_UNSPEC, socket.SOCK_STREAM).result(timeout=2)
+        ips = {x[4][0] for x in infos if x and x[4]}
+        return bool(ips) and all(_public_ip(x) for x in ips)
     except Exception:
         return False
 

@@ -4,11 +4,24 @@ const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g,
 
 async function api(path, opt = {}) {
   opt.headers = Object.assign({}, opt.headers || {}, { 'X-Admin-Token': token });
-  const r = await fetch(path, opt);
-  if (r.status === 401) { logout(); throw new Error('未授权'); }
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
-  return data;
+  const ctrl = window.AbortController ? new AbortController() : null;
+  let timer = 0;
+  if (ctrl && !opt.signal) {
+    opt.signal = ctrl.signal;
+    timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { } }, 30000);
+  }
+  try {
+    const r = await fetch(path, opt);
+    if (r.status === 401) { logout(); throw new Error('未授权'); }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
+    return data;
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('网络超时，请重试');
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -31,6 +44,13 @@ $('loginBtn').onclick = async () => {
       ? await fetch('/api/admin/sub-login', json('POST', { username: uname, password: pwd })).then(x => x.json())
       : await api('/api/admin/login', json('POST', { password: pwd }));
     if (uname && !d.token) throw new Error(d.detail || '账号或密码错误');
+    if (!uname && d.need_change) {
+      const np = window.prompt('当前是默认密码 admin，请先设置新后台密码（至少 4 位）');
+      if (!np) throw new Error('请先修改默认密码');
+      const cp = await fetch('/api/password', json('POST', { old: pwd, new: np })).then(x => x.json());
+      if (!cp.token) throw new Error(cp.detail || '修改默认密码失败');
+      d.token = cp.token;
+    }
     localStorage.setItem('novel:adminRole', (d.role || 'owner'));
     token = d.token;
     localStorage.setItem('novel:admin', token);

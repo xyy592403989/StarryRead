@@ -1302,13 +1302,15 @@ async function renderBook(id) {
         </div>
       </div>
     </div>
-    <div class="card">
-      <div class="btnline" style="margin-top:0">
-        <button class="btn ghost" id="favBtn">${inShelf(b.id) ? '已在书架' : '加入书架'}</button>
-        ${pcid ? `<a class="btn" href="#/read/${pcid}">${getProgress(b.id) ? '继续阅读' : '开始阅读'}</a>`
-          : '<span class="btn" style="opacity:.4">暂无章节</span>'}
-        <button class="btn ghost" id="shareBtn" style="flex:none;padding:0 16px">分享</button>
-        <button class="btn ghost dl-btn" id="dlBookBtn" data-dl-book="${b.id}" style="flex:none;padding:0 10px">${dlRingHTML('small')}<span class="dl-label">下载全本</span></button>
+    <div class="card detail-action-card">
+      <div class="detail-actions">
+        ${pcid ? `<a class="btn detail-read" href="#/read/${pcid}">${getProgress(b.id) ? '继续阅读' : '开始阅读'}</a>`
+          : '<span class="btn detail-read disabled">暂无章节</span>'}
+        <div class="detail-mini">
+          <button class="btn ghost" id="favBtn">${inShelf(b.id) ? '已在书架' : '加入书架'}</button>
+          <button class="btn ghost" id="shareBtn">分享</button>
+          <button class="btn ghost dl-btn" id="dlBookBtn" data-dl-book="${b.id}">${dlRingHTML('small')}<span class="dl-label">下载全本</span></button>
+        </div>
       </div>
     </div>
     <div class="card">
@@ -1814,6 +1816,31 @@ async function rdAdLoad(force) {
 function rdAdIsVideo(ad) {
   return (ad && ad.media_type === 'video') || /\.(mp4|webm|mov|m4v)(\?|$)/i.test((ad && ad.image) || '');
 }
+function rdAdOpenLink(ad) {
+  const raw = String((ad && ad.link) || '').trim();
+  if (!raw) return false;
+  // 站内 hash / 相对路径直接在 App 内跳；外链交给系统浏览器，避免 WebView 把广告页当家
+  let url = raw;
+  if (url.startsWith('#')) { location.hash = url; return true; }
+  if (url.startsWith('/')) { location.href = url; return true; }
+  if (!/^https?:\/\//i.test(url)) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return false;
+    url = 'https://' + url;
+  }
+  try {
+    if (window.UiNative && typeof window.UiNative.openExternal === 'function') {
+      window.UiNative.openExternal(url);
+      return true;
+    }
+  } catch (e) { }
+  try {
+    const w = window.open(url, '_blank');
+    if (w) return true;
+  } catch (e) { }
+  location.href = url;
+  return true;
+}
+
 function rdShowAd(ad, cfg) {
   return new Promise(resolve => {
     if (!ad || !ad.image) return resolve();
@@ -1832,6 +1859,7 @@ function rdShowAd(ad, cfg) {
           : '<img src="' + esc(ad.image) + '" alt="">'}
         </div>
         ${ad.title ? '<div class="rd-ad-title">' + esc(ad.title) + '</div>' : ''}
+        ${ad.link ? '<button class="rd-ad-open" id="rdAdOpen">了解详情 ›</button>' : ''}
       </div>`;
     document.body.appendChild(mask);
     const skip = mask.querySelector('#rdAdSkip');
@@ -1845,6 +1873,14 @@ function rdShowAd(ad, cfg) {
       resolve();
     };
     skip.onclick = () => { if (!skip.disabled) finish(); };
+    const openLink = e => {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      if (rdAdOpenLink(ad)) finish();
+    };
+    const openBtn = mask.querySelector('#rdAdOpen');
+    if (openBtn) openBtn.onclick = openLink;
+    const media = mask.querySelector('.rd-ad-media img');
+    if (media) media.onclick = openLink;
     if (isVideo) {
       const v = mask.querySelector('#rdAdVideo');
       const playBtn = mask.querySelector('#rdAdPlay');
@@ -1864,8 +1900,8 @@ function rdShowAd(ad, cfg) {
       v.onplaying = () => { playing = true; last = performance.now(); if (playBtn) playBtn.style.display = 'none'; };
       v.onpause = () => { if (!done) { playing = false; last = 0; } };
       v.onwaiting = () => { playing = false; last = 0; };
-      v.onclick = () => { if (v.paused) tryPlay(); };
-      if (playBtn) playBtn.onclick = tryPlay;
+      v.onclick = () => { if (ad.link) openLink(); else if (v.paused) tryPlay(); };
+      if (playBtn) playBtn.onclick = e => { e.stopPropagation(); tryPlay(); };
       tryPlay();
       timer = setInterval(() => {
         if (playing) {
@@ -1926,6 +1962,8 @@ function rdAdDone(cfg, ad) {
   try { initReaderAdEntry(); } catch (e) { }
 }
 function rdAdBeforeTurn(done) {
+  // 广告功能已整体关闭；保留空实现避免旧调用点报错
+  return done();
   const cfg = rdAdCfg;
   if (!cfg || !cfg.enabled || !(cfg.items || []).length) return done();
   const st = rdAdSt();
@@ -1944,6 +1982,7 @@ function rdAdBeforeTurn(done) {
 }
 
 function initReaderAdEntry() {
+  // 广告功能已整体关闭
   const btn = document.getElementById('rdAdFree');
   if (!btn) return;
   rdAdLoad().then(cfg => {
@@ -2298,7 +2337,6 @@ async function renderRead(cid) {
           <input class="rd-slider" id="rdSlider" type="range" min="0" max="0" value="0" step="1">
           <button class="rd-ch" id="rdNextCh">下一章</button>
         </div>
-        <button class="rd-ad-free" id="rdAdFree" style="display:none">看视频免广告 ›</button>
         <div class="rd-acts">
           <button id="rdTocBtn"><i>☰</i><span>目录</span></button>
           <button onclick="toggleNight()"><i>☾</i><span>夜间</span></button>

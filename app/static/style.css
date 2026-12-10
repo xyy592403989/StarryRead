@@ -211,6 +211,15 @@ button{font-family:inherit;border:0;background:none;color:inherit;padding:0}
 .btn.gray{background:#f2f2f5;color:#5b5b63;box-shadow:none}
 .btnline{display:flex;gap:10px;margin-top:14px}
 .btnline .btn{flex:1}
+/* 详情页操作区：主按钮整行，次要按钮三等分，避免中文被挤成竖排 */
+.detail-action-card{padding:12px 14px}
+.detail-actions{display:flex;flex-direction:column;gap:10px}
+.detail-actions .detail-read{width:100%;height:46px;border-radius:23px;font-size:16px;font-weight:700;white-space:nowrap}
+.detail-actions .detail-read.disabled{opacity:.45;pointer-events:none}
+.detail-actions .detail-mini{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.detail-actions .detail-mini .btn{width:100%;height:38px;padding:0 6px;font-size:13px;border-radius:19px;white-space:nowrap;min-width:0}
+.detail-actions .dl-btn{display:inline-flex;gap:3px}
+.detail-actions .dl-btn .dl-label{font-size:13px}
 
 .chapter-item{display:flex;align-items:center;justify-content:space-between;padding:13px 2px;border-bottom:1px solid var(--line);font-size:14.5px}
 .chapter-item:last-child{border-bottom:0}
@@ -480,8 +489,8 @@ body.night .set-btn.ghost{background:#26262b;color:#ccc}
 /* ============ 1.6.19：标签 / 猜你喜欢 / 榜单 / 书单 / 搜索联想 / 回复 ============ */
 .bk-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .bk-tags span{font-size:11.5px;color:#ff5a2c;background:#fff0e9;border-radius:9px;padding:3px 9px}
-.like-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 8px;margin-top:6px}
-.like-item{display:block}
+.like-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 8px;margin-top:6px}
+.like-item{display:block;min-width:0}
 .like-item .cv{position:relative;width:100%;aspect-ratio:3/4;border-radius:8px;overflow:hidden;background:linear-gradient(135deg,#ffb08a,#ff7a45)}
 .like-item .cv img{width:100%;height:100%;object-fit:cover}
 .like-item .cv .ph{display:flex;width:100%;height:100%;align-items:center;justify-content:center;color:#fff;font-size:12px}

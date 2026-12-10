@@ -100,9 +100,22 @@ const api = async (path, opt) => {
   const tk = (() => { try { return localStorage.getItem('user:token') || ''; } catch (e) { return ''; } })();
   if (tk) opt.headers = Object.assign({}, opt.headers || {}, { 'X-User-Token': tk });
   opt.headers = Object.assign({}, opt.headers || {}, { 'X-Device': getDevice() });
-  const r = await fetch(path, opt);
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return r.json();
+  const ctrl = window.AbortController ? new AbortController() : null;
+  let timer = 0;
+  if (ctrl && !opt.signal) {
+    opt.signal = ctrl.signal;
+    timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { } }, 30000);
+  }
+  try {
+    const r = await fetch(path, opt);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('网络超时，请重试');
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 };
 
 function track(kind, book, chapter) {
