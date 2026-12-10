@@ -393,7 +393,11 @@ async function loadFeed() {
       return;
     }
     const box = document.getElementById('feed');
-    if (box && box.isConnected) { box.insertAdjacentHTML('beforeend', list.map(feedCard).join('')); bindLongPress(box); }
+    if (box && box.isConnected) {
+      // 首屏数据到达后先清掉骨架卡，避免顶部一直留着灰块
+      if (feed.page === 1) box.querySelectorAll('.skel-card').forEach(n => n.remove());
+      box.insertAdjacentHTML('beforeend', list.map(feedCard).join('')); bindLongPress(box);
+    }
     feed.shown = feed.shown.concat(list.map(b => b.id));
     if (hotText === '搜书名、作者或关键词') {
       hotText = '搜《' + String(list[0].title || '').slice(0, 12) + '》';
@@ -403,7 +407,11 @@ async function loadFeed() {
     if (feed.page * feed.size >= feed.total) { feed.done = true; if (more) more.textContent = '— 到底了 —'; }
     else if (more) more.textContent = '上滑加载更多';
   } catch (e) {
-    if (gen === feedGen && more) more.textContent = '加载失败，上滑重试';
+    if (gen === feedGen) {
+      const box = document.getElementById('feed');
+      if (box && feed.page === 1) box.querySelectorAll('.skel-card').forEach(n => n.remove());
+      if (more) more.textContent = '加载失败，上滑重试';
+    }
   } finally {
     if (gen === feedGen) feed.loading = false;
   }
