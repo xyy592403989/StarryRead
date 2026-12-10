@@ -1127,7 +1127,7 @@ def notes_text():
 REPO_URL = "https://github.com/xyy592403989/StarryRead"
 REPO_ISSUES = REPO_URL + "/issues"
 REPO_RELEASES = REPO_URL + "/releases"
-LICENSE_NAME = "版权所有"
+LICENSE_NAME = "MIT License"
 # 本地兜底更新日志（GitHub 拉不到时用）
 LOCAL_CHANGELOG = [
     ("1.7.6", "点段评气泡只开段评不再翻页；阅读页下拉手势添加/取消书签；阅读页禁用下拉刷新；后台新增「关于」页。"),
@@ -1209,7 +1209,7 @@ def api_about(request: Request, response: Response):
         "issues": REPO_ISSUES,
         "releases": REPO_RELEASES,
         "license": LICENSE_NAME,
-        "license_url": "",
+        "license_url": REPO_URL + "/blob/main/LICENSE",
         "desc": "自建小说阅读站：手机端阅读前台（番茄风）+ 单一后台，传书、自动配封面、段评、听书，支持整本离线。",
         "recent": rels[:5],
         "all": rels,

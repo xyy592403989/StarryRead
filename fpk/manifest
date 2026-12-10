@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.13：移除 MIT 许可证文件及页面开源协议入口，改为自有版权声明；不再在仓库和页面中包含公司名称。
+changelog=1.19.13：LICENSE 版权署名从公司名改为“拯救不开心”，页面协议入口同步；仓库和页面不再包含公司名称。
