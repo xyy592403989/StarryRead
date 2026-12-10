@@ -1686,8 +1686,8 @@ function rdShowAd(ad, cfg) {
   return new Promise(resolve => {
     if (!ad || !ad.image) return resolve();
     const isVideo = rdAdIsVideo(ad);
-    const sec = Math.max(1, Number(ad.seconds) || (isVideo ? 15 : 5));
-    const waitSec = isVideo ? sec : Math.max(0, Number(ad.skip_after) || 5);
+    const sec = Math.max(1, Number(isVideo ? cfg.video_seconds : cfg.image_seconds) || (isVideo ? 30 : 10));
+    const waitSec = sec;
     const mask = document.createElement('div');
     mask.className = 'rd-ad-mask';
     mask.innerHTML = `
@@ -1755,11 +1755,11 @@ function rdShowAd(ad, cfg) {
       }, 200);
     } else {
       let left = waitSec;
-      skip.textContent = left + ' 秒后可跳过';
+      skip.textContent = left + ' 秒后可关闭';
       timer = setInterval(() => {
         left--;
-        if (left > 0) skip.textContent = left + ' 秒后可跳过';
-        else { skip.disabled = false; skip.textContent = '跳过 ›'; clearInterval(timer); }
+        if (left > 0) skip.textContent = left + ' 秒后可关闭';
+        else { skip.disabled = false; skip.textContent = '关闭广告'; clearInterval(timer); }
       }, 1000);
     }
   });
@@ -1783,28 +1783,14 @@ function rdPickAd(items, avoidId) {
   }
   return list[list.length - 1];
 }
-function rdAdDone(cfg) {
+function rdAdDone(cfg, ad) {
   const s = rdAdSt();
-  s.watches = Number(s.watches || 0) + 1;
-  s.longWatches = Number(s.longWatches || 0) + 1;
-  const need = Math.max(1, Number(cfg.free_after) || 3);
-  const longNeed = Math.max(2, Number(cfg.long_after) || 10);
-  const longHour = Math.min(23, Math.max(0, Number(cfg.long_hour) || 0));
-  if (s.longWatches >= longNeed) {
-    s.freeUntil = rdNext6(longHour);
-    s.watches = 0;
-    s.longWatches = 0;
-    rdAdSt(s);
-    toast('已免广告至明天早上 ' + longHour + ':00');
-  } else if (s.watches >= need) {
-    s.freeUntil = Date.now() + Math.max(1, Number(cfg.free_minutes) || 30) * 60000;
-    s.watches = 0;
-    rdAdSt(s);
-    toast('已免广告 ' + (cfg.free_minutes || 30) + ' 分钟；累计 ' + s.longWatches + '/' + longNeed + ' 个，可免至明天早上 ' + longHour + ':00');
-  } else {
-    rdAdSt(s);
-    toast('已看完 ' + s.watches + '/' + need + ' 个视频，再看 ' + (need - s.watches) + ' 个可免 ' + (cfg.free_minutes || 30) + ' 分钟广告');
-  }
+  const isVideo = rdAdIsVideo(ad);
+  const mins = Math.max(1, Number(isVideo ? cfg.video_free_minutes : cfg.image_free_minutes) || (isVideo ? 20 : 10));
+  s.freeUntil = Date.now() + mins * 60000;
+  s.turns = 0;
+  rdAdSt(s);
+  toast('已看完' + (isVideo ? '视频' : '图片') + '广告，免广告 ' + mins + ' 分钟');
   try { initReaderAdEntry(); } catch (e) { }
 }
 function rdAdBeforeTurn(done) {
@@ -1821,7 +1807,7 @@ function rdAdBeforeTurn(done) {
   rdAdSt(st);
   rdAdBusy = true;
   rdShowAd(ad, cfg).then(() => {
-    rdAdDone(cfg);
+    rdAdDone(cfg, ad);
   }).finally(() => { rdAdBusy = false; done(); });
 }
 
@@ -1832,14 +1818,12 @@ function initReaderAdEntry() {
     const items = cfg.items || [];
     if (!cfg.enabled || !items.length) { btn.style.display = 'none'; return; }
     const st = rdAdSt(), left = Math.ceil((Number(st.freeUntil || 0) - Date.now()) / 60000);
-    const need = Math.max(1, Number(cfg.free_after) || 3);
-    const longNeed = Math.max(2, Number(cfg.long_after) || 10);
     btn.style.display = 'block';
-    const watched = Number(st.watches || 0);
-    const longWatched = Number(st.longWatches || 0);
-    btn.textContent = left > 0 ? (left > 90 ? ('广告已免至明天早上 ' + (cfg.long_hour || 0) + ':00 ›') : ('广告已免 ' + left + ' 分钟 ›'))
-      : ('看视频免' + (cfg.free_minutes || 30) + '分钟广告' + (watched ? '（' + watched + '/' + need + '）' : '') + ' ›');
-    btn.title = '累计看 ' + longNeed + ' 个广告可免至明天早上 ' + (cfg.long_hour || 0) + ':00，当前 ' + longWatched + '/' + longNeed;
+    const hasVideo = items.some(x => rdAdIsVideo(x));
+    btn.textContent = left > 0 ? ('广告已免 ' + left + ' 分钟 ›')
+      : (hasVideo ? ('看视频免' + (cfg.video_free_minutes || 20) + '分钟广告 ›')
+        : ('看广告免' + (cfg.image_free_minutes || 10) + '分钟广告 ›'));
+    btn.title = '每翻 ' + (cfg.every || 20) + ' 页最多出现一次；看完图片广告免 ' + (cfg.image_free_minutes || 10) + ' 分钟，视频广告免 ' + (cfg.video_free_minutes || 20) + ' 分钟';
     btn.onclick = async () => {
       if (rdAdBusy) return;
       rdAdBusy = true;
@@ -1851,7 +1835,7 @@ function initReaderAdEntry() {
         st.lastAd = ad.id;
         rdAdSt(st);
         await rdShowAd(ad, cfg);
-        rdAdDone(cfg);
+        rdAdDone(cfg, ad);
       } finally { rdAdBusy = false; }
     };
   });
@@ -2186,7 +2170,7 @@ async function renderRead(cid) {
           <input class="rd-slider" id="rdSlider" type="range" min="0" max="0" value="0" step="1">
           <button class="rd-ch" id="rdNextCh">下一章</button>
         </div>
-        <button class="rd-ad-free" id="rdAdFree" style="display:none">看视频免30分钟广告 ›</button>
+        <button class="rd-ad-free" id="rdAdFree" style="display:none">看视频免广告 ›</button>
         <div class="rd-acts">
           <button id="rdTocBtn"><i>☰</i><span>目录</span></button>
           <button onclick="toggleNight()"><i>☾</i><span>夜间</span></button>

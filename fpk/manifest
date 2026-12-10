@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.18.1
+version=1.18.2
 display_name=番茄书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.18.1：开发者名称改为「拯救不开心」。
+changelog=1.18.2：开发者名称改为「拯救不开心」；阅读页广告改为每 20 页一次，图片 10 秒免 10 分钟、视频 30 秒免 20 分钟。

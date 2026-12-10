@@ -452,20 +452,18 @@
     <div id="tab-ads" class="tabpane" style="display:none">
       <div class="panel">
         <h3>阅读页广告</h3>
-        <div class="hint" style="margin:0 0 10px">开启后，读者每翻若干页出现一次插屏广告；累计看完 3 个免 30 分钟，累计看完 10 个免至次日 6:00。多个视频广告按「权重」随机播放，权重越大越容易被播到。图片广告倒计时后可跳过，视频广告必须看完才能手动关闭。</div>
+        <div class="hint" style="margin:0 0 10px">开启后，读者每翻 N 页出现一次插屏广告；看完广告进入免广告时间，这期间翻页不会再出现任何广告。图片广告倒计时 10 秒，看完免 10 分钟；视频广告倒计时 30 秒，看完免 20 分钟。图片和视频按「权重」随机，权重越大越容易播放。</div>
         <label style="display:inline-flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px;white-space:nowrap"><input type="checkbox" id="adEnabled" style="width:auto"> 开启阅读页插屏广告</label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:14px;line-height:2">
-          <span>每翻</span><input id="adEvery" type="number" min="1" value="6" style="width:70px"><span>页出现一次</span>
-          <span style="margin-left:12px">累计看</span><input id="adFreeAfter" type="number" min="1" value="3" style="width:70px"><span>个广告，免广告</span>
-          <input id="adFreeMinutes" type="number" min="1" value="30" style="width:70px"><span>分钟</span>
-          <span style="margin-left:12px">累计看</span><input id="adLongAfter" type="number" min="2" value="10" style="width:70px"><span>个广告，免至次日</span>
-          <input id="adLongHour" type="number" min="0" max="23" value="6" style="width:64px"><span>点</span>
+          <span>每翻</span><input id="adEvery" type="number" min="1" value="20" style="width:70px"><span>页出现一次</span>
+          <span style="margin-left:12px">图片广告</span><input id="adImageSec" type="number" min="1" value="10" style="width:64px"><span>秒，看完免</span><input id="adImageFree" type="number" min="1" value="10" style="width:64px"><span>分钟</span>
+          <span style="margin-left:12px">视频广告</span><input id="adVideoSec" type="number" min="1" value="30" style="width:64px"><span>秒，看完免</span><input id="adVideoFree" type="number" min="1" value="20" style="width:64px"><span>分钟</span>
         </div>
         <div class="btnline"><button class="btn2" id="adCfgSave">保存广告设置</button><span class="ok" id="adCfgMsg"></span></div>
       </div>
       <div class="panel">
         <h3>广告素材</h3>
-        <div class="hint" style="margin:0 0 10px">阅读页插屏请选「阅读页插屏」；图片 5 秒倒计时后可跳过，视频按填写秒数看完后才能继续。首页 banner / 列表流 / 阅读页底部沿用旧位置。</div>
+        <div class="hint" style="margin:0 0 10px">阅读页插屏请选「阅读页插屏」；倒计时以上方「图片 10 秒 / 视频 30 秒」设置为准，看完后手动点右上角关闭。首页 banner / 列表流 / 阅读页底部沿用旧位置。</div>
         <div style="display:grid;gap:8px;max-width:760px">
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <select id="adPos"><option value="reader_interstitial">阅读页插屏</option><option value="home_banner">首页 banner</option><option value="feed">列表流</option><option value="reader_bottom">阅读页底部</option></select>

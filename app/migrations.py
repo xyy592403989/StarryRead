@@ -1,5 +1,5 @@
 """数据库版本迁移：每次启动只跑还没执行过的步骤，解决「新库/老库字段不一致」。"""
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def _cols(c, table):
@@ -69,7 +69,14 @@ def _v6(c):
     c.execute("UPDATE books SET review_status='approved' WHERE review_status IS NULL OR review_status=''")
 
 
-MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3), (4, "阅读插屏广告", _v4), (5, "广告播放权重", _v5), (6, "作者角色与投稿审核", _v6)]
+def _v7(c):
+    """1.18.2：阅读插屏默认改为每 20 页一次（仅迁移旧默认值 6，保留用户主动设置的其它值）。"""
+    row = c.execute("SELECT value FROM settings WHERE key='ad_inter_every'").fetchone()
+    if row and str(row[0] or '').strip() == '6':
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('ad_inter_every','20')")
+
+
+MIGRATIONS = [(1, "基础字段", _v1), (2, "定时发布与搜索", _v2), (3, "行为事件", _v3), (4, "阅读插屏广告", _v4), (5, "广告播放权重", _v5), (6, "作者角色与投稿审核", _v6), (7, "阅读插屏免广告时长", _v7)]
 
 
 def apply_migrations(c):

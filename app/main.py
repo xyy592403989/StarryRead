@@ -368,7 +368,11 @@ DEFAULT_SETTINGS = {
     "min_version": "1.0.0",
     "user_reg": "1",
     "ad_inter_enabled": "0",
-    "ad_inter_every": "6",
+    "ad_inter_every": "20",
+    "ad_image_seconds": "10",
+    "ad_image_free_minutes": "10",
+    "ad_video_seconds": "30",
+    "ad_video_free_minutes": "20",
     "ad_free_after": "3",
     "ad_free_minutes": "30",
     "ad_long_after": "10",
@@ -931,7 +935,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.18.1"
+APP_VERSION = "1.18.2"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -1772,11 +1776,11 @@ def ads_interstitial():
                         "WHERE position='reader_interstitial' AND enabled=1 ORDER BY sort, id")
     return {
         "enabled": cfg.get("ad_inter_enabled", "0") == "1",
-        "every": max(1, int(cfg.get("ad_inter_every", "6") or 6)),
-        "free_after": max(1, int(cfg.get("ad_free_after", "3") or 3)),
-        "free_minutes": max(1, int(cfg.get("ad_free_minutes", "30") or 30)),
-        "long_after": max(2, int(cfg.get("ad_long_after", "10") or 10)),
-        "long_hour": min(23, max(0, int(cfg.get("ad_long_hour", "6") or 6))),
+        "every": max(1, int(cfg.get("ad_inter_every", "20") or 20)),
+        "image_seconds": max(1, int(cfg.get("ad_image_seconds", "10") or 10)),
+        "image_free_minutes": max(1, int(cfg.get("ad_image_free_minutes", "10") or 10)),
+        "video_seconds": max(1, int(cfg.get("ad_video_seconds", "30") or 30)),
+        "video_free_minutes": max(1, int(cfg.get("ad_video_free_minutes", "20") or 20)),
         "items": items,
     }
 

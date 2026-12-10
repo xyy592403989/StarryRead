@@ -1222,11 +1222,11 @@ function initAds() {
       try {
         await api('/api/admin/settings', json('PUT', { values: {
           ad_inter_enabled: $('adEnabled').checked ? '1' : '0',
-          ad_inter_every: String(Math.max(1, Number($('adEvery').value) || 6)),
-          ad_free_after: String(Math.max(1, Number($('adFreeAfter').value) || 3)),
-          ad_free_minutes: String(Math.max(1, Number($('adFreeMinutes').value) || 30)),
-          ad_long_after: String(Math.max(2, Number($('adLongAfter').value) || 10)),
-          ad_long_hour: String(Math.min(23, Math.max(0, Number($('adLongHour').value) || 0))),
+          ad_inter_every: String(Math.max(1, Number($('adEvery').value) || 20)),
+          ad_image_seconds: String(Math.max(1, Number($('adImageSec').value) || 10)),
+          ad_image_free_minutes: String(Math.max(1, Number($('adImageFree').value) || 10)),
+          ad_video_seconds: String(Math.max(1, Number($('adVideoSec').value) || 30)),
+          ad_video_free_minutes: String(Math.max(1, Number($('adVideoFree').value) || 20)),
         } }));
         $('adCfgMsg').textContent = '已保存';
       } catch (e) { $('adCfgMsg').textContent = '保存失败：' + e.message; }
@@ -1312,11 +1312,11 @@ async function loadAdCfg() {
     const d = await api('/api/admin/settings');
     const v = d.values || {};
     $('adEnabled').checked = v.ad_inter_enabled === '1';
-    $('adEvery').value = v.ad_inter_every || 6;
-    $('adFreeAfter').value = v.ad_free_after || 3;
-    $('adFreeMinutes').value = v.ad_free_minutes || 30;
-    $('adLongAfter').value = v.ad_long_after || 10;
-    $('adLongHour').value = v.ad_long_hour != null ? v.ad_long_hour : 6;
+    $('adEvery').value = v.ad_inter_every || 20;
+    $('adImageSec').value = v.ad_image_seconds || 10;
+    $('adImageFree').value = v.ad_image_free_minutes || 10;
+    $('adVideoSec').value = v.ad_video_seconds || 30;
+    $('adVideoFree').value = v.ad_video_free_minutes || 20;
   } catch (e) { }
 }
 async function loadAdList() {
