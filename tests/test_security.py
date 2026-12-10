@@ -157,3 +157,17 @@ def test_change_password_rejects_weak_and_limits_attempts():
         client.post("/api/password", json={"old": "wrong", "new": "newpass12345"})
     r = client.post("/api/password", json={"old": "wrong", "new": "newpass12345"})
     assert r.status_code == 429
+
+
+def test_author_can_create_book_on_current_schema():
+    name = "author_%d" % int(time.time() * 1000)
+    pwd = "author12345"
+    r = client.post("/api/user/author/register", json={"username": name, "password": pwd})
+    assert r.status_code == 200, r.text
+    tok = {"X-User-Token": r.json()["token"]}
+    r = client.post("/api/user/books", json={"title": "作者新书", "author": name}, headers=tok)
+    assert r.status_code == 200, r.text
+    bid = r.json()["id"]
+    # 默认待审/不公开：作者本人能看到，未登录看不到
+    assert client.get("/api/books/%d" % bid, headers=tok).status_code == 200
+    assert client.get("/api/books/%d" % bid).status_code == 404
