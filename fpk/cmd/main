@@ -20,10 +20,20 @@ start_app() {
   ADMIN_PASSWORD="${ADMIN_PASSWORD:-admin}" \
   nohup python3 -m uvicorn main:app --host 0.0.0.0 --port "${PORT}" >> "${LOGFILE}" 2>&1 &
   echo $! > "$PIDFILE"
-  sleep 3
-  if curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api/site"; then
-    exit 0
-  fi
+  # 首次启动要加载 FastAPI 依赖，慢机器可能超过 3 秒；等服务真正监听后再返回，
+  # 避免应用中心窗口抢在端口打开前显示「拒绝连接」。
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  n=0
+  while [ "$n" -lt 30 ]; do
+    if curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api/site"; then
+      exit 0
+    fi
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+    n=$((n+1))
+  done
   echo "服务启动失败，请查看 ${LOGFILE}" > "${TRIM_TEMP_LOGFILE}"
   return 1
 }

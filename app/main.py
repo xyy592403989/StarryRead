@@ -910,7 +910,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.16.1"
+APP_VERSION = "1.16.2"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
