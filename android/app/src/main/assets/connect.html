@@ -27,6 +27,13 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
 .switch input:checked + .slider{background:#e51d3a}
 .switch input:checked + .slider:before{transform:translateX(22px)}
 .btn{width:100%;height:52px;border:0;border-radius:26px;background:#fff;color:#111;font-size:16px;font-weight:700;margin-top:2px}
+.scan{display:block;width:100%;height:38px;margin:-2px 0 10px;border:1px solid #2c2c31;border-radius:19px;background:#141416;color:#b9b9c3;font-size:13px}
+.scan:disabled{opacity:.6}
+.found{display:none;margin:0 0 10px;text-align:left}
+.found button{display:block;width:100%;margin-bottom:6px;padding:10px 13px;border:1px solid #303036;border-radius:12px;background:#1b1b1f;color:#fff;text-align:left}
+.found button b{display:block;font-size:14px;font-weight:600;margin-bottom:2px}
+.found button span{display:block;color:#8f8f98;font-size:12px}
+.found .tip{color:#9b9ba5;font-size:12px;line-height:1.6;padding:2px 4px}
 .btn:disabled{opacity:.6}
 .err{display:none;margin:14px 8px 0;color:#ff7b8d;font-size:13px;line-height:1.6;text-align:left}
 .hint{margin:18px 10px 0;color:#686872;font-size:11px;line-height:1.8}
@@ -39,6 +46,8 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
   <h1 class="name">星空书城</h1>
   <p class="sub">连接你的飞牛 NAS</p>
   <input class="input" id="server" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="局域网 IP / 域名 / FN Connect 地址">
+  <button class="scan" id="scan">搜索本局域网</button>
+  <div class="found" id="found"></div>
   <input class="input" id="user" placeholder="飞牛账号（可留空，进站后再登录）" autocomplete="username">
   <input class="input" id="pwd" type="password" placeholder="飞牛密码" autocomplete="current-password">
   <div class="row">
@@ -58,7 +67,8 @@ function splitServer(v){
   else if (/^http:\/\//i.test(v)) { https = false; v = v.replace(/^http:\/\//i, ''); }
   return (https ? 'https://' : 'http://') + v;
 }
-function showErr(msg){ const e=$('err'); e.textContent=msg||''; e.style.display=msg?'block':'none'; }
+function showErr(msg){ const e=$('err'); e.style.color='#ff7b8d'; e.textContent=msg||''; e.style.display=msg?'block':'none'; }
+function showOk(msg){ const e=$('err'); e.style.color='#7bd88f'; e.textContent=msg||''; e.style.display=msg?'block':'none'; }
 (function init(){
   try{
     const s = (window.UiNative && UiNative.getServer) ? UiNative.getServer() : '';
@@ -69,6 +79,32 @@ function showErr(msg){ const e=$('err'); e.textContent=msg||''; e.style.display=
 })();
 $('https').addEventListener('change', () => {
   if ($('https').checked) $('pwd').setAttribute('placeholder','飞牛密码（HTTPS）');
+});
+let scanDone = false;
+window.__onDiscovery = list => {
+  scanDone = true;
+  const btn=$('scan'), box=$('found');
+  btn.disabled=false; btn.textContent='搜索本局域网';
+  list = Array.isArray(list) ? list : [];
+  if (!list.length) {
+    box.style.display='block';
+    box.innerHTML='<div class="tip">没搜到。确认手机和 NAS 在同一 Wi-Fi，且应用已启用；也可以手动填地址。</div>';
+    return;
+  }
+  box.style.display='block';
+  box.innerHTML=list.map(x => '<button data-h="'+String(x.host||'').replace(/"/g,'')+'" data-p="'+String(x.port||8090)+'"><b>'+String(x.name||'星空书城').replace(/</g,'&lt;')+'</b><span>'+String(x.host||'')+':'+String(x.port||8090)+'</span></button>').join('');
+  box.querySelectorAll('button[data-h]').forEach(b => b.onclick = () => {
+    $('server').value = b.getAttribute('data-h') + ':' + b.getAttribute('data-p');
+    showOk('已填入服务器地址，点“连接并登录”继续');
+  });
+};
+$('scan').addEventListener('click', () => {
+  if (!window.UiNative || !UiNative.discoverServers) return showErr('当前版本不支持自动搜索，请手动填写');
+  scanDone=false; showErr('');
+  const btn=$('scan'); btn.disabled=true; btn.textContent='正在搜索…';
+  $('found').style.display='none'; $('found').innerHTML='';
+  try { UiNative.discoverServers(); } catch(e) { scanDone=true; btn.disabled=false; btn.textContent='搜索本局域网'; showErr('搜索失败：'+e); }
+  setTimeout(() => { if (!scanDone) { scanDone=true; btn.disabled=false; btn.textContent='搜索本局域网'; const box=$('found'); box.style.display='block'; box.innerHTML='<div class="tip">搜索超时，请手动填地址。</div>'; } }, 5000);
 });
 $('go').addEventListener('click', () => {
   const host = ($('server').value || '').trim();

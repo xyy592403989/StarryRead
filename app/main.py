@@ -27,6 +27,7 @@ from pathlib import Path
 
 from migrations import SCHEMA_VERSION, apply_migrations
 from fnos_auth import FnosAuthError, derive_base, login as fnos_login_impl
+from discover import start_responder as start_discovery_responder
 from typing import Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
@@ -863,6 +864,13 @@ async def lifespan(_app: FastAPI):
     init_db()
     try: start_backup_thread()
     except Exception: pass
+    try:
+        start_discovery_responder(
+            lambda: {"name": settings_dict().get("site_name") or "星空书城", "version": APP_VERSION},
+            http_port=int(os.environ.get("SERVICE_PORT", "8090")),
+        )
+    except Exception as e:
+        print("局域网发现启动失败：", e)
     yield
 
 
@@ -2763,16 +2771,19 @@ def fnos_login(body: FnosLoginIn, request: Request):
     uid = info["uid"]
     uname = f"fn_{uid}"[:20]
     nick = (body.username or "").strip()[:20] or f"飞牛用户{uid}"
-    role = "author" if info["admin"] else "reader"
+    is_admin = bool(info["admin"])
+    role = "admin" if is_admin else "reader"
     with db() as c:
         r = c.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
         if r:
             if not r["enabled"]:
                 raise HTTPException(403, "账号已被停用")
             c.execute("UPDATE users SET last_login=? WHERE id=?", (now(), r["id"]))
-            # 保留站长已设置的昵称/角色，不因飞牛管理员身份强行提权
+            # 飞牛管理员自动获得站长权限；普通飞牛用户保持原角色
             uid2, token_ver = r["id"], int(r["token_ver"] or 1)
-            role2 = (r["role"] or "reader")
+            role2 = "admin" if is_admin else (r["role"] or "reader")
+            if is_admin and r["role"] != "admin":
+                c.execute("UPDATE users SET role='admin' WHERE id=?", (r["id"],))
             nick2 = r["nickname"] or nick
         else:
             pwd = "!" + uuid.uuid4().hex  # 本站密码不可用，只能走飞牛登录
@@ -2781,6 +2792,8 @@ def fnos_login(body: FnosLoginIn, request: Request):
             uid2, token_ver, role2, nick2 = cur.lastrowid, 1, role, nick
         c.execute("DELETE FROM login_fail WHERE ip=?", (ip,))
     return {"ok": True, "token": user_token(uid2, ver=token_ver),
+            "admin": 1 if is_admin else 0,
+            "admin_token": admin_token() if is_admin else "",
             "user": {"id": uid2, "username": uname, "nickname": nick2, "public": 0, "role": role2}}
 
 

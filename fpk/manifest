@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.2：统一应用中心与桌面图标；登录页服务器地址可直接修改并切换；修复飞牛应用启动依赖。
+changelog=1.19.2：统一应用中心/桌面图标；登录页可编辑服务器并搜索局域网；飞牛管理员自动获得站长权限；修复应用启动依赖。

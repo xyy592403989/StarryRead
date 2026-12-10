@@ -46,10 +46,16 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -998,6 +1004,51 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openServerSettings() {
             runOnUiThread(MainActivity.this::showServerDialog);
+        }
+
+        /** 登录页/连接页：局域网 UDP 广播发现本服务，回调给网页 */
+        @JavascriptInterface
+        public void discoverServers() {
+            new Thread(() -> {
+                JSONArray arr = new JSONArray();
+                try (DatagramSocket socket = new DatagramSocket()) {
+                    socket.setBroadcast(true);
+                    socket.setSoTimeout(500);
+                    byte[] req = "NOVELSITE_DISCOVER_V1".getBytes("UTF-8");
+                    socket.send(new DatagramPacket(req, req.length,
+                            InetAddress.getByName("255.255.255.255"), 8099));
+                    long end = System.currentTimeMillis() + 3200;
+                    Set<String> seen = new HashSet<>();
+                    while (System.currentTimeMillis() < end) {
+                        byte[] buf = new byte[1024];
+                        DatagramPacket res = new DatagramPacket(buf, buf.length);
+                        try {
+                            socket.receive(res);
+                        } catch (SocketTimeoutException te) {
+                            continue;
+                        } catch (Exception e) {
+                            break;
+                        }
+                        try {
+                            JSONObject o = new JSONObject(new String(res.getData(), 0, res.getLength(), "UTF-8"));
+                            String host = res.getAddress().getHostAddress();
+                            int port = o.optInt("port", 8090);
+                            String key = host + ":" + port;
+                            if (seen.contains(key)) continue;
+                            seen.add(key);
+                            arr.put(new JSONObject()
+                                    .put("name", o.optString("name", "星空书城"))
+                                    .put("host", host)
+                                    .put("port", port)
+                                    .put("version", o.optString("version", "")));
+                        } catch (Exception ignore) { }
+                    }
+                } catch (Exception ignore) { }
+                final String cb = "window.__onDiscovery&&window.__onDiscovery(" + arr.toString() + ")";
+                runOnUiThread(() -> {
+                    try { web.evaluateJavascript(cb, null); } catch (Exception ignore) { }
+                });
+            }).start();
         }
 
         /** 「我的下载」底部：手机总容量/可用，以及本应用数据占用 */

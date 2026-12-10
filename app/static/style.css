@@ -777,3 +777,14 @@ body.night .dl-meta b,body.night .dl-tabs span.on{color:#e8e8ec}
 body.night .dl-del{background:#3a1c22;color:#ff7085}
 body.night .dl-bar{background:#2e2e36}
 body.night .dl-cover{background:#33251c;color:#e0b07c}
+
+/* 登录页：局域网发现 */
+.fn-discover{display:block;width:100%;height:38px;margin:-2px 0 10px;border:1px solid #2c2c31;border-radius:19px;
+  background:#141416;color:#b9b9c3;font-size:13px}
+.fn-discover:disabled{opacity:.6}
+.fn-found{display:none;margin:0 0 10px;text-align:left}
+.fn-found button{display:block;width:100%;margin-bottom:6px;padding:10px 13px;border:1px solid #303036;border-radius:12px;background:#1b1b1f;color:#fff;text-align:left}
+.fn-found button b{display:block;font-size:14px;font-weight:600;margin-bottom:2px}
+.fn-found button span{display:block;color:#8f8f98;font-size:12px}
+.fn-found-tip{color:#9b9ba5;font-size:12px;line-height:1.6;padding:2px 4px}
+.fn-hint{margin:-2px 4px 12px;color:#686872;font-size:11px;line-height:1.6;text-align:left}

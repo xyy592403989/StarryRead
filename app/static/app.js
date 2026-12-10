@@ -3077,7 +3077,11 @@ function fnCloseGate() {
 
 function fnGateError(msg) {
   const el = document.getElementById('fnErr');
-  if (el) { el.textContent = msg || ''; el.style.display = msg ? 'block' : 'none'; }
+  if (el) { el.style.color = '#ff7b8d'; el.textContent = msg || ''; el.style.display = msg ? 'block' : 'none'; }
+}
+function fnGateInfo(msg) {
+  const el = document.getElementById('fnErr');
+  if (el) { el.style.color = '#7bd88f'; el.textContent = msg || ''; el.style.display = msg ? 'block' : 'none'; }
 }
 
 function openFnosLogin(prefillUser) {
@@ -3091,6 +3095,9 @@ function openFnosLogin(prefillUser) {
     + '<div class="fn-sub">用飞牛账号登录</div>'
     + '<div class="fn-server"><span>服务器</span><input id="fnSrv" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(fnServerName()) + '">'
     + '<button id="fnSwitch">切换</button></div>'
+    + '<button class="fn-discover" id="fnDiscover">搜索本局域网</button>'
+    + '<div class="fn-found" id="fnFound"></div>'
+    + '<div class="fn-hint">也可以填飞牛 FN Connect 地址或你自己的反向代理域名。</div>'
     + '<input class="fn-input" id="fnUser" placeholder="飞牛账号 / 用户名" autocomplete="username" value="' + esc(prefillUser || '') + '">'
     + '<input class="fn-input" id="fnPwd" type="password" placeholder="飞牛密码" autocomplete="current-password">'
     + '<button class="fn-btn" id="fnGo">登录</button>'
@@ -3112,6 +3119,38 @@ function openFnosLogin(prefillUser) {
   };
   if (sw) sw.onclick = changeServer;
   if (srv) srv.addEventListener('keydown', e => { if (e.key === 'Enter') changeServer(); });
+
+  const disc = document.getElementById('fnDiscover');
+  const found = document.getElementById('fnFound');
+  let discDone = false;
+  const stopDisc = () => { discDone = true; if (disc) { disc.disabled = false; disc.textContent = '搜索本局域网'; } };
+  window.__onDiscovery = list => {
+    stopDisc();
+    if (!found) return;
+    list = Array.isArray(list) ? list : [];
+    if (!list.length) {
+      found.style.display = 'block';
+      found.innerHTML = '<div class="fn-found-tip">没搜到。确认手机和 NAS 在同一 Wi-Fi，且星空书城已启用；也可以手动填地址。</div>';
+      return;
+    }
+    found.style.display = 'block';
+    found.innerHTML = list.map(x => '<button data-dh="' + esc(x.host || '') + '" data-dp="' + esc(String(x.port || 8090)) + '">'
+      + '<b>' + esc(x.name || '星空书城') + '</b><span>' + esc((x.host || '') + ':' + (x.port || 8090)) + '</span></button>').join('');
+    found.querySelectorAll('[data-dh]').forEach(b => b.onclick = () => {
+      if (srv) srv.value = b.getAttribute('data-dh') + ':' + b.getAttribute('data-dp');
+      fnGateInfo('已填入服务器地址，点“切换”连接');
+    });
+  };
+  if (disc) disc.onclick = () => {
+    if (!window.UiNative || !window.UiNative.discoverServers) {
+      return fnGateError('网页端不能自动搜索局域网，请手动填地址；用手机 App 可一键搜索');
+    }
+    discDone = false; fnGateError('');
+    disc.disabled = true; disc.textContent = '正在搜索…';
+    if (found) { found.style.display = 'none'; found.innerHTML = ''; }
+    try { window.UiNative.discoverServers(); } catch (e) { stopDisc(); fnGateError('搜索失败：' + e); }
+    setTimeout(() => { if (!discDone) { stopDisc(); if (found) { found.style.display='block'; found.innerHTML='<div class="fn-found-tip">搜索超时，请手动填地址。</div>'; } } }, 5000);
+  };
   document.getElementById('fnGo').onclick = async () => {
     const u = (document.getElementById('fnUser').value || '').trim();
     const p = (document.getElementById('fnPwd').value || '');
@@ -3119,10 +3158,10 @@ function openFnosLogin(prefillUser) {
     const btn = document.getElementById('fnGo');
     btn.disabled = true; btn.textContent = '正在连接飞牛…'; fnGateError('');
     try {
-      await fnosLoginSubmit(u, p);
+      const d = await fnosLoginSubmit(u, p);
       fnCloseGate();
       try { localStorage.removeItem(FN_SKIP_KEY); } catch (e) { }
-      toast('飞牛账号登录成功');
+      toast(d && d.admin ? '飞牛管理员登录成功，已获得站长权限' : '飞牛账号登录成功');
       route();
     } catch (e) {
       fnGateError(e.message || '登录失败');
@@ -3144,6 +3183,15 @@ async function fnosLoginSubmit(u, p) {
   try { d = await r.json(); } catch (e) { }
   if (!r.ok) throw new Error(d.detail || (r.status === 401 ? '飞牛账号或密码不对' : '飞牛登录失败'));
   try { localStorage.setItem(UTOK_KEY, d.token); } catch (e) { }
+  try {
+    if (d.admin_token) {
+      localStorage.setItem('novel:admin', d.admin_token);
+      localStorage.setItem('novel:adminRole', 'owner');
+    } else {
+      localStorage.removeItem('novel:admin');
+      localStorage.removeItem('novel:adminRole');
+    }
+  } catch (e) { }
   uInfo = null;
   await loadUser(true);
   try { shelfCloudPull(true); } catch (e) { }
@@ -3151,9 +3199,10 @@ async function fnosLoginSubmit(u, p) {
 }
 function uTok() { try { return localStorage.getItem(UTOK_KEY) || ''; } catch (e) { return ''; } }
 let uInfo = null, uPromise = null;
-const avatarChar = () => ((uInfo && uInfo.user && uInfo.user.nickname) || '番').slice(0, 1);
+const avatarChar = () => ((uInfo && uInfo.user && uInfo.user.nickname) || '星').slice(0, 1);
 const nickText = () => (uInfo && uInfo.user && uInfo.user.nickname) || '书友';
 const isAuthor = () => !!(uInfo && uInfo.user && uInfo.user.role === 'author');
+const isAdmin = () => !!(uInfo && uInfo.user && uInfo.user.role === 'admin');
 async function loadUser(force) {
   if (!uTok()) { uInfo = null; window.myBookCount = 0; return null; }
   if (uInfo && !force) return uInfo;
@@ -3234,11 +3283,14 @@ async function openUserCenter() {
     + '<div class="uc-nm"><b>' + esc(nickText()) + '</b><span>@' + esc(d.user.username) + ' · 上架 ' + (d.books || 0) + ' 本 · 评论 ' + (d.comments || 0) + ' 条</span></div></div>'
     + '<div class="set-list">'
     + (isAuthor() ? '<button class="set-row" id="ucBooks"><span>我的书库</span><i class="val">上传 / 管理我的书 ›</i></button>' : '')
+    + (isAdmin() ? '<button class="set-row" id="ucAdmin"><span>管理后台</span><i class="val">站长权限 ›</i></button>' : '')
     + '<button class="set-row" id="ucOut"><span>退出登录</span><i class="val">›</i></button>'
     + '</div>'
     + '<div class="set-note">' + (isAuthor() ? '作者上传的书要先提交站长审核，审核通过后才会出现在书城。' : '读者账号只能看书、评论，没有上传入口。') + '</div>');
   const ucBooks = m.querySelector('#ucBooks');
   if (ucBooks) ucBooks.onclick = () => { closeSheet(); go('#/mybooks'); };
+  const ucAdmin = m.querySelector('#ucAdmin');
+  if (ucAdmin) ucAdmin.onclick = () => { closeSheet(); location.href = '/admin'; };
   const ucPub = m.querySelector('#ucPub');
   if (ucPub) ucPub.onclick = async () => {
     try {
