@@ -74,8 +74,7 @@ function bridgeCall(name){
   const args=[].slice.call(arguments,1);
   const list=[window.UiNative, window.UiNative2].filter(x=>x && typeof x[name]==='function');
   if(!list.length) return false;
-  list[0][name].apply(list[0], args);
-  return true;
+  return list[0][name].apply(list[0], args);
 }
 (function init(){
   try{
