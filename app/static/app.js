@@ -3090,20 +3090,18 @@ function openFnosLogin(prefillUser) {
   mask.id = 'fnGate';
   mask.className = 'fn-mask';
   mask.innerHTML = '<div class="fn-card">'
+    + '<button class="fn-close" id="fnClose" aria-label="关闭">×</button>'
     + '<div class="fn-logo">星</div>'
     + '<div class="fn-name">星空书城</div>'
     + '<div class="fn-sub">用飞牛账号登录</div>'
     + '<div class="fn-server"><span>服务器</span><input id="fnSrv" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(fnServerName()) + '">'
     + '<button id="fnSwitch">切换</button></div>'
-    + '<button class="fn-discover" id="fnDiscover">搜索本局域网</button>'
-    + '<div class="fn-found" id="fnFound"></div>'
-    + '<div class="fn-hint">也可以填飞牛 FN Connect 地址或你自己的反向代理域名。</div>'
     + '<input class="fn-input" id="fnUser" placeholder="飞牛账号 / 用户名" autocomplete="username" value="' + esc(prefillUser || '') + '">'
     + '<input class="fn-input" id="fnPwd" type="password" placeholder="飞牛密码" autocomplete="current-password">'
     + '<button class="fn-btn" id="fnGo">登录</button>'
+    + '<button class="fn-discover" id="fnDiscover">发现局域网内服务器</button>'
+    + '<div class="fn-found" id="fnFound"></div>'
     + '<div class="fn-err" id="fnErr"></div>'
-    + '<div class="fn-links"><button id="fnLocal">本站账号登录</button><button id="fnSkip">先逛逛</button></div>'
-    + '<div class="fn-note">账号密码只用于向你的飞牛 NAS 校验，不会保存。没有飞牛账号，可用本站账号登录。</div>'
     + '</div>';
   document.body.appendChild(mask);
   const sw = document.getElementById('fnSwitch');
@@ -3123,7 +3121,7 @@ function openFnosLogin(prefillUser) {
   const disc = document.getElementById('fnDiscover');
   const found = document.getElementById('fnFound');
   let discDone = false;
-  const stopDisc = () => { discDone = true; if (disc) { disc.disabled = false; disc.textContent = '搜索本局域网'; } };
+  const stopDisc = () => { discDone = true; if (disc) { disc.disabled = false; disc.textContent = '发现局域网内服务器'; } };
   window.__onDiscovery = list => {
     stopDisc();
     if (!found) return;
@@ -3170,8 +3168,7 @@ function openFnosLogin(prefillUser) {
     }
   };
   document.getElementById('fnPwd').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('fnGo').click(); });
-  document.getElementById('fnLocal').onclick = () => { fnCloseGate(); openAuth('login'); };
-  document.getElementById('fnSkip').onclick = () => { try { localStorage.setItem(FN_SKIP_KEY, '1'); } catch (e) { } fnCloseGate(); };
+  document.getElementById('fnClose').onclick = () => { try { localStorage.setItem(FN_SKIP_KEY, '1'); } catch (e) { } fnCloseGate(); };
 }
 
 async function fnosLoginSubmit(u, p) {

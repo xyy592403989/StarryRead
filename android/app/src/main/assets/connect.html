@@ -27,17 +27,15 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
 .switch input:checked + .slider{background:#e51d3a}
 .switch input:checked + .slider:before{transform:translateX(22px)}
 .btn{width:100%;height:52px;border:0;border-radius:26px;background:#fff;color:#111;font-size:16px;font-weight:700;margin-top:2px}
-.scan{display:block;width:100%;height:38px;margin:-2px 0 10px;border:1px solid #2c2c31;border-radius:19px;background:#141416;color:#b9b9c3;font-size:13px}
-.scan:disabled{opacity:.6}
-.found{display:none;margin:0 0 10px;text-align:left}
+.scan-link{display:block;width:100%;margin:18px 0 0;padding:8px 0;border:0;background:none;color:#a9a9b3;font-size:13px;text-align:center}
+.scan-link:disabled{opacity:.55}
+.found{display:none;margin:12px 0 0;text-align:left}
 .found button{display:block;width:100%;margin-bottom:6px;padding:10px 13px;border:1px solid #303036;border-radius:12px;background:#1b1b1f;color:#fff;text-align:left}
 .found button b{display:block;font-size:14px;font-weight:600;margin-bottom:2px}
 .found button span{display:block;color:#8f8f98;font-size:12px}
 .found .tip{color:#9b9ba5;font-size:12px;line-height:1.6;padding:2px 4px}
 .btn:disabled{opacity:.6}
-.err{display:none;margin:14px 8px 0;color:#ff7b8d;font-size:13px;line-height:1.6;text-align:left}
-.hint{margin:18px 10px 0;color:#686872;font-size:11px;line-height:1.8}
-.hint b{color:#a7a7b1;font-weight:500}
+.err{display:none;margin:12px 8px 0;color:#ff7b8d;font-size:13px;line-height:1.6;text-align:center}
 </style>
 </head>
 <body>
@@ -46,8 +44,6 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
   <h1 class="name">星空书城</h1>
   <p class="sub">连接你的飞牛 NAS</p>
   <input class="input" id="server" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="局域网 IP / 域名 / FN Connect 地址">
-  <button class="scan" id="scan">搜索本局域网</button>
-  <div class="found" id="found"></div>
   <input class="input" id="user" placeholder="飞牛账号（可留空，进站后再登录）" autocomplete="username">
   <input class="input" id="pwd" type="password" placeholder="飞牛密码" autocomplete="current-password">
   <div class="row">
@@ -55,8 +51,9 @@ input[type=checkbox]{accent-color:#e51d3a;width:18px;height:18px}
     <label><span style="margin-right:6px">HTTPS 安全访问</span><span class="switch"><input type="checkbox" id="https"><span class="slider"></span></span></label>
   </div>
   <button class="btn" id="go">连接并登录</button>
+  <button class="scan-link" id="scan">发现局域网内服务器</button>
+  <div class="found" id="found"></div>
   <div class="err" id="err"></div>
-  <div class="hint">服务器地址填 <b>192.168.1.99:8090</b> 这类局域网地址；外网有反向代理就填 <b>https://你的域名</b>。<br>地址在飞牛 App「我的设备」里可以看到。账号密码只用于向你的飞牛 NAS 校验，不保存。</div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
@@ -84,7 +81,7 @@ let scanDone = false;
 window.__onDiscovery = list => {
   scanDone = true;
   const btn=$('scan'), box=$('found');
-  btn.disabled=false; btn.textContent='搜索本局域网';
+  btn.disabled=false; btn.textContent='发现局域网内服务器';
   list = Array.isArray(list) ? list : [];
   if (!list.length) {
     box.style.display='block';
@@ -103,8 +100,8 @@ $('scan').addEventListener('click', () => {
   scanDone=false; showErr('');
   const btn=$('scan'); btn.disabled=true; btn.textContent='正在搜索…';
   $('found').style.display='none'; $('found').innerHTML='';
-  try { UiNative.discoverServers(); } catch(e) { scanDone=true; btn.disabled=false; btn.textContent='搜索本局域网'; showErr('搜索失败：'+e); }
-  setTimeout(() => { if (!scanDone) { scanDone=true; btn.disabled=false; btn.textContent='搜索本局域网'; const box=$('found'); box.style.display='block'; box.innerHTML='<div class="tip">搜索超时，请手动填地址。</div>'; } }, 5000);
+  try { UiNative.discoverServers(); } catch(e) { scanDone=true; btn.disabled=false; btn.textContent='发现局域网内服务器'; showErr('搜索失败：'+e); }
+  setTimeout(() => { if (!scanDone) { scanDone=true; btn.disabled=false; btn.textContent='发现局域网内服务器'; const box=$('found'); box.style.display='block'; box.innerHTML='<div class="tip">搜索超时，请手动填地址。</div>'; } }, 5000);
 });
 $('go').addEventListener('click', () => {
   const host = ($('server').value || '').trim();

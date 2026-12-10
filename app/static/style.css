@@ -703,7 +703,8 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 
 /* 飞牛 fnOS 账号登录（手机首屏 / 登录弹层共用） */
 .fn-mask{position:fixed;inset:0;z-index:9999;background:#050506;display:flex;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top) + 18px) 22px calc(env(safe-area-inset-bottom) + 18px);overflow:auto}
-.fn-card{width:100%;max-width:420px;text-align:center;color:#fff}
+.fn-card{position:relative;width:100%;max-width:420px;text-align:center;color:#fff}
+.fn-close{position:absolute;top:-34px;right:0;width:34px;height:34px;border:0;border-radius:50%;background:#1b1b1f;color:#9b9ba5;font-size:20px;line-height:1}
 .fn-logo{width:118px;height:118px;margin:0 auto 20px;border-radius:50%;display:flex;align-items:center;justify-content:center;
   background:radial-gradient(circle at 35% 30%,#ff6b6b 0,#e51d3a 52%,#7d0016 100%);box-shadow:0 12px 40px rgba(229,29,58,.35);
   font-size:38px;font-weight:800;color:#fff;letter-spacing:1px}
@@ -719,10 +720,7 @@ body.rdf-kai .rd-body,body.rdf-kai .reader .content{font-family:"Kaiti SC","KaiT
 .fn-input:focus{border-color:#e51d3a;box-shadow:0 0 0 3px rgba(229,29,58,.16)}
 .fn-btn{width:100%;height:52px;margin-top:8px;border:0;border-radius:26px;background:#fff;color:#111;font-size:16px;font-weight:700}
 .fn-btn:disabled{opacity:.6}
-.fn-err{display:none;margin-top:12px;color:#ff7b8d;font-size:13px;line-height:1.5;text-align:left;padding:0 8px}
-.fn-links{display:flex;justify-content:center;gap:26px;margin-top:22px}
-.fn-links button{border:0;background:none;color:#b6b6c0;font-size:13px;padding:6px}
-.fn-note{margin-top:18px;color:#686872;font-size:11px;line-height:1.7;padding:0 12px}
+.fn-err{display:none;margin-top:12px;color:#ff7b8d;font-size:13px;line-height:1.5;text-align:center;padding:0 8px}
 .fn-entry{display:block;width:100%;box-sizing:border-box;margin:0 0 12px;padding:12px 14px;border:1px solid #ffd6dc;background:#fff5f7;
   color:#d9143a;border-radius:12px;font-size:13px;font-weight:600}
 body.night .fn-entry{background:#2a1519;border-color:#5a202a;color:#ff7085}
@@ -779,12 +777,11 @@ body.night .dl-bar{background:#2e2e36}
 body.night .dl-cover{background:#33251c;color:#e0b07c}
 
 /* 登录页：局域网发现 */
-.fn-discover{display:block;width:100%;height:38px;margin:-2px 0 10px;border:1px solid #2c2c31;border-radius:19px;
-  background:#141416;color:#b9b9c3;font-size:13px}
-.fn-discover:disabled{opacity:.6}
-.fn-found{display:none;margin:0 0 10px;text-align:left}
+.fn-discover{display:block;width:100%;margin:18px 0 0;padding:8px 0;border:0;background:none;color:#a9a9b3;font-size:13px;text-align:center}
+.fn-discover:disabled{opacity:.55}
+.fn-found{display:none;margin:12px 0 0;text-align:left}
 .fn-found button{display:block;width:100%;margin-bottom:6px;padding:10px 13px;border:1px solid #303036;border-radius:12px;background:#1b1b1f;color:#fff;text-align:left}
 .fn-found button b{display:block;font-size:14px;font-weight:600;margin-bottom:2px}
 .fn-found button span{display:block;color:#8f8f98;font-size:12px}
 .fn-found-tip{color:#9b9ba5;font-size:12px;line-height:1.6;padding:2px 4px}
-.fn-hint{margin:-2px 4px 12px;color:#686872;font-size:11px;line-height:1.6;text-align:left}
+
