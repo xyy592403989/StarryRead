@@ -92,6 +92,8 @@ public class MainActivity extends Activity {
             mediaSession = new android.media.session.MediaSession(this, "noveltts");
             mediaSession.setCallback(new android.media.session.MediaSession.Callback() {
                 @Override public void onPlay() { js("window.ttsResume&&window.ttsResume()"); }
+                @Override public void onSkipToNext() { js("window.ttsNextLine&&window.ttsNextLine()"); }
+                @Override public void onSkipToPrevious() { js("window.ttsPrevLine&&window.ttsPrevLine()"); }
                 @Override public void onPause() { js("window.ttsPause&&window.ttsPause()"); }
                 @Override public void onStop() { js("window.ttsStop&&window.ttsStop()"); }
             });
@@ -124,7 +126,9 @@ public class MainActivity extends Activity {
                 mediaSession.setPlaybackState(new android.media.session.PlaybackState.Builder()
                         .setActions(android.media.session.PlaybackState.ACTION_PLAY
                                 | android.media.session.PlaybackState.ACTION_PAUSE
-                                | android.media.session.PlaybackState.ACTION_STOP)
+                                | android.media.session.PlaybackState.ACTION_STOP
+                                | android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT
+                                | android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS)
                         .setState(android.media.session.PlaybackState.STATE_PLAYING, 0, 1f).build());
             }
         } catch (Exception e) { }

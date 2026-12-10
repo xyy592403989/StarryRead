@@ -148,6 +148,12 @@
       </div>
 
       <div class="panel">
+        <h3>本地封面库</h3>
+        <div class="hint" style="margin:0 0 10px">上传的封面会自动压成 webp（长边 800，约 100KB）。点一张图即填到上面的「封面图片」，再去保存。数字是被几本书在用。</div>
+        <div id="coverLib" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px"></div>
+      </div>
+
+      <div class="panel">
         <h3>导入书籍文件（txt / epub）</h3>
         <label>方式一：从电脑上传（可多选，自动分章、自动配封面、自动归类）</label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -333,12 +339,31 @@
         <div id="stDays" class="hint" style="line-height:2.1"></div>
       </div>
       <div class="panel">
+        <h3>留存曲线</h3>
+        <div id="retCards" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"></div>
+        <div id="retDays" class="hint" style="line-height:2"></div>
+      </div>
+      <div class="panel">
+        <h3>章节流失（选书看每章掉多少人）</h3>
+        <div class="btnline" style="margin:0 0 10px">
+          <select id="funBook"></select>
+          <button class="mini" id="funGo">查看</button>
+        </div>
+        <div id="funList" class="hint">先选一本书</div>
+      </div>
+      <div class="panel">
         <h3>最多人在读</h3>
         <div id="stHot"></div>
       </div>
     </div>
 
     <div id="tab-tools" class="tabpane" style="display:none">
+      <div class="panel">
+        <h3>备份与恢复</h3>
+        <div class="hint" style="margin:0 0 10px">每天自动备份一份（保留最近 14 份），也可以手动备份。下载得到 .db 文件；恢复会把整库回到那份备份，谨慎操作。</div>
+        <div class="btnline"><button class="btn2" id="bkNow">立即备份</button></div>
+        <div id="bkList" style="margin-top:10px"></div>
+      </div>
       <div class="panel">
         <h3>批量导入</h3>
         <div class="hint" style="margin:0 0 10px">支持 txt / epub（epub 保留封面与分章），可多选</div>

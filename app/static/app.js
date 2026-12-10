@@ -204,7 +204,11 @@ function pushHistory(book, chapterTitle, chapterId) {
   writeJSON(HIST_KEY, l.slice(0, 100));
 }
 const getProgress = id => localStorage.getItem('novel:progress:' + id) || '';
-const setProgress = (id, cid) => localStorage.setItem('novel:progress:' + id, String(cid));
+const getProgressAt = id => Number(localStorage.getItem('novel:progressAt:' + id) || 0);
+const setProgress = (id, cid) => {
+  localStorage.setItem('novel:progress:' + id, String(cid));
+  localStorage.setItem('novel:progressAt:' + id, String(Date.now()));
+};
 const readCount = () => Object.keys(localStorage).filter(k => k.startsWith('novel:progress:')).length;
 
 const getFont = () => Number(localStorage.getItem('novel:font') || 17);
@@ -1288,7 +1292,16 @@ async function renderBook(id) {
     try {
       const pg = await api('/api/progress?book=' + b.id);
       if (pg && pg.login && pg.last_ch) remoteCh = Number(pg.last_ch);
-      if (!getProgress(b.id) && remoteCh) pcid = remoteCh;
+      const rat = Date.parse(String((pg && pg.at) || '').replace(' ', 'T')) || 0;
+      const localCh = Number(getProgress(b.id) || 0);
+      const lat = getProgressAt(b.id);
+      if (remoteCh && (!localCh || rat > lat + 60000)) {
+        setProgress(b.id, remoteCh);
+        pcid = remoteCh;
+        if (localCh && localCh !== remoteCh) toast('已同步你在别的设备上的阅读进度');
+      } else if (localCh) {
+        pcid = localCh;
+      }
     } catch (e) { }
   }
   view.innerHTML = `
@@ -2052,6 +2065,8 @@ function rdRenderPage() {
   if (rd.kw) {
     const re = new RegExp(escRe(rd.kw), 'g');
     body.innerHTML = body.innerHTML.replace(re, m => '<mark class="rd-hit">' + m + '</mark>');
+    const hit = body.querySelector('mark.rd-hit');
+    if (hit) setTimeout(() => { try { hit.scrollIntoView({ block: 'center' }); } catch (e) { } }, 60);
   }
   const info = document.getElementById('rdInfo');
   if (info) info.textContent = (rd.page + 1) + ' / ' + rd.pages;
@@ -2882,13 +2897,15 @@ function renderSearch(q) {
       if (!d.items || !d.items.length) { box.innerHTML = '<div class="empty">正文里没搜到「' + esc(kw) + '」</div>'; return; }
       box.innerHTML = '<div class="hint" style="padding:4px 2px 8px">共命中 ' + d.total + ' 处，点一下直接跳过去</div>'
         + '<div class="card list">' + d.items.map(x =>
-          '<button class="set-row" data-fc="' + x.chapter_id + '" data-fp="' + x.para + '" style="display:block;text-align:left">'
+          '<button class="set-row" data-fc="' + x.chapter_id + '" data-fp="' + x.para + '" data-fpos="' + (x.pos || 0) + '" style="display:block;text-align:left">'
           + '<div style="font-size:14px;color:#222;margin-bottom:4px"><b>' + esc(x.book_title) + '</b>'
           + ' <span style="color:#9aa0aa;font-size:12px">' + esc(x.chapter_title) + '</span></div>'
           + '<div style="font-size:13px;color:#666;line-height:1.6">' + esc(x.snippet) + '</div></button>').join('') + '</div>';
       box.querySelectorAll('[data-fc]').forEach(b => b.onclick = () => {
-        sessionStorage.setItem('novel:jumpPara', JSON.stringify({ cid: Number(b.getAttribute('data-fc')), pi: Number(b.getAttribute('data-fp')) }));
-        go('#/read/' + b.getAttribute('data-fc'));
+        const cid = Number(b.getAttribute('data-fc'));
+        sessionStorage.setItem('novel:jumpPara', JSON.stringify({ cid, pi: Number(b.getAttribute('data-fp')) }));
+        sessionStorage.setItem('novel:jump', JSON.stringify({ cid, pos: Number(b.getAttribute('data-fpos') || 0), kw }));
+        go('#/read/' + cid);
       });
       return;
     }
@@ -2923,9 +2940,12 @@ async function renderCategory(catId) {
   headerBack('分类');
   if (!catId) {
     const cats = await api('/api/home').then(d => d.categories || []).catch(() => []);
-    view.innerHTML = cats.length
+    view.innerHTML = (cats.length
       ? `<div class="cat-grid">${cats.map(c => `<a href="#/category/${c.id}">${esc(c.name)}</a>`).join('')}</div>`
-      : '<div class="empty"><b>还没有分类</b>后台添加分类后，这里会按品类聚合</div>';
+      : '<div class="empty"><b>还没有分类</b>后台添加分类后，这里会按品类聚合</div>')
+      + `<div class="card" style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;padding:14px 16px" onclick="go('#/tags')">
+          <div><div style="font-size:15px;font-weight:600">标签广场</div><div style="font-size:12px;color:#8f8f99;margin-top:3px">按标签找书，可多标签组合筛选</div></div>
+          <span style="color:#bbb">›</span></div>`;
     return;
   }
   const d = await api('/api/books?category_id=' + catId + '&size=40');
@@ -2947,11 +2967,35 @@ async function renderTag(name) {
 async function renderTags() {
   headerBack('全部标签');
   const d = await api('/api/tags').catch(() => ({ items: [] }));
-  view.innerHTML = d.items.length
-    ? `<div class="card" style="display:flex;flex-wrap:wrap;gap:10px;padding:16px">
-        ${d.items.map(t => `<span class="tag" style="cursor:pointer;padding:7px 14px;font-size:13px" onclick="go('#/tag/${encodeURIComponent(t.name)}')">${esc(t.name)} <span style="color:#b0b0b8">${t.count}</span></span>`).join('')}
-      </div>`
-    : '<div class="empty">还没有标签，后台给书籍填标签后这里会自动聚合</div>';
+  if (!d.items.length) { view.innerHTML = '<div class="empty">还没有标签，后台给书籍填标签后这里会自动聚合</div>'; return; }
+  view.innerHTML = `<div class="card" style="padding:14px 16px 6px">
+      <div style="font-size:13px;color:#8f8f99">点标签可多选（最多 4 个），组合后只显示同时有这个几个标签的书</div>
+    </div>
+    <div class="card" id="tagCloud" style="display:flex;flex-wrap:wrap;gap:10px;padding:16px">
+      ${d.items.map(t => `<span class="tag" data-tn="${esc(t.name)}" style="cursor:pointer;padding:7px 14px;font-size:13px">${esc(t.name)} <span style="color:#b0b0b8">${t.count}</span></span>`).join('')}
+    </div>
+    <div class="card" style="display:flex;gap:10px;padding:12px 16px">
+      <button class="btn" id="tagGo" style="flex:1">查看选中标签的书</button>
+      <button class="btn ghost" id="tagClear" style="flex:none;padding:0 16px">清空</button>
+    </div>`;
+  const picked = new Set();
+  const sync = () => {
+    document.querySelectorAll('#tagCloud .tag').forEach(x => x.classList.toggle('on', picked.has(x.getAttribute('data-tn'))));
+    const goBtn = document.getElementById('tagGo');
+    if (goBtn) goBtn.textContent = picked.size ? '查看 ' + [...picked].join(' + ') + ' 的书' : '查看选中标签的书';
+  };
+  document.querySelectorAll('#tagCloud .tag').forEach(x => x.onclick = () => {
+    const n = x.getAttribute('data-tn');
+    if (picked.has(n)) picked.delete(n);
+    else if (picked.size >= 4) { toast('最多选 4 个标签'); return; }
+    else picked.add(n);
+    sync();
+  });
+  document.getElementById('tagClear').onclick = () => { picked.clear(); sync(); };
+  document.getElementById('tagGo').onclick = () => {
+    if (!picked.size) return toast('先点上面的标签');
+    go('#/tag/' + encodeURIComponent([...picked].join('+')));
+  };
 }
 
 // ---------- 路由 ----------
@@ -3617,6 +3661,8 @@ window.openBookChapters = openBookChapters;
 
 // 锁屏/通知栏 MediaSession 回调
 window.ttsPause = () => { if (tts.playing) stopTts(); };
+window.ttsNextLine = () => { if (!tts.playing || !tts.own) return; tts.own.idx = Math.min(tts.own.lines.length - 1, tts.own.idx + 1); speakCurrent(); };
+window.ttsPrevLine = () => { if (!tts.playing || !tts.own) return; tts.own.idx = Math.max(0, tts.own.idx - 1); speakCurrent(); };
 window.ttsStop = () => { if (tts.playing) stopTts(); };
 window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
 

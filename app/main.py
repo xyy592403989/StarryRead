@@ -799,6 +799,8 @@ def auto_cover(title, author=""):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    try: start_backup_thread()
+    except Exception: pass
     yield
 
 
@@ -854,7 +856,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.12.0"
 APK_PAGE = "https://github.com/xyy592403989/novel-site/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/novel-site/releases/download/v%s/"
@@ -2137,8 +2139,17 @@ async def admin_upload(file: UploadFile = File(...), x_admin_token: str = Header
     raw = await file.read()
     if len(raw) > 10 * 1024 * 1024:
         raise HTTPException(400, "图片不能超过 10MB")
-    name = uuid.uuid4().hex + ext
-    (UPLOAD_DIR / name).write_bytes(raw)
+    # 1.12.0：上传即压缩，统一转 webp，长边 800，封面 100KB 左右
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        im.thumbnail((800, 1200))
+        name = uuid.uuid4().hex + ".webp"
+        im.save(UPLOAD_DIR / name, "WEBP", quality=82, method=5)
+    except Exception:
+        name = uuid.uuid4().hex + ext
+        (UPLOAD_DIR / name).write_bytes(raw)
     return {"url": f"/uploads/{name}"}
 
 
@@ -3598,16 +3609,21 @@ def export_readtime(x_admin_token: str = Header(default="")):
 @app.get("/api/tag")
 def tag_page(name: str = "", page: int = 1, size: int = 20):
     """标签专题页：按标签聚合书籍。"""
-    nm = (name or "").strip()
-    if not nm:
+    raw = (name or "").strip()
+    if not raw:
         raise HTTPException(404, "标签不存在")
+    names = [x.strip() for x in re.split(r"[+,，]", raw) if x.strip()][:4]
     size = min(40, max(5, size)); page = max(1, page)
+    where = "(" + PUB_BOOKS + ")"
+    params = []
+    for n in names:
+        where += " AND b.tags LIKE ?"
+        params.append("%" + n + "%")
     with db() as c:
-        w = "(" + PUB_BOOKS + ") AND (b.tags LIKE ? OR b.tags LIKE ?)"
-        total = c.execute("SELECT COUNT(*) FROM books b WHERE " + w, ("%" + nm + "%", nm + "%")).fetchone()[0]
-        items = rows(c, "SELECT b.* FROM books b WHERE " + w + " ORDER BY b.views DESC LIMIT ? OFFSET ?",
-                     ("%" + nm + "%", nm + "%", size, (page - 1) * size))
-    return {"name": nm, "total": total, "items": items}
+        total = c.execute("SELECT COUNT(*) FROM books b WHERE " + where, params).fetchone()[0]
+        items = rows(c, "SELECT b.* FROM books b WHERE " + where + " ORDER BY b.views DESC LIMIT ? OFFSET ?",
+                     params + [size, (page - 1) * size])
+    return {"name": "+".join(names), "names": names, "total": total, "items": items}
 
 
 @app.get("/api/tags")
@@ -3665,6 +3681,203 @@ def shelf_cloud_put(body: ShelfIn, x_user_token: str = Header(default="")):
                       (int(u["id"]), int(x.get("id")), str(x.get("title") or "")[:80], str(x.get("author") or "")[:40],
                        str(x.get("cover") or "")[:300], int(x.get("chapter_count") or 0), str(x.get("status") or "")[:10], now()))
     return {"ok": True, "count": len(rows_in)}
+
+
+# ---------------- 1.12.0：备份/封面库/留存漏斗/多标签 ----------------
+BACKUP_DIR = DATA_DIR / "backups"
+BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def make_backup(tag="auto"):
+    """SQLite 在线备份（不会锁库），文件名带时间与来源。"""
+    name = "backup-%s-%s.db" % (time.strftime("%Y%m%d-%H%M%S"), tag)
+    dst = BACKUP_DIR / name
+    src = sqlite3.connect(str(DB_PATH), timeout=20)
+    tgt = sqlite3.connect(str(dst))
+    try:
+        src.backup(tgt)
+    finally:
+        tgt.close(); src.close()
+    # 只保留最近 14 份
+    olds = sorted(BACKUP_DIR.glob("backup-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in olds[14:]:
+        try: p.unlink()
+        except Exception: pass
+    return name
+
+
+@app.post("/api/admin/backups")
+def admin_backup_now(request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    name = make_backup("manual")
+    audit(request, "手动备份", name)
+    return {"ok": True, "name": name}
+
+
+@app.get("/api/admin/backups")
+def admin_backups(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    items = []
+    for p in sorted(BACKUP_DIR.glob("backup-*.db"), key=lambda x: x.stat().st_mtime, reverse=True):
+        st = p.stat()
+        items.append({"name": p.name, "size": st.st_size, "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))})
+    return {"items": items}
+
+
+@app.get("/api/admin/backups/{name}")
+def admin_backup_download(name: str, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    p = BACKUP_DIR / Path(name).name
+    if not p.exists():
+        raise HTTPException(404, "备份不存在")
+    return FileResponse(str(p), filename=p.name)
+
+
+@app.post("/api/admin/backups/{name}/restore")
+def admin_backup_restore(name: str, request: Request, x_admin_token: str = Header(default="")):
+    """一键恢复：把备份写回在线库（SQLite backup API），成功后清缓存。"""
+    require_admin(x_admin_token, "owner")
+    p = BACKUP_DIR / Path(name).name
+    if not p.exists():
+        raise HTTPException(404, "备份不存在")
+    src = sqlite3.connect(str(p), timeout=20)
+    with db() as c:
+        src.backup(c)
+    src.close()
+    _CACHE.clear()
+    audit(request, "恢复备份", name)
+    return {"ok": True, "name": name}
+
+
+def _daily_backup_loop():
+    while True:
+        try:
+            today = time.strftime("%Y%m%d")
+            got = any(p.name.startswith("backup-" + today) for p in BACKUP_DIR.glob("backup-*.db"))
+            if not got:
+                make_backup("daily")
+        except Exception:
+            pass
+        time.sleep(1800)
+
+
+BACKUP_THREAD = None
+
+
+def start_backup_thread():
+    global BACKUP_THREAD
+    if BACKUP_THREAD and BACKUP_THREAD.is_alive():
+        return
+    BACKUP_THREAD = threading.Thread(target=_daily_backup_loop, daemon=True)
+    BACKUP_THREAD.start()
+
+
+@app.get("/api/admin/covers")
+def admin_covers(x_admin_token: str = Header(default="")):
+    """本地封面库：列出 uploads 里的图，标出被几本书用。"""
+    require_admin(x_admin_token)
+    with db() as c:
+        used = {}
+        for r in c.execute("SELECT cover FROM books WHERE COALESCE(cover,'') LIKE '/uploads/%'").fetchall():
+            k = (r["cover"] or "").replace("/uploads/", "")
+            used[k] = used.get(k, 0) + 1
+    items = []
+    for p in sorted(UPLOAD_DIR.glob("*"), key=lambda x: x.stat().st_mtime, reverse=True):
+        if p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".gif", ".webp"):
+            continue
+        items.append({"url": "/uploads/" + p.name, "size": p.stat().st_size, "used": used.get(p.name, 0)})
+    return {"items": items[:200]}
+
+
+@app.post("/api/admin/covers/attach")
+def admin_cover_attach(body: dict, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    book_id = int(body.get("book_id") or 0)
+    url = str(body.get("url") or "")
+    if not book_id or not url.startswith("/uploads/"):
+        raise HTTPException(400, "参数不对")
+    if not (UPLOAD_DIR / Path(url).name).exists():
+        raise HTTPException(400, "封面文件不存在")
+    with db() as c:
+        c.execute("UPDATE books SET cover=? WHERE id=?", (url, book_id))
+    _CACHE.clear()
+    return {"ok": True}
+
+
+@app.delete("/api/admin/covers/{name}")
+def admin_cover_delete(name: str, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    p = UPLOAD_DIR / Path(name).name
+    if p.exists():
+        try: p.unlink()
+        except Exception: pass
+    return {"ok": True}
+
+
+@app.get("/api/admin/retention")
+def admin_retention(days: int = 14, x_admin_token: str = Header(default="")):
+    """留存曲线：按设备首次阅读日，算次日/3日/7日回访率。"""
+    require_admin(x_admin_token)
+    days = min(60, max(7, days))
+    with db() as c:
+        rs = c.execute("SELECT device, day FROM read_time GROUP BY device, day").fetchall()
+        draw = c.execute("SELECT day, COUNT(DISTINCT device) AS n, SUM(seconds) AS s FROM read_time "
+                         "GROUP BY day ORDER BY day DESC LIMIT ?", (days,)).fetchall()
+    first, dayset = {}, {}
+    for r in rs:
+        d, day = r["device"], r["day"]
+        dayset.setdefault(d, set()).add(day)
+        first[d] = min(first.get(d, day), day)
+    def add(d0, n):
+        import datetime
+        dt = datetime.date.fromisoformat(d0) + datetime.timedelta(days=n)
+        return dt.isoformat()
+    out = {}
+    for n in (1, 3, 7):
+        denom = sum(1 for d0 in first.values() if add(d0, 0) and True)
+        num = sum(1 for d, d0 in first.items() if add(d0, n) in dayset.get(d, set()))
+        out["d%d" % n] = round((num / denom) * 100, 1) if denom else 0
+    daily = [{"day": r["day"], "readers": r["n"], "seconds": r["s"]} for r in draw]
+    return {"retention": out, "daily": daily}
+
+
+@app.get("/api/admin/books/{book_id}/funnel")
+def admin_book_funnel(book_id: int, x_admin_token: str = Header(default="")):
+    """章节流失：每章还剩多少人在读（按最后阅读章节统计），掉人最多的一章一眼看到。"""
+    require_admin(x_admin_token)
+    with db() as c:
+        chs = c.execute("SELECT id, idx, title FROM chapters WHERE book_id=? AND " + CH_PUB_PLAIN +
+                        " ORDER BY idx, id", (book_id,)).fetchall()
+        readers = c.execute("SELECT COUNT(DISTINCT device) FROM user_state WHERE book_id=?", (book_id,)).fetchone()[0]
+        reach = []
+        for ch in chs:
+            n = c.execute("SELECT COUNT(DISTINCT device) FROM user_state WHERE book_id=? AND last_ch>=?",
+                          (book_id, ch["id"])).fetchone()[0]
+            reach.append(n)
+    items = []
+    prev = readers
+    for i, ch in enumerate(chs):
+        n = reach[i]
+        drop = max(0, prev - n)
+        items.append({"id": ch["id"], "idx": ch["idx"], "title": ch["title"], "readers": n,
+                      "drop": drop, "keep": round((n / prev) * 100, 1) if prev else 0})
+        prev = n
+    return {"readers": readers, "chapters": items}
+
+
+@app.get("/api/admin/overview")
+def admin_overview(x_admin_token: str = Header(default="")):
+    """运营总览：新读者、活跃、平均时长、留存一屏看完。"""
+    require_admin(x_admin_token)
+    with db() as c:
+        u = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        b = c.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        ch = c.execute("SELECT COUNT(*) FROM chapters").fetchone()[0]
+        cm = c.execute("SELECT COUNT(*) FROM comments WHERE status=1").fetchone()[0]
+        rt = c.execute("SELECT COUNT(*), COALESCE(SUM(seconds),0) FROM read_time").fetchone()
+        today = c.execute("SELECT COUNT(DISTINCT device) FROM read_time WHERE day=date('now','localtime')").fetchone()[0]
+    return {"users": u, "books": b, "chapters": ch, "comments": cm, "reads": rt[0],
+            "minutes": round((rt[1] or 0) / 60), "today_readers": today}
 
 
 # ---------------- 静态页面 ---------------------------

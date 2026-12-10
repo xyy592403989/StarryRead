@@ -51,8 +51,8 @@ document.querySelectorAll('.tabs button').forEach(btn => {
     $('tab-' + btn.dataset.tab).style.display = 'block';
     if (btn.dataset.tab === 'chapters') initChapters();
     if (btn.dataset.tab === 'about') loadAbout();
-    if (btn.dataset.tab === 'stats') loadStats();
-    if (btn.dataset.tab === 'tools') bindTools();
+    if (btn.dataset.tab === 'stats') { loadStats(); loadRetention(); fillFunBooks(); }
+    if (btn.dataset.tab === 'tools') { bindTools(); loadBackups(); }
   };
 });
 
@@ -422,7 +422,7 @@ async function saveBook() {
     const catSel = $('b_cat').selectedOptions[0];
     const catName = catSel ? catSel.textContent : '未分类';
     $('bookMsg').textContent = d.cover && !body.cover ? `已保存（分类：${catName}），并自动配好了封面` : `已保存（分类：${catName}）`;
-    resetBook(); await loadBooks();
+    resetBook(); await loadBooks(); loadCoverLib();
   } catch (e) { $('bookMsg').textContent = '保存失败：' + e.message; }
 }
 function resetBook() {
@@ -755,6 +755,7 @@ async function boot() {
   $('main').style.display = 'block';
   try {
     await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts(), loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections()]);
+    loadCoverLib();
     await loadDirs();
     checkServerOutdated();
   } catch (e) { console.warn(e); }
@@ -865,3 +866,114 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.key === 's') { e.preventDefault(); if ($('main').style.display !== 'none') saveBook(); }
   if (e.ctrlKey && e.key === 'k') { e.preventDefault(); const q = document.querySelector('#tab-books input,#searchBook,.search'); if (q) q.focus(); }
 });
+
+/* ---------- 1.12.0 封面库 / 备份 / 留存 / 章节流失 ---------- */
+async function loadCoverLib() {
+  const box = $('coverLib');
+  if (!box) return;
+  try {
+    const d = await api('/api/admin/covers');
+    box.innerHTML = (d.items || []).length ? d.items.map(it => `
+      <div style="position:relative;border:1px solid #eee;border-radius:8px;overflow:hidden;background:#fafafa">
+        <img src="${esc(it.url)}" style="width:100%;height:140px;object-fit:cover;display:block;cursor:pointer" data-cv="${esc(it.url)}">
+        <div style="font-size:11px;color:#999;padding:4px 6px">${(it.size / 1024).toFixed(0)}KB · 用 ${it.used} 本</div>
+        <button class="mini" data-cd="${esc(it.url)}" style="position:absolute;right:4px;top:4px;background:#ff5a24;color:#fff;border:0">删</button>
+      </div>`).join('') : '<div class="hint">还没有封面，点上面「封面图片」上传就会进这里</div>';
+    box.querySelectorAll('[data-cv]').forEach(img => img.onclick = () => {
+      $('b_cover').value = img.getAttribute('data-cv');
+      showCover(img.getAttribute('data-cv'));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      alert('已填入封面，记得点「保存书籍」');
+    });
+    box.querySelectorAll('[data-cd]').forEach(b => b.onclick = async () => {
+      if (!confirm('删除这张封面文件？用它的书会变成没封面')) return;
+      try { await api('/api/admin/covers/' + encodeURIComponent(b.getAttribute('data-cd').replace('/uploads/', '')), { method: 'DELETE' }); loadCoverLib(); }
+      catch (e) { alert('删除失败：' + e.message); }
+    });
+  } catch (e) { box.innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
+}
+
+async function loadBackups() {
+  const box = $('bkList');
+  if (!box) return;
+  const btn = $('bkNow');
+  if (btn && !btn.__b) {
+    btn.__b = 1;
+    btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = '备份中…';
+      try { const d = await api('/api/admin/backups', { method: 'POST' }); alert('备份完成：' + d.name); loadBackups(); }
+      catch (e) { alert('备份失败：' + e.message); }
+      btn.disabled = false; btn.textContent = '立即备份';
+    };
+  }
+  try {
+    const d = await api('/api/admin/backups');
+    box.innerHTML = (d.items || []).length ? `<table>
+      <tr><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr>
+      ${d.items.map(x => `<tr><td>${esc(x.name)}</td><td>${(x.size / 1024).toFixed(0)}KB</td><td>${esc(x.at)}</td>
+        <td><button class="mini" data-bd="${esc(x.name)}">下载</button>
+        <button class="mini" data-br="${esc(x.name)}">恢复</button></td></tr>`).join('')}</table>
+      <div class="hint" style="margin-top:8px">下载接口需要后台令牌，直接点浏览器链接会 401；这里的「下载」已带令牌。</div>`
+      : '<div class="hint">还没有备份</div>';
+    box.querySelectorAll('[data-bd]').forEach(b => b.onclick = async () => {
+      try {
+        const r = await fetch('/api/admin/backups/' + encodeURIComponent(b.getAttribute('data-bd')), { headers: { 'X-Admin-Token': token } });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const blob = await r.blob(), a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = b.getAttribute('data-bd');
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      } catch (e) { alert('下载失败：' + e.message); }
+    });
+    box.querySelectorAll('[data-br]').forEach(b => b.onclick = async () => {
+      const name = b.getAttribute('data-br');
+      if (!confirm('确定把整站数据恢复到「' + name + '」？当前数据会被覆盖。')) return;
+      if (!confirm('再确认一次：恢复后当前新增的书/评论会丢失，继续？')) return;
+      try { await api('/api/admin/backups/' + encodeURIComponent(name) + '/restore', { method: 'POST' }); alert('已恢复，请刷新页面'); }
+      catch (e) { alert('恢复失败：' + e.message); }
+    });
+  } catch (e) { box.innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
+}
+
+async function loadRetention() {
+  try {
+    const d = await api('/api/admin/retention');
+    const cards = [['次日留存', d.retention.d1 + '%'], ['3日留存', d.retention.d3 + '%'], ['7日留存', d.retention.d7 + '%']];
+    $('retCards').innerHTML = cards.map(c => `<div style="flex:1;min-width:110px;background:#fafafa;border-radius:10px;padding:12px">
+      <div style="font-size:12px;color:#999">${c[0]}</div><div style="font-size:22px;font-weight:700;color:#ff5a24;margin-top:2px">${c[1]}</div></div>`).join('');
+    $('retDays').innerHTML = (d.daily || []).map(x => `${x.day} · 读者 ${x.readers} 人 · ${Math.round((x.seconds || 0) / 60)} 分钟`).join('<br>') || '暂无数据';
+  } catch (e) { $('retCards').innerHTML = '<div class="hint">留存读取失败：' + esc(e.message) + '</div>'; }
+}
+
+async function fillFunBooks() {
+  const sel = $('funBook');
+  if (!sel || sel.options.length) return;
+  const d = await api('/api/admin/books?size=500').catch(() => ({ items: [] }));
+  sel.innerHTML = d.items.map(b => `<option value="${b.id}">${esc(b.title)}（${b.chapter_count}章）</option>`).join('');
+  $('funGo').onclick = showFunnel;
+  if (d.items.length) showFunnel();
+}
+
+async function showFunnel() {
+  const id = Number($('funBook').value || 0);
+  if (!id) return;
+  try {
+    const d = await api('/api/admin/books/' + id + '/funnel');
+    const worst = d.chapters.slice().sort((a, b) => b.drop - a.drop)[0];
+    $('funList').innerHTML = `${worst && worst.drop ? `<div style="color:#ff5a24;margin-bottom:8px">掉人最多：${esc(worst.title)}，掉了 ${worst.drop} 人（留下 ${worst.keep}%）</div>` : ''}
+      <table><tr><th>章</th><th>标题</th><th>还在读</th><th>本章流失</th><th>留存</th></tr>
+      ${d.chapters.map(c => `<tr><td>${c.idx}</td><td>${esc(c.title)}</td><td>${c.readers}</td>
+        <td style="color:${c.drop > 0 ? '#c0392b' : '#999'}">${c.drop ? '-' + c.drop : 0}</td><td>${c.keep}%</td></tr>`).join('')}</table>`;
+  } catch (e) { $('funList').innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
+}
+
+async function showBookStats(id) {
+  try {
+    const d = await api('/api/admin/books/' + id + '/stats');
+    const f = await api('/api/admin/books/' + id + '/funnel').catch(() => null);
+    const worst = f && f.chapters && f.chapters.length ? f.chapters.slice().sort((a, b) => b.drop - a.drop)[0] : null;
+    alert('《' + d.book.title + '》\n章节：' + d.chapters + '\n在读人数：' + d.readers +
+      '\n评论：' + d.comments + '\n累计阅读：' + d.read_minutes + ' 分钟\n读完率：' + d.finish_rate + '%' +
+      (worst && worst.drop ? '\n掉人最多：' + worst.title + '（-' + worst.drop + ' 人，留 ' + worst.keep + '%）' : ''));
+  } catch (e) { alert('查询失败：' + e.message); }
+}
