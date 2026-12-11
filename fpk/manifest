@@ -1,5 +1,5 @@
 appname=novelsite
-version=2.0.9
+version=2.0.10
 display_name=星空书城
 desc=自建小说阅读站：手机端书城/分类/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.0.9：移除已停用的本地语音依赖（sherpa-onnx/numpy），FPK 从约 40MB 降到约 8MB；功能不变。
+changelog=2.0.10：后台漫画导入选项、漫画目录、扫描漫画、漫画统计全部移除，书库只保留书城目录。

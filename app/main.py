@@ -1137,7 +1137,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.9"
+APP_VERSION = "2.0.10"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1889,6 +1889,8 @@ def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20, 
     kind = (kind or "text").strip().lower()
     if kind not in ("text", "comic", "all"):
         kind = "text"
+    if kind == "comic":
+        return {"items": [], "total": 0, "page": 1, "size": size, "pages": 0}
     ck = "books:%s:%s:%s:%s" % (category_id, page, size, kind)
     if not q.strip():
         hit = cache_get(ck)
@@ -2360,8 +2362,11 @@ def admin_books(q: str = "", page: int = 1, size: int = 20, x_admin_token: str =
     require_admin(x_admin_token)
     page = max(1, page)
     with db() as c:
-        w = " WHERE title LIKE ?" if q.strip() else ""
-        params = [f"%{q.strip()}%"] if q.strip() else []
+        w = " WHERE COALESCE(kind,'text')='text'"
+        params = []
+        if q.strip():
+            w += " AND title LIKE ?"
+            params = [f"%{q.strip()}%"]
         total = c.execute("SELECT COUNT(*) FROM books" + w, params).fetchone()[0]
         items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count FROM books b"
                         + w + " ORDER BY b.id DESC LIMIT ? OFFSET ?", params + [size, (page - 1) * size])
@@ -2519,6 +2524,8 @@ def admin_library_scan(body: LibraryScanIn, x_admin_token: str = Header(default=
     require_admin(x_admin_token, "owner")
     global LIBRARY_ACTIVE_JOB
     kind = _library_kind(body.kind)
+    if kind == "comic":
+        raise HTTPException(400, "漫画功能已取消，只支持扫描书城目录")
     old = LIBRARY_JOBS.get(LIBRARY_ACTIVE_JOB)
     if old and old.get("state") == "running":
         return {"job": LIBRARY_ACTIVE_JOB, "state": "running", "total": old.get("total", 0), "kind": old.get("kind", "book")}
@@ -2553,13 +2560,14 @@ def admin_library_scan_status(job: str = "", x_admin_token: str = Header(default
 
 
 @app.get("/api/admin/library/files")
-def admin_library_files(limit: int = 100, x_admin_token: str = Header(default="")):
+def admin_library_files(limit: int = 100, kind: str = "book", x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
     limit = max(1, min(int(limit or 100), 500))
+    where = " WHERE COALESCE(b.kind,'text')='text'" if kind != "all" else ""
     with db() as c:
         items = rows(c, "SELECT l.path,l.book_id,l.mtime,l.size,l.status,l.error,l.updated_at,b.title,COALESCE(b.kind,'text') AS book_kind "
-                        "FROM library_files l LEFT JOIN books b ON b.id=l.book_id "
-                        "ORDER BY l.updated_at DESC LIMIT ?", (limit,))
+                        "FROM library_files l LEFT JOIN books b ON b.id=l.book_id " + where +
+                        " ORDER BY l.updated_at DESC LIMIT ?", (limit,))
     return {"items": items}
 
 
@@ -3484,9 +3492,11 @@ def _import_worker(job_id, files, overwrite):
 async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: int = 0,
                               kind: str = Form("book"), x_admin_token: str = Header(default="")):
     """上传 txt / epub / pdf：大文件丢后台线程解析，前端拿 job id 轮询，不再卡住请求。
-    kind=book 进书城（文字版 PDF 提取文字分章）；kind=comic 进漫画（只收 PDF）。"""
+    kind=book 进书城（文字版 PDF 提取文字分章）；漫画功能已取消。"""
     require_admin(x_admin_token)
     kind = _library_kind(kind)
+    if kind == "comic":
+        raise HTTPException(400, "漫画功能已取消，只支持导入书城")
     payload = []
     total_bytes = 0
     for f in files:
@@ -3494,8 +3504,6 @@ async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: in
         ext = Path(name).suffix.lower()
         if ext not in (".txt", ".md", ".text", ".epub", ".pdf"):
             continue
-        if kind == "comic" and ext != ".pdf":
-            raise HTTPException(400, "漫画目录只支持 PDF 文件：" + name)
         max_one = 300 * 1024 * 1024 if ext == ".pdf" else 100 * 1024 * 1024
         if getattr(f, "size", None) and f.size > max_one:
             raise HTTPException(413, "单个文件太大：" + name)
