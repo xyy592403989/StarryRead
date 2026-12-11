@@ -35,6 +35,26 @@ function ttsMode() {
   return 'server';
 }
 
+function ttsOwnLinePage() {
+  const own = tts.own;
+  if (!own || !own.lines || own.cid !== rd.cid) return -1;
+  const line = own.lines[own.idx];
+  if (!line) return -1;
+  const pi = Number(line.pi);
+  const txt = String(line.t || '').trim();
+  let fallback = -1;
+  for (let p = 0; p < (rd.sent || []).length; p++) {
+    const arr = rd.sent[p] || [];
+    for (let i = 0; i < arr.length; i++) {
+      const x = arr[i];
+      if (Number(x.pi) !== pi) continue;
+      if (fallback < 0) fallback = p;
+      if (!txt || String(x.t || '').trim() === txt) return p;
+    }
+  }
+  return fallback;
+}
+
 function setPlayUI() {
   const b = document.getElementById('rdPlay');
   if (b) b.textContent = tts.playing ? '⏹ 停止听书' : '▶ 听书';
@@ -50,10 +70,17 @@ function setPlayUI() {
   }
   const live = document.getElementById('rdLive');
   if (live) {
-    const away = !!(tts.playing && tts.own && rd.cid && tts.own.cid !== rd.cid);
-    live.style.display = away ? 'flex' : 'none';
+    const awayChapter = !!(tts.playing && tts.own && rd.cid && tts.own.cid !== rd.cid);
+    const awayPage = !!(tts.playing && !tts.follow);
+    live.style.display = (awayChapter || awayPage) ? 'flex' : 'none';
     const tx = document.getElementById('rdLiveTxt');
-    if (tx) tx.textContent = away ? ('朗读在「' + String(tts.own.title || '另一章') + '」，你看的是「' + String(rd.ctitle || '') + '」') : '';
+    if (tx) {
+      if (awayChapter) tx.textContent = '朗读在「' + String(tts.own.title || '另一章') + '」，你看的是「' + String(rd.ctitle || '') + '」';
+      else if (awayPage) {
+        const lp = ttsOwnLinePage();
+        tx.textContent = lp >= 0 ? ('听书停在第 ' + (lp + 1) + ' 页，你在第 ' + (rd.page + 1) + ' 页') : '听书还在继续，你已翻到别的页';
+      } else tx.textContent = '';
+    }
   }
 }
 
@@ -127,7 +154,7 @@ function ttsOwnFromReader(startPage) {
     (pg || []).forEach(x => {
       if (String(x.t || '').trim()) {
         if (p < (startPage || 0)) idx++;
-        flat.push({ t: x.t, pi: x.pi });
+        flat.push({ t: x.t, pi: x.pi, pg: p });
       }
     });
   });

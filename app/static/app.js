@@ -1342,9 +1342,12 @@ async function renderBook(id) {
 let rd = { page: 0, pages: 1, sent: [], prev: 0, next: 0, paras: [], bookId: 0 };
 var rdNavLock = false, rdRenderSeq = 0;
 let rdBackLock = false;
-function goRead(cid, push) {
+function goRead(cid, push, page) {
   cid = Number(cid);
   if (!cid) return;
+  if (Number(page) >= 0) {
+    try { sessionStorage.setItem('novel:ttsJumpPage', JSON.stringify({ cid: cid, page: Number(page) })); } catch (e) { }
+  }
   const h = '#/read/' + cid;
   const inReader = /^#\/read\//.test(location.hash || '');
   if (inReader && !push) {
@@ -1624,7 +1627,7 @@ function rdJumpPara(pi) {
   if (!rd.sent || !rd.sent.length) return false;
   for (let p = 0; p < rd.sent.length; p++) {
     const hit = (rd.sent[p] || []).some(x => Number(x.pi) === pi && String(x.t || '').trim());
-    if (hit) { rd.page = p; rdRenderPage(); saveRdPos(); return true; }
+    if (hit) { rd.page = p; if (tts.playing) { tts.follow = false; setPlayUI(); } rdRenderPage(); saveRdPos(); return true; }
   }
   return false;
 }
@@ -1734,6 +1737,7 @@ function rdJumpPos(pos) {
   let page = 0;
   for (let i = 0; i < arr.length; i++) if (arr[i] <= Number(pos || 0)) page = i;
   rd.page = Math.min(rd.pages - 1, Math.max(0, page));
+  if (tts.playing) { tts.follow = false; setPlayUI(); }
   rdRenderPage();
 }
 
@@ -2115,8 +2119,15 @@ async function renderRead(cid) {
   const rdLiveBack = document.getElementById('rdLiveBack');
   if (rdLiveBack) rdLiveBack.onclick = () => {
     if (!tts.playing || !tts.own) return;
-    if (Number(tts.own.cid) !== Number(rd.cid)) goRead(tts.own.cid);
-    else { setPlayUI(); speakCurrent(); }
+    if (Number(tts.own.cid) !== Number(rd.cid)) {
+      const line = tts.own.lines && tts.own.lines[tts.own.idx];
+      goRead(tts.own.cid, false, (line && Number.isFinite(Number(line.pg))) ? Number(line.pg) : -1);
+      return;
+    }
+    const p = (typeof ttsOwnLinePage === 'function') ? ttsOwnLinePage() : -1;
+    tts.follow = true;
+    if (p >= 0) { rd.page = p; rdRenderPage(); }
+    setPlayUI();
   };
   const fsUp = document.getElementById('rdFsUp'), fsDown = document.getElementById('rdFsDown');
   if (fsUp) fsUp.onclick = () => setFont(getFont() + 1);
@@ -2132,6 +2143,15 @@ async function renderRead(cid) {
     if (pg && Number(pg.page) >= 0) { rdPendingPage = Number(pg.page); }
     else if (pos && Number(pos.cid) === Number(ch.id) && Number(pos.para) >= 0) { rdPendingPara = Number(pos.para); }
   } catch (e) { }
+  let ttsJump = null;
+  try { ttsJump = JSON.parse(sessionStorage.getItem('novel:ttsJumpPage') || 'null'); } catch (e) { ttsJump = null; }
+  if (ttsJump && Number(ttsJump.cid) === Number(ch.id) && Number(ttsJump.page) >= 0) {
+    sessionStorage.removeItem('novel:ttsJumpPage');
+    const jumpPage = Number(ttsJump.page);
+    rdPendingPage = jumpPage;
+    tts.follow = true;
+    setTimeout(() => { try { rd.page = Math.min(jumpPage, Math.max(0, rd.pages - 1)); rdRenderPage(); } catch (e) { } }, 90);
+  }
   prefetchChapter(rd.next);
   loadNotes(ch.book_id, ch.id);
   startReadClock(ch.book_id);
