@@ -292,24 +292,6 @@
 
     <div id="tab-tts" class="tabpane" style="display:none">
       <div class="panel">
-        <h3>听书语音引擎</h3>
-        <div class="hint" style="margin-bottom:10px">留空＝用站内在线合成（无需配置，手机没装中文语音包也能听）。<br>
-        填了自己 NAS 上的本地离线引擎地址后，会优先走本地引擎，失败自动回落在线。</div>
-        <label>本地引擎地址模板</label>
-        <input id="tts_url" placeholder="例：http://192.168.1.99:9966/tts?text={text}&amp;speed={speed}">
-        <div class="hint">可用占位符：{text} 正文（自动 URL 编码）、{spd} 语速（5 正常 / 4 慢）、{speed} 0.8 或 1.0、{lang} 固定 zh</div>
-        <div class="row2">
-          <div><label>请求方式</label><select id="tts_method"><option>GET</option><option>POST</option></select></div>
-          <div><label>鉴权 Token（可留空）</label><input id="tts_token" placeholder="Bearer xxx"></div>
-        </div>
-        <div class="btnline">
-          <button class="btn2" id="saveTts">保存</button>
-          <button class="btn2 gray" id="testTts">试听一句</button>
-        </div>
-        <div class="ok" id="ttsMsg"></div>
-        <div class="hint" id="ttsState"></div>
-      </div>
-      <div class="panel">
         <h3>本地离线引擎（模型包）</h3>
         <div class="hint" style="margin-bottom:10px">上传一个 ZIP 模型包，服务器本地直接跑，断网也能听书。<br>
         支持 <b>sherpa-onnx VITS 中文模型包</b>（包内有 <b>model.onnx</b> 或任意 .onnx + tokens.txt + lexicon.txt，带 dict/ 更好），上传后自动识别，不用自己写 tts.py/tts.sh。多个模型包可分别上传、累加，手机端「语音配置」里选模型。<br>
@@ -339,7 +321,7 @@
         <div class="hint">
           1. 装 1.6.9 及以上版本的 APK（应用内「我的 → 检查更新」直接在应用里下载并拉起安装，不再跳浏览器）。<br>
           2. 阅读页点中间「听」开始朗读，点「音色」选择女声/慢速。<br>
-          3. 本地离线引擎：上面传模型包点「上传并启用」，状态显示「已启用」后点「试听一句」确认出声；没装也能用站内在线合成。
+          3. 本地离线引擎：上传模型包或填 NAS 授权目录，状态显示「已启用」后在手机端「语音配置」里选模型；没装也能用站内在线合成。
         </div>
       </div>
     </div>

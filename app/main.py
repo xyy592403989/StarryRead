@@ -1137,7 +1137,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.6"
+APP_VERSION = "2.0.7"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1823,7 +1823,7 @@ def _tts_response(data, ext, key):
 
 @app.get("/api/tts")
 def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice: str = "", model: str = "", sid: int = 0):
-    """朗读音频。engine=local（本地离线引擎/自建地址）| edge（Edge 在线语音）| baidu；auto 走本地优先。"""
+    """朗读音频。engine=local（本地离线模型）| edge（Edge 在线语音）| baidu；auto 走本地优先。"""
     if not rate_allow("tts:" + (client_ip(request) or "?"), 30):
         raise HTTPException(429, "语音合成太频繁，请稍后再试")
     text = (t or "").strip()[:200]
@@ -1846,8 +1846,6 @@ def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice
         if kind == "local":
             if tts_engine_status()["installed"]:
                 got = _engine_tts(text, spd, local_model, sid)
-            elif (cfg.get("tts_local_url") or "").strip():
-                got = _local_tts(text, spd)
         elif kind == "edge":
             got = _edge_tts(text, spd, edge_voice)
         if got:

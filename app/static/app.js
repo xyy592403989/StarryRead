@@ -2924,7 +2924,12 @@ function renderSearch(q) {
 }
 
 async function renderCategory(catId) {
-  headerBack('分类');
+  if (!catId) {
+    header.style.display = '';
+    header.innerHTML = '<div class="hd-row"><div class="hd-title">分类</div></div>';
+  } else {
+    headerBack('分类');
+  }
   if (!catId) {
     const cats = await api('/api/home').then(d => d.categories || []).catch(() => []);
     view.innerHTML = (cats.length
@@ -3010,15 +3015,14 @@ async function route() {
     else if (parts[0] === 'author' && parts[1]) { setTab('home'); await renderAuthor(decodeURIComponent(parts[1])); }
     else if (parts[0] === 'read' && parts[1]) { setTab('home'); await renderRead(parts[1]); }
     else if (parts[0] === 'read-book' && parts[1]) { setTab('mine'); await openBookLast(parts[1]); }
-    else if (parts[0] === 'comics') { setTab('comic'); await renderComics(q); }
-    else if (parts[0] === 'comic' && parts[1]) { setTab('comic'); await renderComic(Number(parts[1])); }
+    else if (parts[0] === 'comics' || parts[0] === 'comic') { setTab('category'); await renderCategory(0); }
     else if (parts[0] === 'shelf') { setTab('shelf'); await renderShelf('shelf'); }
     else if (parts[0] === 'history') { setTab('shelf'); await renderShelf('history'); }
     else if (parts[0] === 'mine') { setTab('mine'); await renderMine(); }
     else if (parts[0] === 'mybooks') { setTab('mine'); await renderMyBooks(); }
     else if (parts[0] === 'downloads') { setTab('mine'); await renderDownloads(); }
     else if (parts[0] === 'channel') { setTab('home'); await renderHome(decodeURIComponent(parts[1] || '推荐')); }
-    else if (parts[0] === 'category') { setTab('home'); await renderCategory(parts[1]); }
+    else if (parts[0] === 'category') { setTab('category'); await renderCategory(parts[1]); }
     else if (parts[0] === 'tag' && parts[1]) { setTab('home'); await renderTag(decodeURIComponent(parts[1])); }
     else if (parts[0] === 'tags') { setTab('home'); await renderTags(); }
     else if (parts[0] === 'search') { setTab('home'); renderSearch(q); }

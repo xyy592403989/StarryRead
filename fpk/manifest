@@ -1,7 +1,7 @@
 appname=novelsite
-version=2.0.6
+version=2.0.7
 display_name=星空书城
-desc=自建小说漫画阅读站：手机端书城/漫画/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
+desc=自建小说阅读站：手机端书城/分类/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
 platform=all
 install_dep_apps=python312
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.0.6：多说话人语音模型可选 187/804 个音色编号；本地模型自动用更多 CPU 线程，听书合成更快。
+changelog=2.0.7：漫画入口改为分类入口，可按玄幻/都市/仙侠等类型找书；书城、书架、阅读和听书保持不变。

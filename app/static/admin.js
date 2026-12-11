@@ -699,24 +699,16 @@ $('saveRec').onclick = async () => {
 
 async function loadTts() {
   try {
-    const s = await api('/api/site');
-    $('tts_url').value = s.tts_local_url || '';
-    $('tts_method').value = (s.tts_local_method || 'GET').toUpperCase();
-    $('tts_token').value = s.tts_local_token || '';
-  } catch (e) { }
-  try {
     const st = await api('/api/admin/tts/engine');
     $('ttsDir').value = st.dir || '';
     $('ttsEngineState').textContent = st.installed
       ? '本地离线引擎：已启用（' + (st.runner || '') + (st.models ? '，' + st.models + ' 个模型' : '') + '，当前 ' + (st.model || '无') + '，'
         + Math.round(st.size / 1024 / 1024) + 'MB）'
-      : '本地离线引擎：未安装（当前用在线合成 / 上面填的引擎地址）';
+      : '本地离线引擎：未安装（当前自动用站内在线合成）';
     $('ttsEngineDir').textContent = st.external
       ? '当前模型目录：' + (st.dir || '') + (st.models ? '（已识别 ' + st.models + ' 个模型）' : '（目录里还没识别到模型）')
       : '当前使用应用内置目录；建议改用 NAS 授权目录。';
-    $('ttsState').textContent = st.installed
-      ? '当前：本地离线引擎优先' : (($('tts_url').value || '').trim() ? '当前：自建引擎地址' : '当前：站内在线合成');
-  } catch (e) { $('ttsState').textContent = '当前：无法读取引擎状态'; }
+  } catch (e) { $('ttsEngineState').textContent = '当前：无法读取引擎状态'; }
 }
 
 $('saveTtsDir').onclick = async () => {
@@ -754,32 +746,6 @@ $('delTts').onclick = async () => {
     $('ttsZipMsg').textContent = '已删除本地模型包';
     await loadTts();
   } catch (e) { $('ttsZipMsg').textContent = '删除失败：' + e.message; }
-};
-
-$('saveTts').onclick = async () => {
-  try {
-    await api('/api/admin/settings', json('PUT', {
-      values: {
-        tts_local_url: $('tts_url').value.trim(),
-        tts_local_method: $('tts_method').value,
-        tts_local_token: $('tts_token').value.trim(),
-      },
-    }));
-    $('ttsMsg').textContent = '已保存';
-    await loadTts();
-  } catch (e) { $('ttsMsg').textContent = '保存失败：' + e.message; }
-};
-
-$('testTts').onclick = async () => {
-  $('ttsMsg').textContent = '合成中…';
-  try {
-    const r = await fetch('/api/tts?t=' + encodeURIComponent('这是试听，星空书城朗读已就绪。'));
-    if (!r.ok) throw new Error('接口返回 ' + r.status);
-    const blob = await r.blob();
-    const a = new Audio(URL.createObjectURL(blob));
-    a.play();
-    $('ttsMsg').textContent = '合成成功，正在播放（' + Math.round(blob.size / 1024) + ' KB）';
-  } catch (e) { $('ttsMsg').textContent = '试听失败：' + e.message; }
 };
 
 // ---------- 书单 ----------
