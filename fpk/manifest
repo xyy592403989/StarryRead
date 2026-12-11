@@ -1,5 +1,5 @@
 appname=novelsite
-version=2.0.1
+version=2.0.2
 display_name=星空书城
 desc=自建小说漫画阅读站：手机端书城/漫画/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.0.1：后台书城目录与漫画目录分开，各自扫描；PDF 只进漫画，TXT/EPUB 只进书城；阅读页返回直接回书城首页；页码和电量固定底部，不再随工具栏跳动。
+changelog=2.0.2：书城目录支持文字版 PDF：扫描时提取文字、按小说分章进书城；扫描版/图片版 PDF 仍进漫画；书城与漫画继续分开扫描、分开展示。

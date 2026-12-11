@@ -1136,7 +1136,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -2723,7 +2723,6 @@ def _compress_upload(raw: bytes, ext: str) -> str:
 # ---------------- 书籍文件导入（本地上传 / 扫描文件夹） ----------------
 
 BOOK_EXTS = (".txt", ".md", ".text", ".epub", ".pdf")
-BOOK_TEXT_EXTS = (".txt", ".md", ".text", ".epub")
 COMIC_EXTS = (".pdf",)
 
 CATEGORY_KEYWORDS = [
@@ -2947,6 +2946,29 @@ def _pdf_page_count(path: str) -> int:
         doc.close()
 
 
+def _pdf_extract_text(path: str) -> str:
+    """提取文字版 PDF 的文字层；扫描版/图片版 PDF 会返回空。"""
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(str(path))
+    parts = []
+    try:
+        for i in range(len(doc)):
+            page = doc[i]
+            try:
+                tp = page.get_textpage()
+                try:
+                    txt = tp.get_text_range() or ""
+                finally:
+                    tp.close()
+                if txt.strip():
+                    parts.append(txt.strip())
+            finally:
+                page.close()
+    finally:
+        doc.close()
+    return "\n\n".join(parts)
+
+
 def _pdf_render_to(path: str, page_no: int, out: Path, width_px: int = 1400) -> Path:
     """把 PDF 的一页渲染成 JPEG；page_no 从 1 开始。"""
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -3018,6 +3040,51 @@ def _library_import_pdf(p: Path, rel: str, folder: str, incremental: bool, row, 
             "chapters": 0, "pages": pages, "updated": bool(old_id), "skipped": False}
 
 
+def _library_import_pdf_text(p: Path, rel: str, folder: str, incremental: bool, row, display_name: str = "") -> dict:
+    """书城目录里的文字版 PDF：提取文字层后按 TXT 一样分章入库。"""
+    title, author = _clean_book_name(display_name or p.name)
+    title = (title or p.stem).strip()
+    text = _pdf_extract_text(str(p))
+    if len(re.sub(r"\s+", "", text)) < 20:
+        raise ValueError("这个 PDF 没有文字层（可能是扫描版/图片版），请放到漫画目录")
+    parts = _split_book_text(text)
+    if not parts:
+        raise ValueError("PDF 没有可提取的正文")
+    cat_id = _ensure_category(_guess_category(title, "", folder))
+    cover = _pdf_cover(str(p))
+    old_id = int(row["book_id"] or 0) if row else 0
+    with db() as c:
+        if old_id and c.execute("SELECT 1 FROM books WHERE id=?", (old_id,)).fetchone():
+            c.execute("DELETE FROM chapters WHERE book_id=?", (old_id,))
+            c.execute("DELETE FROM comments WHERE book_id=?", (old_id,))
+            c.execute(
+                "UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,tags=?,public=1,review_status='approved',"
+                "kind='text',file_path=?,page_count=0,updated_at=? WHERE id=?",
+                (title, author or "", cat_id, cover, "", "连载", "本地", rel, now(), old_id),
+            )
+            bid = old_id
+        else:
+            cur = c.execute(
+                "INSERT INTO books(title,author,category_id,cover,intro,status,tags,public,review_status,kind,file_path,page_count,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (title, author or "", cat_id, cover, "", "连载", "本地", 1, "approved", "text", rel, 0, now(), now()),
+            )
+            bid = cur.lastrowid
+        for i, (ct, cc) in enumerate(parts, start=1):
+            c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
+                      (bid, i, ct, cc, now()))
+        c.execute(
+            "INSERT INTO library_files(path,book_id,mtime,size,encoding,status,error,added_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(path) DO UPDATE SET book_id=excluded.book_id,mtime=excluded.mtime,size=excluded.size,"
+            "encoding=excluded.encoding,status=excluded.status,error=excluded.error,updated_at=excluded.updated_at",
+            (rel, bid, float(p.stat().st_mtime), int(p.stat().st_size), "pdf-text", "ok", "", now(), now()),
+        )
+    _CACHE.clear()
+    return {"ok": True, "book_id": bid, "file": p.name, "title": title,
+            "chapters": len(parts), "updated": bool(old_id), "skipped": False}
+
+
 def _library_delete_book(c, book_id: int):
     c.execute("DELETE FROM chapters WHERE book_id=?", (book_id,))
     c.execute("DELETE FROM comments WHERE book_id=?", (book_id,))
@@ -3046,10 +3113,10 @@ def _library_import_file(path: str, folder: str = "", incremental: bool = True, 
     ext = p.suffix.lower()
     if kind == "comic" and ext not in COMIC_EXTS:
         raise ValueError("漫画目录只支持 PDF 文件")
-    if kind == "book" and ext in COMIC_EXTS:
-        raise ValueError("PDF 是漫画，请放到漫画目录再扫描")
     if ext == ".pdf":
-        return _library_import_pdf(p, rel, folder, incremental, row)
+        if kind == "comic":
+            return _library_import_pdf(p, rel, folder, incremental, row)
+        return _library_import_pdf_text(p, rel, folder, incremental, row)
     raw = p.read_bytes()
     if ext == ".epub":
         title, author, text = _epub_text(raw)
@@ -3104,7 +3171,7 @@ def _library_import_file(path: str, folder: str = "", incremental: bool = True, 
 def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: bool, kind: str = "book"):
     job = LIBRARY_JOBS[job_id]
     kind = _library_kind(kind)
-    exts = COMIC_EXTS if kind == "comic" else BOOK_TEXT_EXTS
+    exts = COMIC_EXTS if kind == "comic" else BOOK_EXTS
     files = []
     try:
         if recursive:

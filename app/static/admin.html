@@ -197,7 +197,7 @@
           </label>
           <button class="btn2" id="scanImport">扫描并自动导入</button>
         </div>
-        <div class="hint">TXT / EPUB 进「书城」，PDF 自动进「漫画」。同名书已存在会自动跳过；书名按文件名识别，分类按书名/文件夹名自动匹配。</div>
+        <div class="hint">TXT / EPUB 进「书城」；PDF 上传默认进「漫画」，文字版 PDF 想进书城请放到书城目录扫描。同名书已存在会自动跳过；书名按文件名识别，分类按书名/文件夹名自动匹配。</div>
         <div class="ok" id="importMsg"></div>
         <div id="importResult"></div>
       </div>
@@ -451,8 +451,8 @@
 
     <div id="tab-library" class="tabpane" style="display:none">
       <div class="panel">
-        <h3>书城目录（TXT / EPUB）</h3>
-        <div class="hint" style="margin:0 0 10px">只把 TXT / EPUB 放进这个目录，扫描后进手机端「书城」。可以用「应用设置 → 可访问文件」授权任意 NAS 文件夹。</div>
+        <h3>书城目录（TXT / EPUB / 文字版 PDF）</h3>
+        <div class="hint" style="margin:0 0 10px">TXT / EPUB / <b>带文字层的 PDF</b> 都可以放这里，扫描后进手机端「书城」。扫描版/图片版 PDF 没有文字层，会提示失败，请改放漫画目录。</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <input id="libBookDir" list="dirList" placeholder="/data/library" style="flex:1;min-width:260px">
         </div>
@@ -462,8 +462,8 @@
         </div>
       </div>
       <div class="panel">
-        <h3>漫画目录（PDF）</h3>
-        <div class="hint" style="margin:0 0 10px">只把 PDF 放进这个目录，扫描后进手机端「漫画」。书城目录和漫画目录分开，互不混入。</div>
+        <h3>漫画目录（图片 / 扫描版 PDF）</h3>
+        <div class="hint" style="margin:0 0 10px">漫画、扫描版 PDF 放这里，扫描后进手机端「漫画」，按图片页阅读。书城目录和漫画目录分开，互不混入。</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <input id="libComicDir" list="dirList" placeholder="/data/comic_library" style="flex:1;min-width:260px">
         </div>
