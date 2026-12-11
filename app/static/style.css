@@ -1010,5 +1010,5 @@ body.night .rank-dots i.on{background:#ff7a4d}
 .reader2.imm{padding:4px 16px 4px}
 .reader2.imm .rd-status{margin-top:2px;margin-bottom:2px}
 /* 1.9.1 重写阅读页安全区：正文贴顶；有工具栏时只预留工具栏，沉浸模式底部只给状态条留一点位置 */
-.reader2:not(.imm){padding-top:calc(56px + env(safe-area-inset-top))!important;padding-bottom:calc(116px + env(safe-area-inset-bottom))!important}
+.reader2:not(.imm){padding-top:calc(80px + env(safe-area-inset-top))!important;padding-bottom:calc(116px + env(safe-area-inset-bottom))!important}
 .reader2.imm{padding-top:4px!important;padding-bottom:calc(26px + env(safe-area-inset-bottom))!important}
