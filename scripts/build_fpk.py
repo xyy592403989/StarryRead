@@ -39,6 +39,8 @@ def sync_sources():
     ui_src = ROOT / "packaging" / "ui"
     if ui_src.is_dir():
         shutil.copytree(ui_src, target / "ui")
+    for p in target.rglob("__pycache__"):
+        shutil.rmtree(p, ignore_errors=True)
     for line in (FPK / "manifest").read_text(encoding="utf-8").splitlines():
         if line.startswith("changelog="):
             (target / "notes.txt").write_text(line.split("=", 1)[1].strip(), encoding="utf-8")

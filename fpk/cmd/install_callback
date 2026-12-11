@@ -1,6 +1,11 @@
 #!/bin/bash
 # 安装/升级后：解包内置纯 Python 依赖，不依赖外网与 pip；日志写入 TRIM_PKGVAR 供排查
 LOG="${TRIM_PKGVAR}/install.log"
+# 把安装向导填写的端口持久化，后续启动优先用它
+if [ -f "${TRIM_PKGETC}/settings.conf" ]; then . "${TRIM_PKGETC}/settings.conf"; fi
+PORT="${wizard_port:-${PORT:-${TRIM_SERVICE_PORT:-8090}}}"
+mkdir -p "${TRIM_PKGETC}"
+printf 'PORT=%s\n' "$PORT" > "${TRIM_PKGETC}/settings.conf"
 VENDOR="${TRIM_PKGVAR}/vendor"
 LIB="${TRIM_PKGVAR}/lib"
 if [ -d /var/apps/python312/target/bin ]; then export PATH="/var/apps/python312/target/bin:$PATH"; fi

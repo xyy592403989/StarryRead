@@ -1,6 +1,11 @@
 #!/bin/bash
 # 配置变更后重启服务（cmd 目录不在 target 内，用脚本自身路径定位 main）
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# 设置页修改端口后先落盘，再由 main 按新端口重启
+if [ -f "${TRIM_PKGETC}/settings.conf" ]; then . "${TRIM_PKGETC}/settings.conf"; fi
+PORT="${wizard_port:-${PORT:-${TRIM_SERVICE_PORT:-8090}}}"
+mkdir -p "${TRIM_PKGETC}"
+printf 'PORT=%s\n' "$PORT" > "${TRIM_PKGETC}/settings.conf"
 "${HERE}/main" stop
 "${HERE}/main" start
 exit 0
