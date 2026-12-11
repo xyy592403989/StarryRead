@@ -7,7 +7,7 @@
 | 形态 | 产物 | 怎么用 |
 |---|---|---|
 | Docker | `Dockerfile` + `docker-compose.yml` | 飞牛 Docker 项目 / 命令行 `docker compose up -d` |
-| 飞牛应用 | `dist/novelsite-1.21.0.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
+| 飞牛应用 | `dist/novelsite-1.21.1.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
 | 安卓 | `android/` 工程 → APK | GitHub Actions 自动出包，或 Android Studio 打开直接编译 |
 
 ## 一、功能

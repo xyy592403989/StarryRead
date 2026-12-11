@@ -16,8 +16,8 @@ android {
         applicationId = "top.dtswyzy.novelbox"
         minSdk = 21
         targetSdk = 34
-        versionCode = 130
-        versionName = "1.21.0"
+        versionCode = 131
+        versionName = "1.21.1"
         // 首次安装不再内置服务器地址，由用户在连接页填写
         val publicUrl = (project.findProperty("PUBLIC_URL") as String?) ?: ""
         buildConfigField("String", "PUBLIC_URL", "\"$publicUrl\"")
@@ -69,7 +69,7 @@ dependencies {
 // 把前端打包进 APK，断网时用内置离线页读书
 val copyWebAssets = tasks.register<Copy>("copyWebAssets") {
     from("../../app/static") {
-        include("core.js", "tts.js", "app.js", "style.css", "offline.html", "s2t.json")
+        include("core.js", "tts.js", "app.js", "source-reader.js", "style.css", "offline.html", "s2t.json")
     }
     into("src/main/assets/web")
 }
