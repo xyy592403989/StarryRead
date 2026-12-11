@@ -819,7 +819,6 @@ function openSettings(kind) {
     openSheet('设置',
       '<div class="set-list">'
       + '<button class="set-row" onclick="openSettings(\'look\')"><span>外观</span><i class="val">' + esc(themeName(getTheme())) + ' ›</i></button>'
-      + '<button class="set-row" onclick="openSettings(\'voice\')"><span>语音配置</span><i class="val">' + esc(engineLabel(ttsCfg().engine)) + ' ›</i></button>'
       + '<button class="set-row" onclick="openSettings(\'taste\')"><span>不感兴趣管理</span><i class="val">' + (getDislike().length ? getDislike().length + ' 本 ›' : '›') + '</i></button>'
       + '<button class="set-row" onclick="openSettings(\'about\')"><span>关于应用</span><i class="val">›</i></button>'
       + (isAndroid() ? '<button class="set-row" onclick="openSettings(\'server\')"><span>服务器地址</span><i class="val">' + esc(srvHost()) + ' ›</i></button>' : '')
@@ -853,7 +852,6 @@ function openSettings(kind) {
       + '<button class="set-row" id="fsHant" style="margin-top:12px"><span>繁体阅读</span><i class="val">' + (hantOn() ? '已开启' : '关闭') + '</i></button>'
       + '<button class="set-row" id="fsDual"><span>双音色（旁白/对话分开）</span><i class="val">' + (localStorage.getItem('novel:ttsDialogVoice') ? '已开启' : '关闭') + '</i></button>'
       + '<button class="set-row" id="fsNightAuto" style="margin-top:12px"><span>定时夜间（22:00–7:00）</span><i class="val">' + (localStorage.getItem('novel:nightAuto') === '1' ? '已开启' : '关闭') + '</i></button>'
-      + '<button class="set-row" id="fsVoice"><span>听书音色</span><i class="val">' + esc(voiceLabel()) + ' ›</i></button>'
       + '<div class="set-note">字号、行距、段距改完立刻重排；阅读页点正文中间可调出设置。长按段落给这一段写评论，下拉加书签。</div>');
     m.querySelectorAll('.set-row').forEach(b => {
       b.onclick = () => { setTheme(b.getAttribute('data-t')); toast('已切换为' + themeName(b.getAttribute('data-t'))); closeSheet(); };
@@ -867,8 +865,6 @@ function openSettings(kind) {
       applyTheme();
       toast(on ? '22:00–7:00 自动夜间' : '已关闭定时夜间');
     };
-    const vs = document.getElementById('fsVoice');
-    if (vs) vs.onclick = () => { closeSheet(); openVoiceSheet(); };
     m.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => {
       setFontFam(b.getAttribute('data-fam'));
       m.querySelectorAll('[data-fam]').forEach(x => x.classList.toggle('on', x === b));
@@ -926,11 +922,6 @@ function openSettings(kind) {
     return;
   }
 
-  if (kind === 'voice') {
-    openVoiceSettings();
-    return;
-  }
-
   if (kind === 'about') {
     const m = openSheet('关于应用',
       '<div class="about-box"><div class="about-logo">番</div>'
@@ -976,76 +967,6 @@ function openSettings(kind) {
     };
     return;
   }
-}
-
-async function openVoiceSettings() {
-  renderSleepRow();
-  const loopBtn = document.getElementById('rdLoop');
-  if (loopBtn) loopBtn.onclick = () => {
-    const on = localStorage.getItem('novel:ttsLoop') !== '1';
-    localStorage.setItem('novel:ttsLoop', on ? '1' : '0');
-    loopBtn.textContent = on ? '单章循环：开' : '单章循环：关';
-    loopBtn.classList.toggle('on', on);
-  };
-  const opt = await ttsOptions();
-  const cfg = ttsCfg();
-  const eng = cfg.engine === 'edge' ? 'edge' : 'local';
-  const m = openSheet('语音配置',
-    '<div class="set-hd-sub">语音引擎</div>'
-    + '<div class="set-chips" id="vcEng">'
-    + '<button class="set-chip' + (eng === 'local' ? ' on' : '') + '" data-e="local">本地离线引擎</button>'
-    + '<button class="set-chip' + (eng === 'edge' ? ' on' : '') + '" data-e="edge">Edge 在线语音</button>'
-    + '</div><div id="vcBody"></div>'
-    + '<div class="set-note">手机上「听书」会用这里选的引擎合成；本地引擎更快、不依赖外网，Edge 在线音色更自然。</div>');
-
-  const body = () => {
-    const cur = ttsCfg();
-    const e = cur.engine === 'edge' ? 'edge' : 'local';
-    if (e === 'local') {
-      const models = (opt.local && opt.local.models) || [];
-      const row = models.length
-        ? models.map(n => '<button class="set-row" data-model="' + esc(n) + '"><span>' + esc(ttsModelLabel(n)) + '</span><i class="val">' + (n === cur.model ? '<b class="tick">✓</b>' : '') + '</i></button>').join('')
-        : '<div class="set-note">还没有本地模型库。到后台「语音听书」上传 piper 模型包，或在服务器上自建语音服务后填写地址。</div>';
-      return '<div class="set-hd-sub">本地模型库' + (models.length ? '<i class="val">共 ' + models.length + ' 个</i>' : '') + '</div>'
-        + '<div class="set-list">' + (models.length ? '<button class="set-row" data-model=""><span>自动选择</span><i class="val">' + (cur.model ? '' : '<b class="tick">✓</b>') + '</i></button>' + row : '') + '</div>'
-        + (opt.local && opt.local.installed ? '' : '<div class="set-note">本地引擎未安装，选择后会自动回落到在线语音。</div>')
-        + '<div id="vcSpk"></div>';
-    }
-    const vs = (opt.edge && opt.edge.voices) || [];
-    return '<div class="set-hd-sub">在线音色' + (opt.edge && opt.edge.available ? '' : '<i class="val">服务器未装 edge-tts</i>') + '</div>'
-      + '<div class="set-list">' + vs.map(v => '<button class="set-row" data-voice="' + esc(v.id) + '"><span>' + esc(v.name) + '</span><i class="val">' + (v.id === (cur.voice || (vs[0] && vs[0].id)) ? '<b class="tick">✓</b>' : '') + '</i></button>').join('') + '</div>'
-      + (opt.edge && opt.edge.available ? '' : '<div class="set-note">服务器未安装 edge-tts 依赖时会自动改用在线合成（百度音质）。</div>');
-  };
-
-  const render = () => {
-    const b = document.getElementById('vcBody');
-    b.innerHTML = body();
-    b.querySelectorAll('[data-model]').forEach(x => {
-      x.onclick = () => {
-        setStore('novel:ttsModel', x.getAttribute('data-model'));
-        setStore('novel:ttsEngine', 'local');
-        document.querySelectorAll('#vcEng .set-chip').forEach(c => c.classList.toggle('on', c.getAttribute('data-e') === 'local'));
-        render(); toast('已选择本地模型');
-      };
-    });
-    b.querySelectorAll('[data-voice]').forEach(x => {
-      x.onclick = () => {
-        setStore('novel:ttsEdgeVoice', x.getAttribute('data-voice'));
-        setStore('novel:ttsEngine', 'edge');
-        document.querySelectorAll('#vcEng .set-chip').forEach(c => c.classList.toggle('on', c.getAttribute('data-e') === 'edge'));
-        render(); toast('已选择音色');
-      };
-    });
-    if (ttsCfg().engine !== 'edge') mountTtsSpeakerBox(document.getElementById('vcSpk'), ttsCfg().model);
-  };
-  render();
-  m.querySelectorAll('#vcEng .set-chip').forEach(c => {
-    c.onclick = () => {
-      setStore('novel:ttsEngine', c.getAttribute('data-e'));
-      m.querySelectorAll('#vcEng .set-chip').forEach(x => x.classList.toggle('on', x === c));
-      render();
-    };
-  });
 }
 
 // ---------- 我的 ----------
@@ -1279,7 +1200,6 @@ async function renderMine() {
       ${uTok() && isAuthor() ? '<button class="set-row" onclick="go(\'#/mybooks\')"><span>我的书库</span><i class="val">上传 / 管理我的书 ›</i></button>' : ''}
       <button class="set-row" onclick="openSettings('look')"><span>外观</span><i class="val">${esc(themeName(getTheme()))} ›</i></button>
       <button class="set-row" onclick="showReaderTips()"><span>阅读手势说明</span><i class="val">›</i></button>
-      <button class="set-row" onclick="openSettings('voice')"><span>语音配置</span><i class="val">${esc(engineLabel(ttsCfg().engine))} ›</i></button>
       <button class="set-row" onclick="openSettings('taste')"><span>不感兴趣管理</span><i class="val">${getDislike().length ? getDislike().length + ' 本 ›' : '›'}</i></button>
       <button class="set-row" onclick="openSettings('about')"><span>关于应用</span><i class="val">›</i></button>
     </div>
@@ -1471,16 +1391,21 @@ async function openVoiceSheet() {
     sheet = document.createElement('div');
     sheet.id = 'rdSheet';
     sheet.className = 'rd-sheet';
-    sheet.innerHTML = '<div class="h">选择音色</div><div id="rdVoiceList" class="vlist"></div>'
+    sheet.innerHTML = '<div class="h">语音设置</div><div id="rdVoiceList" class="vlist"></div>'
       + '<div class="h" style="margin-top:6px">播放语速 <span id="rdRateVal" style="color:#ff5a24"></span></div>'
       + '<div id="rdRates" class="rates"></div>'
       + '<div class="h" style="margin-top:10px">听书定时</div>'
       + '<div id="rdSleep" class="rates"></div>'
       + '<div class="h" style="margin-top:10px">单章循环</div>'
       + '<div class="rates"><button class="r' + (localStorage.getItem('novel:ttsLoop') === '1' ? ' on' : '') + '" id="rdLoop">' + (localStorage.getItem('novel:ttsLoop') === '1' ? '单章循环：开' : '单章循环：关') + '</button></div>'
+      + '<button class="c" id="rdVoiceTest">试听当前音色</button>'
       + '<button class="c" id="rdSheetClose">关闭</button>';
     document.body.appendChild(sheet);
     document.getElementById('rdSheetClose').onclick = () => { sheet.classList.remove('on'); };
+    document.getElementById('rdVoiceTest').onclick = () => {
+      try { new Audio(ttsUrl('这是当前音色的试听。')).play().catch(() => toast('试听失败，请稍后再试')); }
+      catch (e) { toast('试听失败'); }
+    };
   }
 
   const opt = await ttsOptions();
@@ -1498,71 +1423,30 @@ async function openVoiceSheet() {
     { id: 'zh-CN-XiaobeiNeural', name: '晓北 · 女声（东北）' },
     { id: 'zh-CN-XiaoniNeural', name: '晓妮 · 女声（陕西）' }
   ];
-  const models = (opt.local && opt.local.models) || [];
   const curEdge = cfg.voice || (edgeVoices[0] && edgeVoices[0].id) || '';
   const rows = [];
 
   if (edgeVoices.length) {
     rows.push('<div class="vh">在线音色 · Edge<small>' + (opt.edge.available ? '音质自然，需联网' : '服务器未装 edge-tts，将自动回落到在线合成') + '</small></div>');
     edgeVoices.forEach(v => {
-      const on = cfg.engine === 'edge' && v.id === curEdge;
+      const on = v.id === curEdge;
       rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="edge" data-v="' + esc(v.id) + '"><b>' + esc(v.name) + '</b><span>在线合成</span></button>');
     });
   }
-  if (models.length) {
-    rows.push('<div class="vh">本地离线模型<small>不占网络，读得更快</small></div>');
-    models.forEach(n => {
-      const on = cfg.engine === 'local' && cfg.model === n;
-      rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="local" data-v="' + esc(n) + '"><b>' + esc(ttsModelLabel(n)) + '</b><span>本地模型</span></button>');
-    });
-  }
-  const sys = ttsMode() === 'android' ? voiceList() : [];
-  if (sys.length) {
-    rows.push('<div class="vh">系统音色<small>手机自带的离线语音</small></div>');
-    sys.forEach(v => {
-      const on = cfg.engine === 'auto' && v.n === tts.voice;
-      rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="android" data-v="' + esc(v.n) + '"><b>' + esc(v.n) + '</b><span>' + esc(v.l || '') + '</span></button>');
-    });
-    const dv = localStorage.getItem('novel:ttsDialogVoice') || '';
-    rows.push('<div class="vh">对话音色（双音色）<small>旁白用上面的音色，引号里的对话自动换这个音色</small></div>');
-    rows.push('<button class="vrow' + (!dv ? ' sel' : '') + '" data-kind="dual" data-v=""><b>关闭双音色</b><span>只用单一音色</span></button>');
-    sys.slice(0, 12).forEach(v => {
-      rows.push('<button class="vrow' + (dv === v.n ? ' sel' : '') + '" data-kind="dual" data-v="' + esc(v.n) + '"><b>' + esc(v.n) + '</b><span>对话用 · ' + esc(v.l || '') + '</span></button>');
-    });
-  }
-  if (cfg.engine === 'local' && models.length) rows.push('<div id="rdSpk"></div>');
   const list = document.getElementById('rdVoiceList');
-  list.innerHTML = rows.length ? rows.join('') : '<div class="empty">没找到可用音色，请先用手机系统安装中文语音包</div>';
-  mountTtsSpeakerBox(document.getElementById('rdSpk'), cfg.model);
+  list.innerHTML = rows.length ? rows.join('') + '<div class="set-note" style="padding:10px 2px 0">只使用在线语音；音色、语速、听书定时都在这里设置。</div>'
+    : '<div class="empty">在线音色暂时不可用，请检查网络或服务器</div>';
   list.querySelectorAll('.vrow').forEach(b => {
     b.onclick = () => {
-      const kind = b.getAttribute('data-kind'), val = b.getAttribute('data-v');
-      if (kind === 'edge') {
-        setStore('novel:ttsEdgeVoice', val);
-        setStore('novel:ttsEngine', 'edge');
-      } else if (kind === 'local') {
-        setStore('novel:ttsModel', val);
-        setStore('novel:ttsEngine', 'local');
-        mountTtsSpeakerBox(document.getElementById('rdSpk'), val);
-      } else if (kind === 'dual') {
-        if (val) { setStore('novel:ttsDialogVoice', val); toast('双音色已开启：对话换音色'); }
-        else { localStorage.removeItem('novel:ttsDialogVoice'); toast('已关闭双音色'); }
-        tts.__curV = '';
-      } else {
-        tts.voice = val;
-        tts.__curV = '';
-        setStore('novel:ttsEngine', 'auto');
-        if (window.AndroidTTS && window.AndroidTTS.setVoice) {
-          try { window.AndroidTTS.setVoice(val); } catch (e) { }
-        }
-      }
+      const val = b.getAttribute('data-v');
+      setStore('novel:ttsEdgeVoice', val);
+      setStore('novel:ttsEngine', 'edge');
       list.querySelectorAll('.vrow').forEach(x => x.classList.remove('sel'));
       b.classList.add('sel');
-      if (kind !== 'local') { const sp = document.getElementById('rdSpk'); if (sp) sp.innerHTML = ''; }
-      toast('已切换音色');
+      toast('已切换在线音色');
       if (tts.playing) {
-        tts.mode = ttsMode();
-        if (tts.mode === 'server' && ttsAudio) { try { ttsAudio.pause(); } catch (e) { } }
+        tts.mode = 'server';
+        if (ttsAudio) { try { ttsAudio.pause(); } catch (e) { } }
         speakCurrent();
       }
     };
@@ -2198,6 +2082,7 @@ async function renderRead(cid) {
           <button id="rdTocBtn"><i>☰</i><span>目录</span></button>
           <button onclick="toggleNight()"><i>☾</i><span>夜间</span></button>
           <button onclick="openSettings('look')"><i>⚙</i><span>设置</span></button>
+          <button id="rdVoiceBtn"><i>🎙</i><span>语音</span></button>
           <button id="rdTtsBtn"><i>▶</i><span>听书</span></button>
         </div>
       </div>
@@ -2238,6 +2123,8 @@ async function renderRead(cid) {
   if (fsDown) fsDown.onclick = () => setFont(getFont() - 1);
   const rdToc = document.getElementById('rdTocBtn');
   if (rdToc) rdToc.onclick = () => openTocSheet(ch.book_id, ch.id);
+  const rdVoice = document.getElementById('rdVoiceBtn');
+  if (rdVoice) rdVoice.onclick = () => openVoiceSheet();
   // 回到本章上次读到的位置（本地优先，登录时用服务端段落兜底）
   try {
     const pg = JSON.parse(localStorage.getItem('novel:pg:' + ch.id) || 'null');

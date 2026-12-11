@@ -73,7 +73,7 @@ $('loginBtn').onclick = async () => {
 };
 
 // ---------- tab ----------
-const TAB_TITLES = { books: '书籍', review: '审核', chapters: '章节', rec: '智能推荐', cats: '分类', tts: '语音听书', collections: '书单',
+const TAB_TITLES = { books: '书籍', review: '审核', chapters: '章节', rec: '智能推荐', cats: '分类', collections: '书单',
   comments: '评论', users: '用户', stats: '数据', tools: '工具', library: '书库', about: '关于' };
 document.querySelectorAll('.tabs button').forEach(btn => {
   btn.onclick = () => {
@@ -697,57 +697,6 @@ $('saveRec').onclick = async () => {
   } catch (e) { $('recMsg').textContent = '保存失败：' + e.message; }
 };
 
-async function loadTts() {
-  try {
-    const st = await api('/api/admin/tts/engine');
-    $('ttsDir').value = st.dir || '';
-    $('ttsEngineState').textContent = st.installed
-      ? '本地离线引擎：已启用（' + (st.runner || '') + (st.models ? '，' + st.models + ' 个模型' : '') + '，当前 ' + (st.model || '无') + '，'
-        + Math.round(st.size / 1024 / 1024) + 'MB）'
-      : '本地离线引擎：未安装（当前自动用站内在线合成）';
-    $('ttsEngineDir').textContent = st.external
-      ? '当前模型目录：' + (st.dir || '') + (st.models ? '（已识别 ' + st.models + ' 个模型）' : '（目录里还没识别到模型）')
-      : '当前使用应用内置目录；建议改用 NAS 授权目录。';
-  } catch (e) { $('ttsEngineState').textContent = '当前：无法读取引擎状态'; }
-}
-
-$('saveTtsDir').onclick = async () => {
-  const path = $('ttsDir').value.trim();
-  $('ttsDirMsg').textContent = path ? '读取目录中…' : '已恢复使用内置目录';
-  try {
-    const st = await api('/api/admin/tts/dir', json('POST', { path }));
-    $('ttsDirMsg').textContent = st.installed
-      ? '目录可用：识别到 ' + (st.models || 0) + ' 个模型'
-      : '目录已保存，但没有识别到可用模型（需 .onnx + tokens.txt + lexicon.txt）';
-    await loadTts();
-  } catch (e) { $('ttsDirMsg').textContent = '设置失败：' + e.message; }
-};
-
-$('uploadTts').onclick = async () => {
-  const f = $('ttsZip').files[0];
-  if (!f) { $('ttsZipMsg').textContent = '请先选 ZIP 模型包'; return; }
-  $('ttsZipMsg').textContent = '上传中…' + Math.round(f.size / 1024 / 1024) + 'MB';
-  try {
-    const fd = new FormData();
-    fd.append('file', f);
-    const r = await fetch('/api/admin/tts/engine', {
-      method: 'POST', headers: token ? { 'X-Admin-Token': token } : {}, body: fd,
-    });
-    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).detail) || ('HTTP ' + r.status));
-    $('ttsZipMsg').textContent = '模型包已安装并启用，点「试听一句」验证';
-    await loadTts();
-  } catch (e) { $('ttsZipMsg').textContent = '上传失败：' + e.message; }
-};
-
-$('delTts').onclick = async () => {
-  if (!confirm('删除服务器上的本地模型包？')) return;
-  try {
-    await api('/api/admin/tts/engine', { method: 'DELETE' });
-    $('ttsZipMsg').textContent = '已删除本地模型包';
-    await loadTts();
-  } catch (e) { $('ttsZipMsg').textContent = '删除失败：' + e.message; }
-};
-
 // ---------- 书单 ----------
 async function loadCollections() {
   try {
@@ -990,7 +939,7 @@ async function boot() {
   const wrapMain = $('main'); if (wrapMain) wrapMain.style.display = 'block';
   // 站长拥有全部权限：书籍/章节/审核/工具都保留；编辑账号只隐藏站长级入口
   document.querySelectorAll('.tabs button').forEach(b => {
-    if (role !== 'owner' && (b.dataset.tab === 'review' || b.dataset.tab === 'tools' || b.dataset.tab === 'tts')) b.style.display = 'none';
+    if (role !== 'owner' && (b.dataset.tab === 'review' || b.dataset.tab === 'tools')) b.style.display = 'none';
   });
   // 书库对编辑也开放，因为上传书籍入口在这里；目录配置/扫描/统计仍只给站长
   document.querySelectorAll('#tab-library .owner-only').forEach(el => { el.style.display = role === 'owner' ? '' : 'none'; });
@@ -1001,7 +950,7 @@ async function boot() {
   $('loginPanel').style.display = 'none';
   $('main').style.display = 'block';
   try {
-    await Promise.all([loadCats(), loadBooks(), loadRec(), loadTts(), loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections()]);
+    await Promise.all([loadCats(), loadBooks(), loadRec(),  loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections()]);
     loadCoverLib();
     loadTagOps();
     await loadDirs();

@@ -209,11 +209,13 @@ function serverRate() {
   return Math.min(3, Math.max(0.5, clampRate(tts.rate) / (spd / 5)));
 }
 function ttsCfg() {
+  let e = localStorage.getItem('novel:ttsEngine') || '';
+  if (!e || e === 'auto' || e === 'local') e = 'edge';
   return {
-    engine: localStorage.getItem('novel:ttsEngine') || 'auto',
+    engine: e,
     voice: localStorage.getItem('novel:ttsEdgeVoice') || '',
-    model: localStorage.getItem('novel:ttsModel') || '',
-    sid: Math.max(0, Number(localStorage.getItem('novel:ttsSid') || 0) || 0),
+    model: '',
+    sid: 0,
   };
 }
 function ttsUrl(text) {
@@ -221,8 +223,6 @@ function ttsUrl(text) {
   let u = '/api/tts?spd=' + ttsSpd() + '&t=' + encodeURIComponent(String(text).slice(0, 200));
   if (c.engine && c.engine !== 'auto') u += '&engine=' + encodeURIComponent(c.engine);
   if (c.engine === 'edge' && c.voice) u += '&voice=' + encodeURIComponent(c.voice);
-  if (c.engine === 'local' && c.model) u += '&model=' + encodeURIComponent(c.model);
-  if (c.engine === 'local') u += '&sid=' + encodeURIComponent(String(c.sid || 0));
   return u;
 }
 const TTS_CACHE_NAME = 'novel-tts-v1';

@@ -7,7 +7,7 @@
 | 形态 | 产物 | 怎么用 |
 |---|---|---|
 | Docker | `Dockerfile` + `docker-compose.yml` | 飞牛 Docker 项目 / 命令行 `docker compose up -d` |
-| 飞牛应用 | `dist/novelsite-2.0.7.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
+| 飞牛应用 | `dist/novelsite-2.0.8.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
 | 安卓 | `android/` 工程 → APK | GitHub Actions 自动出包，或 Android Studio 打开直接编译 |
 
 ## 一、功能
@@ -17,8 +17,8 @@
 - 后台 `/admin`：站长可上传/新建/编辑/删除书籍、章节单章添加、整本粘贴按「第X章」自动切分导入、分类管理、封面上传、站点名称与公告；用户列表可查看注册 IP、公开/停用、重置密码、删除用户（连同其书籍和互动数据）
 - 本地书库：后台「书库」可扫描书城目录（TXT/EPUB/文字版PDF），文字版 PDF 提取文字后按小说分章进书城；删除书籍只删索引、不动原文件
 - 书籍导入已整体放在「书库」：从电脑上传时选书城，NAS 扫描用「扫描书城」，不用再切到「书籍」或「工具」
-- 听书：系统 TTS 连续入队，不再每句 stop 重启；在线合成预取下一句音频并直接播放，句间/段间不再空 1~2 秒
-- 本地语音：优先用 NAS 目录：飞牛应用中心把语音包文件夹授权给本应用，后台填绝对路径即可直接识别，不用再上传；也保留 ZIP 上传（sherpa-onnx VITS：.onnx + tokens.txt + lexicon.txt），多个模型累加，模型常驻内存；多说话人模型可在手机端选音色编号（0～N-1）
+- 听书：只走在线 Edge 语音，逐句预取下一句音频并直接播放，句间/段间不再空 1~2 秒；音色、语速、定时、试听都在阅读页「语音」里直接设置
+- 语音：不再使用后台本地离线模型，后台「语音听书」模块已取消；手机端只走在线语音
 - 分类入口：底部「分类」可按玄幻、都市、仙侠、科幻、悬疑、言情、历史、游戏等类型找书；漫画入口已从手机端移除
 - 阅读设置：字号、行距、段距、字体在手机本地保存，并在 APK 原生 SharedPreferences 留一份备份，重启后恢复
 - 数据：SQLite + 上传图片都在 `/data`（Docker 是命名卷 `novelsite-data`，FPK 同样挂在容器 `/data`）
@@ -39,12 +39,12 @@ docker compose up -d --build
 ## 三、飞牛 FPK 安装
 
 ```bash
-python scripts/build_fpk.py     # 生成 dist/novelsite-2.0.7.fpk
+python scripts/build_fpk.py     # 生成 dist/novelsite-2.0.8.fpk
 ```
 
 本机没有官方 `fnpack` 时，脚本按 FPK 目录规范打 tar.gz 并命名 `.fpk`，用于结构自检；正式安装包建议在 Linux 上装 fnpack 后重新打包。
 
-安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-2.0.7.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。FPK 会带上同版本 APK，手机端“检查更新”直接从 NAS 下载，不再跳 GitHub。
+安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-2.0.8.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。FPK 会带上同版本 APK，手机端“检查更新”直接从 NAS 下载，不再跳 GitHub。
 
 FPK 使用飞牛原生 Python 运行，安装 `python312` 依赖，不依赖 Docker。
 

@@ -1137,7 +1137,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.7"
+APP_VERSION = "2.0.8"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1804,8 +1804,7 @@ def tts_options():
     return {
         "edge": {"available": edge_available(),
                  "voices": [{"id": i, "name": n} for i, n in EDGE_VOICES]},
-        "local": {"installed": st["installed"], "runner": st["runner"],
-                  "models": engine_models(), "size": st["size"]},
+        "local": {"installed": False, "runner": "", "models": [], "size": 0},
         "current": {"engine": cfg.get("tts_engine") or "auto",
                     "voice": cfg.get("tts_edge_voice") or EDGE_VOICES[0][0]},
     }
@@ -1823,7 +1822,7 @@ def _tts_response(data, ext, key):
 
 @app.get("/api/tts")
 def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice: str = "", model: str = "", sid: int = 0):
-    """朗读音频。engine=local（本地离线模型）| edge（Edge 在线语音）| baidu；auto 走本地优先。"""
+    """朗读音频。只走在线：edge（Edge 在线语音）| baidu。"""
     if not rate_allow("tts:" + (client_ip(request) or "?"), 30):
         raise HTTPException(429, "语音合成太频繁，请稍后再试")
     text = (t or "").strip()[:200]
@@ -1832,21 +1831,16 @@ def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice
     spd = max(1, min(15, int(spd)))
     cfg = settings_dict()
     want = (engine or cfg.get("tts_engine") or "auto").strip().lower()
-    if want in ("", "auto"):
-        cands = ["local", "edge", "baidu"]
-    elif want == "baidu":
+    if want == "baidu":
         cands = ["baidu"]
     else:
-        cands = [want, "baidu"]
+        cands = ["edge", "baidu"]
     local_model = model or ""
     edge_voice = voice or (cfg.get("tts_edge_voice") or "")
 
     for kind in cands:
         got = None
-        if kind == "local":
-            if tts_engine_status()["installed"]:
-                got = _engine_tts(text, spd, local_model, sid)
-        elif kind == "edge":
+        if kind == "edge":
             got = _edge_tts(text, spd, edge_voice)
         if got:
             data, ext = got
