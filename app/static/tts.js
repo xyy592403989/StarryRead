@@ -82,6 +82,31 @@ function setPlayUI() {
       } else tx.textContent = '';
     }
   }
+  syncTtsDock();
+}
+
+function syncTtsDock() {
+  const dock = document.getElementById('ttsDock');
+  if (!dock) return;
+  const show = !!(tts.playing && !document.querySelector('.reader2'));
+  dock.style.display = show ? 'flex' : 'none';
+  if (!show) return;
+  const own = tts.own || {};
+  const line = own.lines && own.lines[own.idx];
+  const t = document.getElementById('ttsDockTitle');
+  const sub = document.getElementById('ttsDockSub');
+  if (t) t.textContent = own.title || '正在听书';
+  if (sub) sub.textContent = line && String(line.t || '').trim()
+    ? String(line.t || '').trim().slice(0, 38)
+    : '听书还在继续，点击回到阅读页';
+}
+
+function ttsOpenNow() {
+  if (!tts.playing || !tts.own || !tts.own.cid) return;
+  const line = tts.own.lines && tts.own.lines[tts.own.idx];
+  const pg = line && Number(line.pg) >= 0 ? Number(line.pg) : -1;
+  tts.follow = true;
+  if (typeof goRead === 'function') goRead(tts.own.cid, false, pg);
 }
 
 function stopTts() {
@@ -93,6 +118,7 @@ function stopTts() {
   if (ttsAudio) { try { ttsAudio.pause(); } catch (e) { } }
   ttsPre = null;
   ttsQueue.length = 0;
+  ttsErrKey = ''; ttsErrN = 0;
   rdHighlight(-1);
   setPlayUI();
 }
@@ -203,6 +229,7 @@ function speakCurrent() {
     rdHighlight(-1);
   }
   const text = line.t;
+  try { syncTtsDock(); } catch (e) { }
   if (tts.mode === 'android' && window.AndroidTTS && window.AndroidTTS.speakLine) {
     try {
       const want = wantVoiceFor(text);
@@ -325,10 +352,31 @@ function ttsPrefetchLines(afterIdx, count) {
   ttsPre = null;
 }
 
+let ttsErrKey = '', ttsErrN = 0;
+function ttsServerUrl(text) {
+  const u = ttsUrl(text);
+  try { return new URL(u, location.href).href; } catch (e) { return u; }
+}
+function ttsPreloadNextNative() {
+  try {
+    if (!window.AndroidTTS || !window.AndroidTTS.preloadUrl || !tts.own || !tts.own.lines) return;
+    const next = tts.own.lines[tts.own.idx + 1];
+    if (next && String(next.t || '').trim()) window.AndroidTTS.preloadUrl(ttsServerUrl(next.t));
+  } catch (e) { }
+}
 function serverSpeakLine(text) {
   const t = (text || '').trim();
   if (!t) { window.__ttsLineDone(); return; }
-  // 预取队列里直接拿已经解码的 Audio 对象，避免每句重新拉起/缓冲
+  // APK 内用原生 MediaPlayer 播在线 mp3：息屏不会被 WebView 定时器节流
+  if (window.AndroidTTS && window.AndroidTTS.playUrl) {
+    try {
+      const label = ((tts.own && tts.own.title) ? tts.own.title + '：' : '') + t.slice(0, 48);
+      window.AndroidTTS.playUrl(ttsServerUrl(t), serverRate(), label);
+      ttsPreloadNextNative();
+    } catch (e) { window.__ttsLineError(); }
+    return;
+  }
+  // 旧 APK / 浏览器：预取队列里直接拿已经解码的 Audio 对象，避免每句重新拉起/缓冲
   let a = ttsTakePrefetched(t);
   if (!a) {
     a = new Audio();
@@ -340,10 +388,10 @@ function serverSpeakLine(text) {
   ttsAudio = a;
   try { a.pause(); a.currentTime = 0; } catch (e) { }
   a.onended = () => { if (tts.playing) window.__ttsLineDone(); };
-  a.onerror = () => { if (tts.playing) window.__ttsLineDone(); };
+  a.onerror = () => { if (tts.playing) window.__ttsLineError(); };
   try { a.playbackRate = serverRate(); } catch (e) { }
   const p = a.play();
-  if (p && p.catch) p.catch(() => { if (tts.playing) window.__ttsLineDone(); });
+  if (p && p.catch) p.catch(() => { if (tts.playing) window.__ttsLineError(); });
   // 预取后 4 句：3 个 Audio 常驻，另外用 CacheStorage 预热，弱网也能连续播
   const cur = tts.own ? tts.own.idx : tts.idx;
   ttsPrefetchLines(cur, 4);
@@ -351,11 +399,29 @@ function serverSpeakLine(text) {
 
 window.__ttsLineDone = function () {
   if (!tts.playing) return;
+  ttsErrKey = ''; ttsErrN = 0;
   if (tts.own) tts.own.idx++;
   else tts.idx++;
   speakCurrent();
 };
 window.__ttsDone = window.__ttsLineDone;
+
+// 单句失败先重试 2 次；连续失败才暂停，避免“每句都失败还一路跳完整章”
+window.__ttsLineError = function () {
+  if (!tts.playing) return;
+  const own = tts.own;
+  const line = own && own.lines && own.lines[own.idx];
+  const key = line ? String(line.t || '') : '';
+  if (ttsErrKey === key) ttsErrN++; else { ttsErrKey = key; ttsErrN = 1; }
+  if (ttsErrN > 2) {
+    tts.playing = false;
+    setPlayUI();
+    toast('网络中断，听书已暂停');
+    return;
+  }
+  toast('网络不稳，正在重试…');
+  setTimeout(() => { if (tts.playing && key) serverSpeakLine(key); }, 800);
+};
 
 function ttsWarmup() {
   try { if (window.AndroidTTS && window.AndroidTTS.warmup) window.AndroidTTS.warmup(); } catch (e) { }
@@ -439,3 +505,11 @@ function listenFromHere() {
   speakCurrent();
 }
 
+
+
+try {
+  const dockOpen = document.getElementById('ttsDockOpen');
+  const dockStop = document.getElementById('ttsDockStop');
+  if (dockOpen) dockOpen.onclick = ttsOpenNow;
+  if (dockStop) dockStop.onclick = e => { try { e.stopPropagation(); } catch (x) { } stopTts(); };
+} catch (e) { }

@@ -1367,7 +1367,7 @@ function rdBack() {
   if (rdBackLock) return;
   rdBackLock = true;
   setTimeout(() => { rdBackLock = false; }, 700);
-  try { stopTts(); } catch (e) { }
+  // 听书不随离开阅读页停止：回首页后继续播，底部迷你条可回听书处/停止
   // 阅读页返回直接回书城首页，不再逐章倒退，也不停在详情页
   sessionStorage.removeItem('novel:fromReader');
   try { history.replaceState(null, '', '#/'); route(); }
@@ -2942,6 +2942,7 @@ async function route() {
   document.body.classList.remove('reading');
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.remove('active'));
   view.innerHTML = '';
+  try { setPlayUI(); } catch (e) { }
   if (OFFLINE) {
     try {
       if (parts[0] === 'read' && parts[1]) { setTab('shelf'); await renderRead(parts[1]); }

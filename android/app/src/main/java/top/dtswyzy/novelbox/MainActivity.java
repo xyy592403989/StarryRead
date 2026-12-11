@@ -100,6 +100,14 @@ public class MainActivity extends Activity {
     private static final int TTS_NOTI_ID = 7711;
     private android.media.session.MediaSession mediaSession = null;
 
+    // 在线听书：用原生 MediaPlayer 播服务端 mp3，避免息屏后 WebView 被节流
+    private android.media.MediaPlayer serverPlayer = null;
+    private android.media.MediaPlayer serverNextPlayer = null;
+    private String serverNextUrl = "";
+    private boolean serverNextReady = false;
+    private int serverGen = 0;
+    private boolean serverFgRunning = false;
+
     /** 锁屏 / 通知栏：朗读时挂一个常驻通知 + MediaSession，息屏也能暂停继续 */
     private boolean isLocalAsset(String url) {
         return url != null && url.startsWith("file:///android_asset/");
@@ -237,6 +245,158 @@ public class MainActivity extends Activity {
                         .setState(android.media.session.PlaybackState.STATE_STOPPED, 0, 1f).build());
             }
         } catch (Exception e) { }
+    }
+
+    private void serverForeground(boolean on) {
+        try {
+            Intent i = new Intent(this, TtsForegroundService.class);
+            if (on) {
+                if (!serverFgRunning) {
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+                    else startService(i);
+                    serverFgRunning = true;
+                }
+            } else if (serverFgRunning) {
+                stopService(i);
+                serverFgRunning = false;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopServerPlayer() {
+        serverGen++;
+        if (serverPlayer != null) {
+            try { serverPlayer.setOnPreparedListener(null); } catch (Exception ignored) { }
+            try { serverPlayer.setOnCompletionListener(null); } catch (Exception ignored) { }
+            try { serverPlayer.setOnErrorListener(null); } catch (Exception ignored) { }
+            try { if (serverPlayer.isPlaying()) serverPlayer.stop(); } catch (Exception ignored) { }
+            try { serverPlayer.release(); } catch (Exception ignored) { }
+            serverPlayer = null;
+        }
+    }
+
+    private void releaseServerNext() {
+        serverNextReady = false;
+        serverNextUrl = "";
+        if (serverNextPlayer != null) {
+            try { serverNextPlayer.setOnPreparedListener(null); } catch (Exception ignored) { }
+            try { serverNextPlayer.setOnErrorListener(null); } catch (Exception ignored) { }
+            try { serverNextPlayer.release(); } catch (Exception ignored) { }
+            serverNextPlayer = null;
+        }
+    }
+
+    private void preloadServerUrl(final String url) {
+        if (url == null || url.isEmpty()) return;
+        runOnUiThread(() -> {
+            if (url.equals(serverNextUrl) && serverNextPlayer != null) return;
+            releaseServerNext();
+            try {
+                final android.media.MediaPlayer p = new android.media.MediaPlayer();
+                serverNextPlayer = p;
+                serverNextUrl = url;
+                serverNextReady = false;
+                p.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build());
+                p.setWakeMode(this, android.os.PowerManager.PARTIAL_WAKE_LOCK);
+                p.setOnPreparedListener(mp -> {
+                    if (serverNextPlayer == mp) serverNextReady = true;
+                });
+                p.setOnErrorListener((mp, what, extra) -> {
+                    if (serverNextPlayer == mp) releaseServerNext();
+                    return true;
+                });
+                p.setDataSource(url);
+                p.prepareAsync();
+            } catch (Exception e) {
+                releaseServerNext();
+            }
+        });
+    }
+
+    private void serverStop() {
+        stopServerPlayer();
+        releaseServerNext();
+        keepAwake(false);
+        hideTtsNoti();
+        serverForeground(false);
+    }
+
+    private void applyServerRate(android.media.MediaPlayer p, float rate) {
+        if (Build.VERSION.SDK_INT < 23 || p == null) return;
+        try {
+            p.setPlaybackParams(new android.media.PlaybackParams().setSpeed(
+                    Math.max(0.5f, Math.min(3f, rate))));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void playServerUrl(final String url, final float rate, final String label) {
+        if (url == null || url.isEmpty()) return;
+        runOnUiThread(() -> {
+            try {
+                stopServerPlayer();
+                final int gen = serverGen;
+                keepAwake(true);
+                serverForeground(true);
+                showTtsNoti(label);
+
+                boolean prepped = false, reused = false;
+                android.media.MediaPlayer p;
+                if (serverNextPlayer != null && url.equals(serverNextUrl)) {
+                    p = serverNextPlayer;
+                    prepped = serverNextReady;
+                    reused = true;
+                    serverNextPlayer = null;
+                    serverNextUrl = "";
+                    serverNextReady = false;
+                } else {
+                    p = new android.media.MediaPlayer();
+                    p.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build());
+                    p.setWakeMode(this, android.os.PowerManager.PARTIAL_WAKE_LOCK);
+                }
+                serverPlayer = p;
+                p.setOnPreparedListener(mp -> {
+                    if (gen != serverGen) return;
+                    try {
+                        mp.start();
+                        applyServerRate(mp, rate);
+                    } catch (Exception e) {
+                        if (gen == serverGen) js("window.__ttsLineError&&window.__ttsLineError()");
+                    }
+                });
+                p.setOnCompletionListener(mp -> {
+                    if (gen != serverGen) return;
+                    try { mp.release(); } catch (Exception ignored) { }
+                    if (serverPlayer == mp) serverPlayer = null;
+                    js("window.__ttsLineDone&&window.__ttsLineDone()");
+                });
+                p.setOnErrorListener((mp, what, extra) -> {
+                    if (gen == serverGen) {
+                        try { mp.release(); } catch (Exception ignored) { }
+                        if (serverPlayer == mp) serverPlayer = null;
+                        js("window.__ttsLineError&&window.__ttsLineError()");
+                    }
+                    return true;
+                });
+                if (prepped) {
+                    p.start();
+                    applyServerRate(p, rate);
+                } else if (!reused) {
+                    p.setDataSource(url);
+                    p.prepareAsync();
+                }
+            } catch (Exception e) {
+                stopServerPlayer();
+                js("window.__ttsLineError&&window.__ttsLineError()");
+            }
+        });
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -922,6 +1082,7 @@ public class MainActivity extends Activity {
     }
 
     private void ttsStop() {
+        serverStop();
         keepAwake(false);
         hideTtsNoti();
         ttsSpeaking = false;
@@ -1071,6 +1232,22 @@ public class MainActivity extends Activity {
             ttsStop();
         }
 
+        /** 在线 mp3：交给原生 MediaPlayer，息屏仍由前台服务+WakeLock 保活 */
+        @JavascriptInterface
+        public void playUrl(String url, float rate, String label) {
+            playServerUrl(url, rate, label);
+        }
+
+        @JavascriptInterface
+        public void preloadUrl(String url) {
+            preloadServerUrl(url);
+        }
+
+        @JavascriptInterface
+        public void stopServer() {
+            runOnUiThread(MainActivity.this::serverStop);
+        }
+
         @JavascriptInterface
         public void warmup() {
             ttsWarmup();
@@ -1099,6 +1276,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setRate(float rate) {
             MainActivity.this.setTtsRate(rate);
+            if (serverPlayer != null) applyServerRate(serverPlayer, rate);
         }
 
         /** 客户端已安装的版本号，供「关于应用」显示，方便确认更新到底装上了没 */
