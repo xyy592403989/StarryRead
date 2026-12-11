@@ -1137,7 +1137,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.12"
+APP_VERSION = "2.0.13"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -5061,6 +5061,18 @@ def admin_backups(x_admin_token: str = Header(default="")):
                           "enc" if p.name.endswith(".enc") else ("full" if p.suffix == ".zip" else "legacy")),
                       "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))})
     return {"items": items}
+
+
+@app.delete("/api/admin/backups/{name}")
+def admin_backup_delete(name: str, request: Request, x_admin_token: str = Header(default="")):
+    """删除指定备份文件，只动备份目录，不影响当前站点数据。"""
+    require_admin(x_admin_token, "owner")
+    p = BACKUP_DIR / Path(name).name
+    if not p.is_file() or not p.name.startswith(("backup-", "delta-")):
+        raise HTTPException(404, "备份不存在")
+    p.unlink()
+    audit(request, "删除备份", p.name)
+    return {"ok": True, "name": p.name}
 
 
 @app.get("/api/admin/backups/{name}")

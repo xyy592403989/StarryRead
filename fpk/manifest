@@ -1,5 +1,5 @@
 appname=novelsite
-version=2.0.12
+version=2.0.13
 display_name=星空书城
 desc=自建小说阅读站：手机端书城/分类/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.0.12：安装向导支持自定义访问端口（默认 8090）；彻底清理旧漫画索引、缓存和目录配置。
+changelog=2.0.13：备份列表新增「删除」按钮和接口，可删除指定备份；安装向导自定义端口、旧漫画清理保留。

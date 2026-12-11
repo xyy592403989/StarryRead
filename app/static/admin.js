@@ -1114,7 +1114,8 @@ async function loadBackups() {
         <td>${(x.size / 1024).toFixed(0)}KB</td><td>${esc(x.at)}</td>
         <td><button class="mini" data-bd="${esc(x.name)}">下载</button>
         <button class="mini" data-bl="${esc(x.name)}">外链</button>
-        <button class="mini" data-br="${esc(x.name)}">恢复</button></td></tr>`).join('')}</table>
+        <button class="mini" data-br="${esc(x.name)}">恢复</button>
+        <button class="mini gray" data-bx="${esc(x.name)}">删除</button></td></tr>`).join('')}</table>
       <div class="hint" style="margin-top:8px">下载接口需要后台令牌，直接点浏览器链接会 401；这里的「下载」已带令牌。</div>`
       : '<div class="hint">还没有备份</div>';
     box.querySelectorAll('[data-bl]').forEach(b => b.onclick = async () => {
@@ -1140,6 +1141,12 @@ async function loadBackups() {
       if (!isDelta && !confirm('再确认一次：恢复后当前新增的书/评论会丢失，继续？')) return;
       try { await api('/api/admin/backups/' + encodeURIComponent(name) + '/restore', { method: 'POST' }); alert('已恢复，请刷新页面'); }
       catch (e) { alert('恢复失败：' + e.message); }
+    });
+    box.querySelectorAll('[data-bx]').forEach(b => b.onclick = async () => {
+      const name = b.getAttribute('data-bx');
+      if (!confirm('删除备份「' + name + '」？删除后不能用于恢复，当前站点数据不受影响。')) return;
+      try { await api('/api/admin/backups/' + encodeURIComponent(name), { method: 'DELETE' }); loadBackups(); }
+      catch (e) { alert('删除失败：' + e.message); }
     });
   } catch (e) { box.innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
 }
