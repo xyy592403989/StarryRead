@@ -312,7 +312,8 @@
       <div class="panel">
         <h3>本地离线引擎（模型包）</h3>
         <div class="hint" style="margin-bottom:10px">上传一个 ZIP 模型包，服务器本地直接跑，断网也能听书。<br>
-        包内需有入口：<b>tts.sh</b>（传入 文本、输出wav、语速）、<b>tts.py</b>（--text/--out/--spd），或 <b>piper</b> 二进制 + .onnx 中文模型（推荐）。</div>
+        支持 <b>sherpa-onnx VITS 中文模型包</b>（包内有 <b>model.onnx</b> 或任意 .onnx + tokens.txt + lexicon.txt，带 dict/ 更好），上传后自动识别，不用自己写 tts.py/tts.sh。多个模型包可分别上传、累加，手机端「语音配置」里选模型。<br>
+        也兼容旧入口：<b>tts.sh</b>（文本/输出wav/语速）、<b>tts.py</b>（--text/--out/--spd），或 <b>piper</b> 二进制 + .onnx 中文模型。</div>
         <input type="file" id="ttsZip" accept=".zip">
         <div class="btnline">
           <button class="btn2" id="uploadTts">上传并启用</button>

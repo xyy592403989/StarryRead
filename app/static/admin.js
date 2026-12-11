@@ -707,7 +707,7 @@ async function loadTts() {
   try {
     const st = await api('/api/admin/tts/engine');
     $('ttsEngineState').textContent = st.installed
-      ? '本地离线引擎：已启用（' + (st.runner || '') + '，模型 ' + (st.model || '无') + '，'
+      ? '本地离线引擎：已启用（' + (st.runner || '') + (st.models ? '，' + st.models + ' 个模型' : '') + '，当前 ' + (st.model || '无') + '，'
         + Math.round(st.size / 1024 / 1024) + 'MB）'
       : '本地离线引擎：未安装（当前用在线合成 / 上面填的引擎地址）';
     $('ttsState').textContent = st.installed

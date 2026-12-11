@@ -733,6 +733,7 @@ document.addEventListener('click', e => {
 const isAndroid = () => { try { return !!window.AndroidTTS; } catch (e) { return false; } };
 const engineLabel = k => ({ auto: '自动（本地优先）', local: '本地离线引擎', edge: 'Edge 在线语音', baidu: '在线合成' }[k] || '自动（本地优先）');
 let ttsOptsCache = null;
+function ttsModelLabel(n) { return String(n || '').replace(/^models\//, '').replace(/\.onnx$/i, '').replace(/\//g, ' · '); }
 async function ttsOptions() {
   if (ttsOptsCache) return ttsOptsCache;
   try {
@@ -964,7 +965,7 @@ async function openVoiceSettings() {
     if (e === 'local') {
       const models = (opt.local && opt.local.models) || [];
       const row = models.length
-        ? models.map(n => '<button class="set-row" data-model="' + esc(n) + '"><span>' + esc(n.replace(/\.onnx$/i, '')) + '</span><i class="val">' + (n === cur.model ? '<b class="tick">✓</b>' : '') + '</i></button>').join('')
+        ? models.map(n => '<button class="set-row" data-model="' + esc(n) + '"><span>' + esc(ttsModelLabel(n)) + '</span><i class="val">' + (n === cur.model ? '<b class="tick">✓</b>' : '') + '</i></button>').join('')
         : '<div class="set-note">还没有本地模型库。到后台「语音听书」上传 piper 模型包，或在服务器上自建语音服务后填写地址。</div>';
       return '<div class="set-hd-sub">本地模型库' + (models.length ? '<i class="val">共 ' + models.length + ' 个</i>' : '') + '</div>'
         + '<div class="set-list">' + (models.length ? '<button class="set-row" data-model=""><span>自动选择</span><i class="val">' + (cur.model ? '' : '<b class="tick">✓</b>') + '</i></button>' + row : '') + '</div>'
@@ -1471,7 +1472,7 @@ async function openVoiceSheet() {
     rows.push('<div class="vh">本地离线模型<small>不占网络，读得更快</small></div>');
     models.forEach(n => {
       const on = cfg.engine === 'local' && cfg.model === n;
-      rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="local" data-v="' + esc(n) + '"><b>' + esc(n.replace(/\.onnx$/i, '')) + '</b><span>本地模型</span></button>');
+      rows.push('<button class="vrow' + (on ? ' sel' : '') + '" data-kind="local" data-v="' + esc(n) + '"><b>' + esc(ttsModelLabel(n)) + '</b><span>本地模型</span></button>');
     });
   }
   const sys = ttsMode() === 'android' ? voiceList() : [];

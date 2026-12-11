@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
 import threading
 import urllib.parse
 import urllib.request
@@ -1136,7 +1137,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.0.4"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1374,10 +1375,17 @@ def _edge_tts(text, spd, voice=""):
 
 
 def engine_models():
-    """本地离线引擎里的 piper 模型清单（*.onnx）。"""
+    """本地离线引擎里的模型清单（piper / sherpa VITS 的 *.onnx）。"""
     if not TTS_ENGINE_DIR.exists():
         return []
-    return [p.name for p in sorted(TTS_ENGINE_DIR.rglob("*.onnx")) if p.is_file()]
+    out = []
+    for p in sorted(TTS_ENGINE_DIR.rglob("*.onnx")):
+        if p.is_file():
+            try:
+                out.append(p.relative_to(TTS_ENGINE_DIR).as_posix())
+            except Exception:
+                out.append(p.name)
+    return out
 
 
 def _local_tts(text, spd):
@@ -1453,27 +1461,133 @@ def _engine_model(name=""):
     return None
 
 
+def _vits_packs():
+    """找出上传的 sherpa-onnx VITS 模型包：目录里同时有 .onnx、tokens.txt、lexicon.txt。"""
+    if not TTS_ENGINE_DIR.exists():
+        return []
+    out = []
+    for d in [TTS_ENGINE_DIR] + [p for p in TTS_ENGINE_DIR.rglob("*") if p.is_dir()]:
+        if d.name in ("dict", "__pycache__"):
+            continue
+        onnx = [p for p in d.glob("*.onnx") if p.is_file()]
+        if not onnx:
+            continue
+        if not (d / "tokens.txt").is_file():
+            continue
+        if not (d / "lexicon.txt").is_file():
+            continue
+        # 优先 model.onnx，其次最大的 onnx
+        on = next((p for p in onnx if p.name.lower() == "model.onnx"), None)
+        if on is None:
+            on = max(onnx, key=lambda p: p.stat().st_size)
+        out.append({"dir": d, "onnx": on})
+    return out
+
+
 def tts_engine_status():
     """本地离线引擎的安装情况，后台展示用。"""
     runner = _engine_runner()
+    packs = _vits_packs()
     files = [p for p in TTS_ENGINE_DIR.rglob("*") if p.is_file()] if TTS_ENGINE_DIR.exists() else []
     size = sum(p.stat().st_size for p in files) if files else 0
     model = _engine_model()
-    return {"installed": bool(runner),
-            "runner": (runner[0] if runner else ""),
+    return {"installed": bool(runner) or bool(packs),
+            "runner": "sherpa-onnx" if packs else (runner[0] if runner else ""),
             "files": len(files),
             "size": size,
-            "model": (model.name if model else "")}
+            "models": len(packs),
+            "model": (packs[0]["onnx"].name if packs else (model.name if model else ""))}
+
+
+_VITS_CACHE = {}
+_VITS_LOCK = threading.Lock()
+
+
+def _vits_pick(name=""):
+    packs = _vits_packs()
+    if not packs:
+        return None
+    want = (name or "").strip()
+    if want:
+        for m in packs:
+            d = m["dir"]
+            rel = d.relative_to(TTS_ENGINE_DIR).as_posix()
+            on = m["onnx"]
+            if want in (rel, on.name, on.stem, d.name, str(d)):
+                return m
+        base = Path(want).name
+        for m in packs:
+            if base in (m["onnx"].name, m["onnx"].stem, m["dir"].name):
+                return m
+    return packs[0]
+
+
+def _vits_tts(text, spd, model_name=""):
+    """用 sherpa-onnx 直接跑 VITS 模型包（常驻内存，避免每句重新加载 100MB 模型）。"""
+    m = _vits_pick(model_name)
+    if not m:
+        return None
+    try:
+        import numpy as np
+        import sherpa_onnx
+    except Exception:
+        return None
+    d, on = m["dir"], m["onnx"]
+    key = (str(on), on.stat().st_mtime, str(d / "tokens.txt"), str(d / "lexicon.txt"))
+    with _VITS_LOCK:
+        tts = _VITS_CACHE.get(key)
+        if tts is None:
+            try:
+                cfg = sherpa_onnx.OfflineTtsConfig(
+                    model=sherpa_onnx.OfflineTtsModelConfig(
+                        vits=sherpa_onnx.OfflineTtsVitsModelConfig(
+                            model=str(on),
+                            lexicon=str(d / "lexicon.txt"),
+                            tokens=str(d / "tokens.txt"),
+                            dict_dir=str(d / "dict") if (d / "dict").is_dir() else "",
+                            data_dir=str(d),
+                        ),
+                        num_threads=2,
+                        debug=False,
+                        provider="cpu",
+                    ),
+                    max_num_sentences=1,
+                )
+                tts = sherpa_onnx.OfflineTts(cfg)
+            except Exception:
+                return None
+            # 只常驻最近用的 2 个模型，避免 5 个 100MB 模型占满内存
+            if len(_VITS_CACHE) >= 2:
+                _VITS_CACHE.pop(next(iter(_VITS_CACHE)), None)
+            _VITS_CACHE[key] = tts
+        try:
+            audio = tts.generate(str(text), sid=0, speed=max(0.5, min(2.0, float(spd) / 5.0)))
+        except Exception:
+            return None
+    try:
+        pcm = (np.clip(np.asarray(audio.samples, dtype=np.float32), -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(int(audio.sample_rate))
+            w.writeframes(pcm)
+        return buf.getvalue(), ".wav"
+    except Exception:
+        return None
 
 
 def _engine_tts(text, spd, model_name=""):
     """跑站内本地离线引擎（模型包由后台上传），返回音频字节或 None。"""
+    got = _vits_tts(text, spd, model_name)
+    if got:
+        return got
     runner = _engine_runner()
     if not runner:
         return None
     kind, path = runner
     out = Path(tempfile.mkdtemp(prefix="tts_")) / "out.wav"
-    env = dict(os.environ, TTS_SPD=str(spd), TTS_OUT=str(out))
+    env = dict(os.environ, TTS_SPD=str(spd), TTS_OUT=str(out), TTS_MODEL=str(model_name or ""))
     try:
         if kind == "sh":
             cmd = ["sh", str(path), text, str(out), str(spd)]
@@ -1506,8 +1620,29 @@ def _engine_tts(text, spd, model_name=""):
     return None
 
 
-def _store_engine_zip(data):
-    """解包并替换本地引擎目录，返回安装状态。"""
+def _find_vits_pack_dir(root: Path):
+    """在解包目录里找 sherpa-onnx VITS 模型目录。"""
+    cands = []
+    for d in [root] + [p for p in root.iterdir() if p.is_dir()]:
+        if d.name in ("dict", "__pycache__", "__MACOSX"):
+            continue
+        onnx = [p for p in d.glob("*.onnx") if p.is_file()]
+        if onnx and (d / "tokens.txt").is_file() and (d / "lexicon.txt").is_file():
+            cands.append(d)
+    if not cands:
+        return None
+    if root in cands:
+        return root
+    return max(cands, key=lambda d: max((p.stat().st_size for p in d.glob("*.onnx")), default=0))
+
+
+def _store_engine_zip(data, filename: str = ""):
+    """解包并安装本地引擎。
+
+    - 普通引擎包（tts.sh/tts.py/piper）：沿用替换整个引擎目录。
+    - sherpa-onnx VITS 模型包（.onnx + tokens.txt + lexicon.txt）：装到 models/<名字>/，
+      多个模型包可以累加，不会互相覆盖。
+    """
     tmp = TTS_ENGINE_DIR.parent / "_tts_engine_tmp"
     shutil.rmtree(str(tmp), ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
@@ -1516,6 +1651,20 @@ def _store_engine_zip(data):
             if name.startswith("/") or ".." in name:
                 continue
             zf.extract(name, tmp)
+    vits = _find_vits_pack_dir(tmp)
+    if vits is not None:
+        slug = Path(filename or "").stem.strip() or vits.name or "model"
+        slug = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff._-]+", "_", slug)[:60] or "model"
+        models_dir = TTS_ENGINE_DIR / "models"
+        models_dir.mkdir(parents=True, exist_ok=True)
+        target = models_dir / slug
+        if target.exists():
+            shutil.rmtree(str(target), ignore_errors=True)
+        shutil.move(str(vits), str(target))
+        shutil.rmtree(str(tmp), ignore_errors=True)
+        _VITS_CACHE.clear()
+        _CACHE.clear()
+        return tts_engine_status()
     entries = [p for p in tmp.iterdir()]
     if len(entries) == 1 and entries[0].is_dir():
         for p in entries[0].iterdir():
@@ -1542,9 +1691,9 @@ async def admin_tts_engine_upload(file: UploadFile = File(...),
         raise HTTPException(413, "模型包超过 300MB")
     if not zipfile.is_zipfile(io.BytesIO(data)):
         raise HTTPException(400, "请上传 ZIP 格式的模型包")
-    st = _store_engine_zip(data)
+    st = _store_engine_zip(data, file.filename or "")
     if not st["installed"]:
-        raise HTTPException(400, "包里没找到 tts.sh / tts.py / piper 入口")
+        raise HTTPException(400, "包里没找到可识别入口：sherpa-onnx VITS（.onnx + tokens.txt + lexicon.txt）、tts.sh、tts.py 或 piper")
     return st
 
 
@@ -1558,6 +1707,8 @@ def admin_tts_engine_info(x_admin_token: str = Header(default="")):
 def admin_tts_engine_remove(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
     shutil.rmtree(str(TTS_ENGINE_DIR), ignore_errors=True)
+    _VITS_CACHE.clear()
+    _CACHE.clear()
     return tts_engine_status()
 
 
