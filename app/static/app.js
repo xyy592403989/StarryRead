@@ -1268,13 +1268,9 @@ async function renderMine() {
 
 // ---------- 详情 / 阅读 ----------
 async function renderBook(id) {
-  if (sessionStorage.getItem('novel:fromReader') === '1') {
-    sessionStorage.removeItem('novel:fromReader');
-    header.style.display = '';
-    header.innerHTML = `<div class="hd-row"><button class="hd-back" onclick="go('#/')">‹</button><div class="hd-title">书籍详情</div></div>`;
-  } else {
-    headerBack('书籍详情');
-  }
+  sessionStorage.removeItem('novel:fromReader');
+  header.style.display = '';
+  header.innerHTML = `<div class="hd-row"><button class="hd-back" onclick="goHome()">‹</button><div class="hd-title">书籍详情</div></div>`;
   window.scrollTo(0, 0);
   const d = await api('/api/books/' + id);
   const b = d.book, chs = d.chapters || [];
@@ -1402,13 +1398,11 @@ function rdBack() {
   if (rdBackLock) return;
   rdBackLock = true;
   setTimeout(() => { rdBackLock = false; }, 700);
-  const bid = rd && rd.book && rd.book.id;
-  if (!bid) { try { history.back(); } catch (e) { } return; }
-  // 回到详情页，不再沿章节历史一页页倒退
-  sessionStorage.setItem('novel:fromReader', '1');
-  const h = '#/book/' + bid;
-  try { history.replaceState(null, '', h); route(); }
-  catch (e) { location.hash = h; }
+  try { stopTts(); } catch (e) { }
+  // 阅读页返回直接回书城首页，不再逐章倒退，也不停在详情页
+  sessionStorage.removeItem('novel:fromReader');
+  try { history.replaceState(null, '', '#/'); route(); }
+  catch (e) { location.hash = '#/'; }
 }
 let rdNotes = {};
 let rdClock = null;
@@ -2743,7 +2737,7 @@ async function renderComic(id) {
   const src = n => '/api/comics/' + id + '/pages/' + n + '.jpg' + (tok ? '?t=' + encodeURIComponent(tok) : '');
   view.innerHTML = `<div class="comic-reader">
     <div class="comic-bar">
-      <button class="cb-back" onclick="history.back()" aria-label="返回">‹</button>
+      <button class="cb-back" onclick="go('#/comics')" aria-label="返回">‹</button>
       <div class="cb-title">${esc(b.title || '漫画')}</div>
       <span class="cb-count" id="comicCount">${saved}/${pages}</span>
     </div>
@@ -2960,6 +2954,7 @@ function setTab(n) {
 // 暴露给 inline 事件
 window.route = route;
 window.go = h => { location.hash = h; };
+window.goHome = () => { try { history.replaceState(null, '', '#/'); route(); } catch (e) { location.hash = '#/'; } };
 window.toast = toast;
 window.switchChannel = c => {
   if (c === '推荐') { if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; return; }

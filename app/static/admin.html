@@ -451,19 +451,35 @@
 
     <div id="tab-library" class="tabpane" style="display:none">
       <div class="panel">
-        <h3>本地书库扫描</h3>
-        <div class="hint" style="margin:0 0 10px">把 TXT / EPUB 放进 NAS 书库目录，这里扫描入库。默认目录是应用数据目录下的 <b>library</b>；也可以用「应用设置 → 可访问文件」授权其他文件夹。</div>
+        <h3>书城目录（TXT / EPUB）</h3>
+        <div class="hint" style="margin:0 0 10px">只把 TXT / EPUB 放进这个目录，扫描后进手机端「书城」。可以用「应用设置 → 可访问文件」授权任意 NAS 文件夹。</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <input id="libDir" list="dirList" placeholder="/data/library" style="flex:1;min-width:260px">
-          <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap"><input type="checkbox" id="libRec" style="width:auto"> 含子文件夹</label>
-          <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap"><input type="checkbox" id="libInc" style="width:auto"> 增量扫描</label>
+          <input id="libBookDir" list="dirList" placeholder="/data/library" style="flex:1;min-width:260px">
         </div>
         <div class="btnline" style="margin-top:10px">
-          <button class="btn2" id="libSave">保存目录</button>
-          <button class="btn2" id="libScan">开始扫描</button>
-          <button class="btn2 gray" id="libRefresh">刷新结果</button>
+          <button class="btn2" id="libSaveBook">保存书城目录</button>
+          <button class="btn2" id="libScanBook">扫描书城</button>
         </div>
-        <div class="hint" id="libMsg" style="margin-top:8px"></div>
+      </div>
+      <div class="panel">
+        <h3>漫画目录（PDF）</h3>
+        <div class="hint" style="margin:0 0 10px">只把 PDF 放进这个目录，扫描后进手机端「漫画」。书城目录和漫画目录分开，互不混入。</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input id="libComicDir" list="dirList" placeholder="/data/comic_library" style="flex:1;min-width:260px">
+        </div>
+        <div class="btnline" style="margin-top:10px">
+          <button class="btn2" id="libSaveComic">保存漫画目录</button>
+          <button class="btn2" id="libScanComic">扫描漫画</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>扫描选项</h3>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px">
+          <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="libRec" style="width:auto"> 含子文件夹</label>
+          <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="libInc" style="width:auto"> 增量扫描（文件没变就跳过）</label>
+          <button class="mini gray" id="libRefresh">刷新结果</button>
+        </div>
+        <div class="hint" id="libMsg"></div>
         <div id="libProgress" style="margin-top:10px"></div>
       </div>
       <div class="panel">

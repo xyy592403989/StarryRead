@@ -942,24 +942,25 @@ document.addEventListener('DOMContentLoaded', () => {
   const r2 = document.getElementById('usRefresh'); if (r2) r2.onclick = () => loadUsersAdmin(1);
 });
 
-/* ---------- 本地书库 ---------- */
+/* ---------- 本地书库（书城 / 漫画 双目录） ---------- */
 let libBound = false, libPoll = 0;
 function libPct(j) {
   const t = Number(j.total || 0), d = Number(j.done || 0);
   return t ? Math.min(100, Math.round(d * 100 / t)) : 0;
 }
+function libKindName(k) { return k === 'comic' ? '漫画' : '书城'; }
 function paintLibraryJob(j) {
   const box = $('libProgress');
   if (!box) return;
   const pct = libPct(j);
-  box.innerHTML = `<div class="hint">${j.state === 'running' ? '扫描中' : (j.state === 'failed' ? '扫描失败' : '扫描完成')}：${j.done || 0}/${j.total || 0}，新增 ${j.added || 0}，更新 ${j.updated || 0}，跳过 ${j.skipped || 0}，失败 ${j.failed || 0}</div>
+  box.innerHTML = `<div class="hint">${libKindName(j.kind)}${j.state === 'running' ? '扫描中' : (j.state === 'failed' ? '扫描失败' : '扫描完成')}：${j.done || 0}/${j.total || 0}，新增 ${j.added || 0}，更新 ${j.updated || 0}，跳过 ${j.skipped || 0}，失败 ${j.failed || 0}</div>
     <div style="height:6px;background:#eef0f3;border-radius:999px;overflow:hidden;margin-top:6px"><i style="display:block;height:100%;width:${pct}%;background:#ff5a2c;transition:width .2s"></i></div>`;
   const fail = $('libFailures');
   if (fail) fail.innerHTML = (j.failures && j.failures.length)
     ? '<table><tr><th>文件</th><th>原因</th></tr>' + j.failures.map(x => `<tr><td>${esc(x.file || '')}</td><td>${esc(x.reason || '')}</td></tr>`).join('') + '</table>'
     : '暂无失败';
   if (j.state === 'done' || j.state === 'failed') {
-    $('libMsg').textContent = j.state === 'done' ? '扫描完成，可以刷新书籍列表查看。' : ('扫描失败：' + (j.error || ''));
+    $('libMsg').textContent = j.state === 'done' ? (libKindName(j.kind) + '扫描完成，可以刷新列表查看。') : ('扫描失败：' + (j.error || ''));
     clearInterval(libPoll); libPoll = 0;
     loadLibrary(); loadBooks(); loadCats();
   }
@@ -968,43 +969,63 @@ async function loadLibrary() {
   try {
     const d = await api('/api/admin/library');
     const c = d.config || {};
-    const dir = $('libDir'); if (dir && !libPoll) dir.value = c.dir || '';
+    const bd = $('libBookDir'); if (bd && !libPoll) bd.value = c.book_dir || c.dir || '';
+    const cd = $('libComicDir'); if (cd && !libPoll) cd.value = c.comic_dir || '';
     const rec = $('libRec'); if (rec) rec.checked = c.recursive !== false;
     const inc = $('libInc'); if (inc) inc.checked = c.incremental !== false;
-    $('libMsg').textContent = d.exists ? ('目录：' + c.dir + (c.last_scan_at ? '，上次扫描：' + c.last_scan_at : '')) : ('目录不存在：' + c.dir + '（可以先保存，再去应用设置里授权）');
-    $('libStats').innerHTML = `书库文件 <b>${d.stats.files}</b> 个，书库书籍 <b>${d.stats.books}</b> 本`
-      + (d.last && d.last.finished_at ? `；上次新增 ${d.last.added || 0}、更新 ${d.last.updated || 0}、跳过 ${d.last.skipped || 0}、失败 ${d.last.failed || 0}` : '');
+    const okBook = d.book_exists !== false, okComic = d.comic_exists !== false;
+    $('libMsg').textContent = (okBook ? '书城目录可访问' : '书城目录不存在（先去应用设置授权）')
+      + '；' + (okComic ? '漫画目录可访问' : '漫画目录不存在（先去应用设置授权）')
+      + (c.last_scan_at ? '；上次扫描：' + c.last_scan_at : '');
+    $('libStats').innerHTML = `书城 <b>${d.stats.books_text || 0}</b> 本（文件 ${d.stats.files_text || 0} 个），漫画 <b>${d.stats.books_comic || 0}</b> 本（文件 ${d.stats.files_comic || 0} 个）`
+      + (d.last && d.last.finished_at ? `；上次${libKindName(d.last.kind)}扫描新增 ${d.last.added || 0}、更新 ${d.last.updated || 0}、跳过 ${d.last.skipped || 0}、失败 ${d.last.failed || 0}` : '');
     const fd = await api('/api/admin/library/files?limit=80');
     $('libFiles').innerHTML = (fd.items && fd.items.length)
-      ? '<table><tr><th>文件</th><th>书名</th><th>状态</th><th>更新时间</th></tr>' + fd.items.map(x => `<tr><td title="${esc(x.path)}">${esc(x.path.split('/').pop())}</td><td>${esc(x.title || '-')}</td><td>${x.status === 'ok' ? '已入库' : (x.status === 'ignored' ? '已删除' : esc(x.error || x.status))}</td><td>${esc(x.updated_at || '')}</td></tr>`).join('') + '</table>'
+      ? '<table><tr><th>类型</th><th>文件</th><th>书名</th><th>状态</th><th>更新时间</th></tr>' + fd.items.map(x => `<tr><td>${x.book_kind === 'comic' ? '漫画' : '书城'}</td><td title="${esc(x.path)}">${esc(x.path.split('/').pop())}</td><td>${esc(x.title || '-')}</td><td>${x.status === 'ok' ? '已入库' : (x.status === 'ignored' ? '已删除' : esc(x.error || x.status))}</td><td>${esc(x.updated_at || '')}</td></tr>`).join('') + '</table>'
       : '还没有扫描记录';
   } catch (e) { $('libMsg').textContent = '加载失败：' + e.message; }
 }
+async function saveLibraryDirs() {
+  try {
+    const d = await api('/api/admin/library/config', json('POST', {
+      book_dir: $('libBookDir').value.trim(),
+      comic_dir: $('libComicDir').value.trim(),
+      recursive: $('libRec').checked,
+      incremental: $('libInc').checked
+    }));
+    $('libMsg').textContent = '已保存目录：书城 ' + d.config.book_dir + (d.book_exists ? '' : '（不可访问）')
+      + '；漫画 ' + d.config.comic_dir + (d.comic_exists ? '' : '（不可访问）');
+  } catch (e) { $('libMsg').textContent = '保存失败：' + e.message; }
+}
+async function scanLibrary(kind) {
+  const dir = (kind === 'comic' ? $('libComicDir') : $('libBookDir')).value.trim();
+  if (!dir) { $('libMsg').textContent = '先填写' + libKindName(kind) + '目录'; return; }
+  clearInterval(libPoll); libPoll = 0;
+  const btn = $(kind === 'comic' ? 'libScanComic' : 'libScanBook');
+  if (btn) btn.disabled = true;
+  $('libMsg').textContent = '正在启动' + libKindName(kind) + '扫描…';
+  try {
+    // 扫描前先把两个目录都保存，避免下次打开又被旧值覆盖
+    await saveLibraryDirs();
+    const j = await api('/api/admin/library/scan', json('POST', {
+      kind, dir, recursive: $('libRec').checked, incremental: $('libInc').checked
+    }));
+    paintLibraryJob(j);
+    libPoll = setInterval(async () => {
+      try {
+        const cur = await api('/api/admin/library/scan/status?job=' + encodeURIComponent(j.job));
+        paintLibraryJob(cur);
+      } catch (e) { /* 单次轮询失败继续 */ }
+    }, 1200);
+  } catch (e) { $('libMsg').textContent = '启动失败：' + e.message; }
+  finally { if (btn) btn.disabled = false; }
+}
 function bindLibrary() {
   if (libBound) return; libBound = true;
-  $('libSave').onclick = async () => {
-    try {
-      const d = await api('/api/admin/library/config', json('POST', { dir: $('libDir').value.trim(), recursive: $('libRec').checked, incremental: $('libInc').checked }));
-      $('libMsg').textContent = '已保存：' + d.config.dir + (d.exists ? '' : '（目录当前不可访问）');
-    } catch (e) { $('libMsg').textContent = '保存失败：' + e.message; }
-  };
-  $('libScan').onclick = async () => {
-    const dir = $('libDir').value.trim();
-    if (!dir) { $('libMsg').textContent = '先填写书库目录'; return; }
-    clearInterval(libPoll); libPoll = 0;
-    $('libScan').disabled = true; $('libMsg').textContent = '正在启动扫描…';
-    try {
-      const j = await api('/api/admin/library/scan', json('POST', { dir, recursive: $('libRec').checked, incremental: $('libInc').checked }));
-      paintLibraryJob(j);
-      libPoll = setInterval(async () => {
-        try {
-          const cur = await api('/api/admin/library/scan/status?job=' + encodeURIComponent(j.job));
-          paintLibraryJob(cur);
-        } catch (e) { /* 单次轮询失败继续 */ }
-      }, 1200);
-    } catch (e) { $('libMsg').textContent = '启动失败：' + e.message; }
-    finally { $('libScan').disabled = false; }
-  };
+  $('libSaveBook').onclick = saveLibraryDirs;
+  $('libSaveComic').onclick = saveLibraryDirs;
+  $('libScanBook').onclick = () => scanLibrary('book');
+  $('libScanComic').onclick = () => scanLibrary('comic');
   $('libRefresh').onclick = () => loadLibrary();
 }
 

@@ -7,7 +7,7 @@
 | 形态 | 产物 | 怎么用 |
 |---|---|---|
 | Docker | `Dockerfile` + `docker-compose.yml` | 飞牛 Docker 项目 / 命令行 `docker compose up -d` |
-| 飞牛应用 | `dist/novelsite-2.0.0.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
+| 飞牛应用 | `dist/novelsite-2.0.1.fpk` | 应用中心「手动安装」上传，桌面出现「星空书城」 |
 | 安卓 | `android/` 工程 → APK | GitHub Actions 自动出包，或 Android Studio 打开直接编译 |
 
 ## 一、功能
@@ -15,7 +15,7 @@
 - 阅读端：首页推荐、分类、热门/最近更新、书籍详情、目录、阅读页（字号调节、夜间模式、阅读进度记忆）、搜索、整本下载/我的下载
 - 连接：手机 App 可自动搜索局域网内的星空书城，也可手填局域网 IP 或反向代理域名
 - 后台 `/admin`：站长可上传/新建/编辑/删除书籍、章节单章添加、整本粘贴按「第X章」自动切分导入、分类管理、封面上传、站点名称与公告；用户列表可查看注册 IP、公开/停用、重置密码、删除用户（连同其书籍和互动数据）
-- 本地书库：后台「书库」扫描 NAS 目录里的 TXT/EPUB/PDF，TXT/EPUB 进书城，PDF 自动进「漫画」底栏；支持增量扫描，删除书籍只删索引、不动原文件
+- 本地书库：后台「书库」分「书城目录（TXT/EPUB）」和「漫画目录（PDF）」两个目录，各自扫描，互不混入；支持增量扫描，删除书籍只删索引、不动原文件
 - 漫画阅读：PDF 由服务端逐页渲染成图片，手机端竖向连续阅读，自动记录页码；书城与漫画分开搜索、分开展示
 - 阅读设置：字号、行距、段距、字体在手机本地保存，并在 APK 原生 SharedPreferences 留一份备份，重启后恢复
 - 数据：SQLite + 上传图片都在 `/data`（Docker 是命名卷 `novelsite-data`，FPK 同样挂在容器 `/data`）
@@ -36,12 +36,12 @@ docker compose up -d --build
 ## 三、飞牛 FPK 安装
 
 ```bash
-python scripts/build_fpk.py     # 生成 dist/novelsite-2.0.0.fpk
+python scripts/build_fpk.py     # 生成 dist/novelsite-2.0.1.fpk
 ```
 
 本机没有官方 `fnpack` 时，脚本按 FPK 目录规范打 tar.gz 并命名 `.fpk`，用于结构自检；正式安装包建议在 Linux 上装 fnpack 后重新打包。
 
-安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-2.0.0.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。FPK 会带上同版本 APK，手机端“检查更新”直接从 NAS 下载，不再跳 GitHub。
+安装：飞牛应用中心 → 手动安装 → 上传 `novelsite-2.0.1.fpk`，桌面出现「星空书城」，入口走 `ui/config` 的 iframe（8090 端口）。FPK 会带上同版本 APK，手机端“检查更新”直接从 NAS 下载，不再跳 GitHub。
 
 FPK 使用飞牛原生 Python 运行，安装 `python312` 依赖，不依赖 Docker。
 

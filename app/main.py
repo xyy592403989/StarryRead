@@ -48,6 +48,7 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 COMIC_UPLOAD_DIR = DATA_DIR / "comic_uploads"
 COMIC_UPLOAD_DIR.mkdir(exist_ok=True)
 LIBRARY_DEFAULT_DIR = (os.environ.get("LIBRARY_DIR") or str(DATA_DIR / "library")).strip()
+COMIC_LIBRARY_DEFAULT_DIR = (os.environ.get("COMIC_LIBRARY_DIR") or str(DATA_DIR / "comic_library")).strip()
 DB_PATH = DATA_DIR / "app.db"
 ADMIN_ENV_PWD = (os.environ.get("ADMIN_PASSWORD") or "").strip()
 TRUST_PROXY = (os.environ.get("TRUST_PROXY") or "0").strip().lower() in ("1", "true", "yes", "on")
@@ -1031,7 +1032,8 @@ def auto_cover(title, author=""):
 async def lifespan(_app: FastAPI):
     init_db()
     try:
-        Path(_library_dir()).mkdir(parents=True, exist_ok=True)
+        Path(_library_dir("book")).mkdir(parents=True, exist_ok=True)
+        Path(_library_dir("comic")).mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
     migrate_internal_tts_dirs()
@@ -1134,7 +1136,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -2225,12 +2227,15 @@ def admin_book_delete(book_id: int, request: Request, x_admin_token: str = Heade
 
 class LibraryConfigIn(BaseModel):
     dir: str = ""
+    book_dir: str = ""
+    comic_dir: str = ""
     recursive: bool = True
     incremental: bool = True
     auto: bool = False
 
 
 class LibraryScanIn(BaseModel):
+    kind: str = "book"       # book=书城（TXT/EPUB）；comic=漫画（PDF）
     dir: str = ""
     recursive: bool = True
     incremental: bool = True
@@ -2242,54 +2247,72 @@ def admin_library(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
     cfg = _library_config()
     with db() as c:
-        files = c.execute("SELECT COUNT(*) FROM library_files WHERE status='ok'").fetchone()[0]
-        books = c.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        files_text = c.execute("SELECT COUNT(*) FROM library_files l JOIN books b ON b.id=l.book_id WHERE l.status='ok' AND COALESCE(b.kind,'text')='text'").fetchone()[0]
+        files_comic = c.execute("SELECT COUNT(*) FROM library_files l JOIN books b ON b.id=l.book_id WHERE l.status='ok' AND COALESCE(b.kind,'text')='comic'").fetchone()[0]
+        books_text = c.execute("SELECT COUNT(*) FROM books WHERE COALESCE(kind,'text')='text'").fetchone()[0]
+        books_comic = c.execute("SELECT COUNT(*) FROM books WHERE COALESCE(kind,'text')='comic'").fetchone()[0]
         last_raw = c.execute("SELECT value FROM settings WHERE key='library_last_scan'").fetchone()
     try:
         last = json.loads(last_raw["value"]) if last_raw and last_raw["value"] else {}
     except Exception:
         last = {}
-    return {"config": cfg, "stats": {"files": files, "books": books},
-            "exists": os.path.isdir(cfg["dir"]), "last": last}
+    return {"config": cfg,
+            "stats": {"files": files_text + files_comic, "books": books_text + books_comic,
+                      "files_text": files_text, "files_comic": files_comic,
+                      "books_text": books_text, "books_comic": books_comic},
+            "exists": os.path.isdir(cfg["book_dir"]),
+            "book_exists": os.path.isdir(cfg["book_dir"]),
+            "comic_exists": os.path.isdir(cfg["comic_dir"]),
+            "last": last}
 
 
 @app.post("/api/admin/library/config")
 def admin_library_config(body: LibraryConfigIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
-    root = (body.dir or "").strip()
-    if not root:
-        raise HTTPException(400, "扫描目录不能为空")
+    book = (body.book_dir or body.dir or "").strip()
+    comic = (body.comic_dir or "").strip()
+    if not book:
+        raise HTTPException(400, "书城目录不能为空")
+    if not comic:
+        comic = _library_dir("comic")
     with db() as c:
-        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_dir',?)", (root,))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_book_dir',?)", (book,))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_comic_dir',?)", (comic,))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_dir',?)", (book,))
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_recursive',?)", ("1" if body.recursive else "0",))
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_incremental',?)", ("1" if body.incremental else "0",))
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_auto',?)", ("1" if body.auto else "0",))
         c.commit()
-    return {"ok": True, "config": _library_config(), "exists": os.path.isdir(root)}
+    return {"ok": True, "config": _library_config(),
+            "book_exists": os.path.isdir(book), "comic_exists": os.path.isdir(comic)}
 
 
 @app.post("/api/admin/library/scan")
 def admin_library_scan(body: LibraryScanIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
     global LIBRARY_ACTIVE_JOB
+    kind = _library_kind(body.kind)
     old = LIBRARY_JOBS.get(LIBRARY_ACTIVE_JOB)
     if old and old.get("state") == "running":
-        return {"job": LIBRARY_ACTIVE_JOB, "state": "running", "total": old.get("total", 0)}
-    root = (body.dir or _library_dir()).strip()
+        return {"job": LIBRARY_ACTIVE_JOB, "state": "running", "total": old.get("total", 0), "kind": old.get("kind", "book")}
+    root = (body.dir or _library_dir(kind)).strip()
     if not os.path.isdir(root):
-        raise HTTPException(400, "目录不存在或应用没有访问权限：" + root)
+        raise HTTPException(400, ("漫画" if kind == "comic" else "书城") + "目录不存在或应用没有访问权限：" + root)
+    key = "library_comic_dir" if kind == "comic" else "library_book_dir"
     with db() as c:
-        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_dir',?)", (root,))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, root))
+        if kind == "book":
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_dir',?)", (root,))
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_recursive',?)", ("1" if body.recursive else "0",))
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_incremental',?)", ("1" if body.incremental else "0",))
         c.commit()
     job_id = uuid.uuid4().hex[:12]
     LIBRARY_ACTIVE_JOB = job_id
-    LIBRARY_JOBS[job_id] = {"job": job_id, "state": "running", "dir": root, "total": 0, "done": 0,
+    LIBRARY_JOBS[job_id] = {"job": job_id, "state": "running", "kind": kind, "dir": root, "total": 0, "done": 0,
                             "added": 0, "updated": 0, "skipped": 0, "failed": 0, "items": [],
                             "failures": [], "started_at": now(), "finished_at": ""}
-    threading.Thread(target=_library_scan_worker, args=(job_id, root, bool(body.recursive), bool(body.incremental)), daemon=True).start()
-    return {"job": job_id, "state": "running", "dir": root}
+    threading.Thread(target=_library_scan_worker, args=(job_id, root, bool(body.recursive), bool(body.incremental), kind), daemon=True).start()
+    return {"job": job_id, "state": "running", "kind": kind, "dir": root}
 
 
 @app.get("/api/admin/library/scan/status")
@@ -2307,7 +2330,7 @@ def admin_library_files(limit: int = 100, x_admin_token: str = Header(default=""
     require_admin(x_admin_token, "owner")
     limit = max(1, min(int(limit or 100), 500))
     with db() as c:
-        items = rows(c, "SELECT l.path,l.book_id,l.mtime,l.size,l.status,l.error,l.updated_at,b.title "
+        items = rows(c, "SELECT l.path,l.book_id,l.mtime,l.size,l.status,l.error,l.updated_at,b.title,COALESCE(b.kind,'text') AS book_kind "
                         "FROM library_files l LEFT JOIN books b ON b.id=l.book_id "
                         "ORDER BY l.updated_at DESC LIMIT ?", (limit,))
     return {"items": items}
@@ -2700,6 +2723,8 @@ def _compress_upload(raw: bytes, ext: str) -> str:
 # ---------------- 书籍文件导入（本地上传 / 扫描文件夹） ----------------
 
 BOOK_EXTS = (".txt", ".md", ".text", ".epub", ".pdf")
+BOOK_TEXT_EXTS = (".txt", ".md", ".text", ".epub")
+COMIC_EXTS = (".pdf",)
 
 CATEGORY_KEYWORDS = [
     ("玄幻", ("玄幻", "异世", "斗气", "神魔", "高武", "大陆", "西幻")),
@@ -2875,15 +2900,25 @@ LIBRARY_JOBS = {}
 LIBRARY_ACTIVE_JOB = ""
 
 
-def _library_dir() -> str:
+def _library_kind(kind: str = "") -> str:
+    return "comic" if str(kind or "").strip().lower() == "comic" else "book"
+
+
+def _library_dir(kind: str = "book") -> str:
     d = settings_dict()
-    return (d.get("library_dir") or LIBRARY_DEFAULT_DIR).strip()
+    if _library_kind(kind) == "comic":
+        return (d.get("library_comic_dir") or COMIC_LIBRARY_DEFAULT_DIR).strip()
+    return (d.get("library_book_dir") or d.get("library_dir") or LIBRARY_DEFAULT_DIR).strip()
 
 
 def _library_config() -> dict:
     d = settings_dict()
+    book = _library_dir("book")
+    comic = _library_dir("comic")
     return {
-        "dir": _library_dir(),
+        "book_dir": book,
+        "comic_dir": comic,
+        "dir": book,
         "recursive": (d.get("library_recursive") or "1") == "1",
         "incremental": (d.get("library_incremental") or "1") == "1",
         "auto": (d.get("library_auto") or "0") == "1",
@@ -2989,8 +3024,9 @@ def _library_delete_book(c, book_id: int):
     c.execute("DELETE FROM books WHERE id=?", (book_id,))
 
 
-def _library_import_file(path: str, folder: str = "", incremental: bool = True) -> dict:
+def _library_import_file(path: str, folder: str = "", incremental: bool = True, kind: str = "book") -> dict:
     """导入单个本地文件；同一路径文件没变时跳过，变了就替换它自己的旧书。"""
+    kind = _library_kind(kind)
     p = Path(path)
     st = p.stat()
     mtime = float(st.st_mtime)
@@ -3008,6 +3044,10 @@ def _library_import_file(path: str, folder: str = "", incremental: bool = True) 
         return {"ok": True, "skipped": True, "book_id": old_id, "file": p.name,
                 "title": "", "chapters": 0, "reason": "文件未变化"}
     ext = p.suffix.lower()
+    if kind == "comic" and ext not in COMIC_EXTS:
+        raise ValueError("漫画目录只支持 PDF 文件")
+    if kind == "book" and ext in COMIC_EXTS:
+        raise ValueError("PDF 是漫画，请放到漫画目录再扫描")
     if ext == ".pdf":
         return _library_import_pdf(p, rel, folder, incremental, row)
     raw = p.read_bytes()
@@ -3061,20 +3101,22 @@ def _library_import_file(path: str, folder: str = "", incremental: bool = True) 
             "chapters": len(parts), "updated": bool(old_id), "skipped": False}
 
 
-def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: bool):
+def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: bool, kind: str = "book"):
     job = LIBRARY_JOBS[job_id]
+    kind = _library_kind(kind)
+    exts = COMIC_EXTS if kind == "comic" else BOOK_TEXT_EXTS
     files = []
     try:
         if recursive:
             for dirpath, dirnames, filenames in os.walk(root):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "@eaDir"]
                 for fn in sorted(filenames):
-                    if Path(fn).suffix.lower() in BOOK_EXTS:
+                    if Path(fn).suffix.lower() in exts:
                         files.append((os.path.join(dirpath, fn), os.path.basename(dirpath) if dirpath != root else ""))
         else:
             for fn in sorted(os.listdir(root)):
                 fp = os.path.join(root, fn)
-                if os.path.isfile(fp) and Path(fn).suffix.lower() in BOOK_EXTS:
+                if os.path.isfile(fp) and Path(fn).suffix.lower() in exts:
                     files.append((fp, ""))
     except Exception as e:
         job.update({"state": "failed", "error": "扫描目录失败：" + str(e), "finished_at": now()})
@@ -3083,7 +3125,7 @@ def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: b
     for path, folder in files:
         job["done"] += 1
         try:
-            r = _library_import_file(path, folder, incremental=incremental)
+            r = _library_import_file(path, folder, incremental=incremental, kind=kind)
             if r.get("skipped"):
                 job["skipped"] += 1
             elif r.get("updated"):
@@ -3103,7 +3145,7 @@ def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: b
         with db() as c:
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_last_scan_at',?)", (now(),))
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_last_scan',?)",
-                      (json.dumps({k: job[k] for k in ("total", "added", "updated", "skipped", "failed", "finished_at")}, ensure_ascii=False),))
+                      (json.dumps({k: job[k] for k in ("kind", "total", "added", "updated", "skipped", "failed", "finished_at")}, ensure_ascii=False),))
             c.commit()
     except Exception:
         pass
