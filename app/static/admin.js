@@ -171,40 +171,6 @@ function bindTools() {
       loadSubAdmins(); loadAudit();
     } catch (e) { alert('新增失败：' + e.message); }
   };
-  const files = $('tlFiles');
-  $('tlPick').onclick = () => files.click();
-  files.onchange = async () => {
-    if (!files.files || !files.files.length) return;
-    const fd = new FormData();
-    [...files.files].forEach(f => fd.append('files', f));
-    $('tlMsg').textContent = '上传导入中…';
-    try {
-      const ow = $('tlOver') && $('tlOver').checked ? '?overwrite=1' : '';
-      const r = await fetch('/api/admin/import/upload' + ow, { method: 'POST', headers: { 'X-Admin-Token': token }, body: fd }).then(x => x.json());
-      if (!r.job) { $('tlMsg').textContent = '没有可导入的文件'; files.value = ''; return; }
-      $('tlMsg').textContent = '后台解析中：0/' + r.total;
-      const jobId = r.job;
-      let tries = 0;
-      const poll = async () => {
-        tries++;
-        try {
-          const j = await api('/api/admin/import/job?job=' + jobId);
-          $('tlMsg').textContent = '后台解析中：' + j.done + '/' + j.total + (j.added ? '（已入库 ' + j.added + ' 本）' : '');
-          if (j.state === 'done' || tries > 600) {
-            const ok = (j.items || []).filter(x => x.ok);
-            const skipped = (j.items || []).filter(x => !x.ok);
-            $('tlMsg').innerHTML = '成功导入 ' + ok.length + ' 本：' + ok.map(x => esc(x.title) + '(' + x.chapters + '章)').join('、')
-              + (skipped.length ? '<br>跳过：' + skipped.map(x => esc(x.title || x.file || '') + ' ' + esc(x.reason || '')).join('；')
-                + (skipped.some(x => x.dup) ? '<br><b>同名书已勾选「同名覆盖」可整本替换</b>' : '') : '');
-            files.value = '';
-            return;
-          }
-          setTimeout(poll, 1000);
-        } catch (e) { $('tlMsg').textContent = '查询进度失败：' + (e.message || ''); }
-      };
-      poll();
-    } catch (e) { $('tlMsg').textContent = '导入失败：' + (e.message || ''); }
-  };
   $('tlBackup').onclick = async () => {
     try {
       const r = await fetch('/api/admin/backup', { headers: { 'X-Admin-Token': token } });
@@ -636,7 +602,6 @@ async function loadDirs() {
   try {
     const d = await api('/api/admin/import/dirs');
     $('dirList').innerHTML = (d.items || []).map(it => `<option value="${esc(it.path)}">`).join('');
-    if (!$('scan_dir').value && d.items && d.items.length) $('scan_dir').value = d.items[0].path;
   } catch (e) { /* 忽略 */ }
 }
 
@@ -651,29 +616,35 @@ function renderImport(items) {
 
 $('importUpload').onclick = async () => {
   const fl = $('book_files').files;
-  if (!fl || !fl.length) { $('importMsg').textContent = '先选择 txt / epub 文件'; return; }
+  if (!fl || !fl.length) { $('importMsg').textContent = '先选择 TXT / EPUB / PDF 文件'; return; }
+  const kind = ($('importKind').value || 'book');
+  if (kind === 'comic') {
+    const bad = Array.from(fl).find(f => !/\.pdf$/i.test(f.name));
+    if (bad) { $('importMsg').textContent = '漫画目录只支持 PDF，请把「' + bad.name + '」取消，或把导入目标改成书城'; return; }
+  }
   const fd = new FormData();
+  fd.append('kind', kind);
   for (const f of fl) fd.append('files', f);
-  $('importMsg').textContent = `正在导入 ${fl.length} 个文件（自动配封面会慢一点）…`;
+  $('importMsg').textContent = `正在导入 ${fl.length} 个文件到${kind === 'comic' ? '漫画' : '书城'}（自动配封面会慢一点）…`;
   try {
-    const d = await api('/api/admin/import/upload', { method: 'POST', body: fd });
-    $('importMsg').textContent = `导入完成：成功 ${d.added} / ${d.total}`;
-    renderImport(d.items || []);
+    const ow = $('importOver') && $('importOver').checked ? '?overwrite=1' : '';
+    const d = await api('/api/admin/import/upload' + ow, { method: 'POST', body: fd });
+    if (!d.job) {
+      $('importMsg').textContent = `导入完成：成功 ${d.added || 0} / ${d.total || 0}`;
+      renderImport(d.items || []);
+    } else {
+      let j = d;
+      for (let i = 0; i < 300 && j.state !== 'done'; i++) {
+        $('importMsg').textContent = `后台解析中：${j.done || 0}/${j.total || 0}（大 PDF 会慢一点）…`;
+        await new Promise(r => setTimeout(r, 1200));
+        j = await api('/api/admin/import/job?job=' + encodeURIComponent(d.job));
+      }
+      $('importMsg').textContent = `导入完成：成功 ${j.added || 0} / ${j.total || 0}`;
+      renderImport(j.items || []);
+    }
     $('book_files').value = '';
-    await loadBooks(); await loadCats();
+    await loadBooks(); await loadCats(); if (typeof loadLibrary === 'function') await loadLibrary();
   } catch (e) { $('importMsg').textContent = '导入失败：' + e.message; }
-};
-
-$('scanImport').onclick = async () => {
-  const dir = $('scan_dir').value.trim();
-  if (!dir) { $('importMsg').textContent = '请填写文件夹路径'; return; }
-  $('importMsg').textContent = '正在扫描并导入，书多的话要等一会儿…';
-  try {
-    const d = await api('/api/admin/import/scan', json('POST', { dir, recursive: $('scan_rec').checked, limit: 300 }));
-    $('importMsg').textContent = `扫描到 ${d.scanned} 个书籍文件，成功导入 ${d.added} 本`;
-    renderImport(d.items || []);
-    await loadBooks(); await loadCats();
-  } catch (e) { $('importMsg').textContent = '扫描失败：' + e.message; }
 };
 
 // ---------- 分类 ----------
@@ -966,6 +937,7 @@ function paintLibraryJob(j) {
   }
 }
 async function loadLibrary() {
+  if ((localStorage.getItem('novel:adminRole') || 'owner') !== 'owner') return;
   try {
     const d = await api('/api/admin/library');
     const c = d.config || {};
@@ -1036,8 +1008,10 @@ async function boot() {
   const wrapMain = $('main'); if (wrapMain) wrapMain.style.display = 'block';
   // 站长拥有全部权限：书籍/章节/审核/工具都保留；编辑账号只隐藏站长级入口
   document.querySelectorAll('.tabs button').forEach(b => {
-    if (role !== 'owner' && (b.dataset.tab === 'review' || b.dataset.tab === 'tools' || b.dataset.tab === 'tts' || b.dataset.tab === 'library')) b.style.display = 'none';
+    if (role !== 'owner' && (b.dataset.tab === 'review' || b.dataset.tab === 'tools' || b.dataset.tab === 'tts')) b.style.display = 'none';
   });
+  // 书库对编辑也开放，因为上传书籍入口在这里；目录配置/扫描/统计仍只给站长
+  document.querySelectorAll('#tab-library .owner-only').forEach(el => { el.style.display = role === 'owner' ? '' : 'none'; });
   api('/api/about').then(d => {
     const v = $('admVer'); if (v) v.textContent = 'v' + (d.version || '--');
   }).catch(() => { });

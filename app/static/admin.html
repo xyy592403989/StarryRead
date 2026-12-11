@@ -181,26 +181,6 @@
         <div class="ok" id="tagOpsMsg"></div>
       </div>
 
-      <div class="panel">
-        <h3>导入书籍文件（TXT / EPUB / PDF）</h3>
-        <label>方式一：从电脑上传（可多选，自动分章、自动配封面、自动归类）</label>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <input type="file" id="book_files" accept=".txt,.md,.text,.epub,.pdf" multiple style="flex:1;min-width:220px;padding:6px">
-          <button class="btn2" id="importUpload">上传并导入</button>
-        </div>
-        <label style="margin-top:14px">方式二：扫描 NAS 上的书籍文件夹（先在「应用设置 → 可访问文件」授权该文件夹）</label>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <input id="scan_dir" list="dirList" placeholder="/vol1/1000/books" style="flex:1;min-width:220px">
-          <datalist id="dirList"></datalist>
-          <label style="display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap">
-            <input type="checkbox" id="scan_rec" checked style="width:auto"> 含子文件夹
-          </label>
-          <button class="btn2" id="scanImport">扫描并自动导入</button>
-        </div>
-        <div class="hint">TXT / EPUB 进「书城」；PDF 上传默认进「漫画」，文字版 PDF 想进书城请放到书城目录扫描。同名书已存在会自动跳过；书名按文件名识别，分类按书名/文件夹名自动匹配。</div>
-        <div class="ok" id="importMsg"></div>
-        <div id="importResult"></div>
-      </div>
     </div>
 
     <div id="tab-chapters" class="tabpane" style="display:none">
@@ -416,14 +396,6 @@
         <div class="btnline"><button class="btn2" id="badSave">保存</button><span class="ok" id="badMsg"></span></div>
       </div>
       <div class="panel">
-        <h3>批量导入</h3>
-        <div class="hint" style="margin:0 0 10px">支持 txt / epub（epub 保留封面与分章），可多选</div>
-        <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0 0 8px"><input type="checkbox" id="tlOver"> 同名书整本覆盖（勾选后会删掉旧书与该书评论）</label>
-        <input type="file" id="tlFiles" multiple accept=".txt,.md,.epub" style="display:none">
-        <button class="mini" id="tlPick">选择文件</button>
-        <div class="hint" id="tlMsg" style="margin-top:8px"></div>
-      </div>
-      <div class="panel">
         <h3>备份 / 恢复</h3>
         <div class="hint" style="margin:0 0 10px">导出包含数据库与全部封面图片的 zip；恢复前会自动存一份当前库</div>
         <button class="mini" id="tlBackup">导出备份</button>
@@ -451,6 +423,24 @@
 
     <div id="tab-library" class="tabpane" style="display:none">
       <div class="panel">
+        <h3>导入书籍文件（TXT / EPUB / PDF）</h3>
+        <label>导入到</label>
+        <select id="importKind" style="max-width:320px">
+          <option value="book">书城（TXT / EPUB / 文字版 PDF）</option>
+          <option value="comic">漫画（PDF）</option>
+        </select>
+        <label style="margin-top:12px">方式一：从电脑上传（可多选，自动分章、自动配封面、自动归类）</label>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="file" id="book_files" accept=".txt,.md,.text,.epub,.pdf" multiple style="flex:1;min-width:220px;padding:6px">
+          <button class="btn2" id="importUpload">上传并导入</button>
+        </div>
+        <label class="hint" style="display:flex;align-items:center;gap:6px;margin:10px 0 0"><input type="checkbox" id="importOver" style="width:auto"> 同名书整本覆盖（勾选后会删掉旧书与该书评论）</label>
+        <div class="hint" style="margin-top:10px">方式二扫描 NAS 文件夹：用下方「扫描书城 / 扫描漫画」按钮，扫描前先在「应用设置 → 可访问文件」授权目录。同名书已存在会自动跳过；书名按文件名识别，分类按书名/文件夹名自动匹配。</div>
+        <datalist id="dirList"></datalist>
+        <div class="ok" id="importMsg"></div>
+        <div id="importResult"></div>
+      </div>
+      <div class="panel owner-only">
         <h3>书城目录（TXT / EPUB / 文字版 PDF）</h3>
         <div class="hint" style="margin:0 0 10px">TXT / EPUB / <b>带文字层的 PDF</b> 都可以放这里，扫描后进手机端「书城」。扫描版/图片版 PDF 没有文字层，会提示失败，请改放漫画目录。</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -461,7 +451,7 @@
           <button class="btn2" id="libScanBook">扫描书城</button>
         </div>
       </div>
-      <div class="panel">
+      <div class="panel owner-only">
         <h3>漫画目录（图片 / 扫描版 PDF）</h3>
         <div class="hint" style="margin:0 0 10px">漫画、扫描版 PDF 放这里，扫描后进手机端「漫画」，按图片页阅读。书城目录和漫画目录分开，互不混入。</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -472,7 +462,7 @@
           <button class="btn2" id="libScanComic">扫描漫画</button>
         </div>
       </div>
-      <div class="panel">
+      <div class="panel owner-only">
         <h3>扫描选项</h3>
         <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px">
           <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="libRec" style="width:auto"> 含子文件夹</label>
@@ -482,15 +472,15 @@
         <div class="hint" id="libMsg"></div>
         <div id="libProgress" style="margin-top:10px"></div>
       </div>
-      <div class="panel">
+      <div class="panel owner-only">
         <h3>书库统计</h3>
         <div id="libStats" class="hint">--</div>
       </div>
-      <div class="panel">
+      <div class="panel owner-only">
         <h3>最近扫描文件</h3>
         <div id="libFiles" class="hint">还没有扫描记录</div>
       </div>
-      <div class="panel">
+      <div class="panel owner-only">
         <h3>失败列表</h3>
         <div id="libFailures" class="hint">暂无失败</div>
       </div>

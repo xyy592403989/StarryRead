@@ -34,7 +34,7 @@ from migrations import SCHEMA_VERSION, apply_migrations
 from discover import start_responder as start_discovery_responder
 from typing import Optional
 
-from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from starlette.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -1136,7 +1136,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.0.3"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -3224,11 +3224,15 @@ IMPORT_JOBS = {}
 def _import_worker(job_id, files, overwrite):
     job = IMPORT_JOBS[job_id]
     for item in files:
-        name, raw, path = (item + ("",))[:3] if len(item) < 3 else item
+        name, raw, path, kind = (tuple(item) + ("", "", "book"))[:4] if len(item) < 4 else tuple(item)[:4]
+        kind = _library_kind(kind)
         try:
             ext = Path(name).suffix.lower()
             if ext == ".pdf" and path:
-                r = _library_import_pdf(Path(path), str(path), "", False, None, name)
+                if kind == "comic":
+                    r = _library_import_pdf(Path(path), str(path), "", False, None, name)
+                else:
+                    r = _library_import_pdf_text(Path(path), str(path), "", False, None, name)
             elif ext == ".epub":
                 t, a, text = _epub_text(raw)
                 if not t:
@@ -3251,9 +3255,11 @@ def _import_worker(job_id, files, overwrite):
 
 @app.post("/api/admin/import/upload")
 async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: int = 0,
-                              x_admin_token: str = Header(default="")):
-    """上传 txt / epub / pdf：大文件丢后台线程解析，前端拿 job id 轮询，不再卡住请求。PDF 自动进漫画。"""
+                              kind: str = Form("book"), x_admin_token: str = Header(default="")):
+    """上传 txt / epub / pdf：大文件丢后台线程解析，前端拿 job id 轮询，不再卡住请求。
+    kind=book 进书城（文字版 PDF 提取文字分章）；kind=comic 进漫画（只收 PDF）。"""
     require_admin(x_admin_token)
+    kind = _library_kind(kind)
     payload = []
     total_bytes = 0
     for f in files:
@@ -3261,6 +3267,8 @@ async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: in
         ext = Path(name).suffix.lower()
         if ext not in (".txt", ".md", ".text", ".epub", ".pdf"):
             continue
+        if kind == "comic" and ext != ".pdf":
+            raise HTTPException(400, "漫画目录只支持 PDF 文件：" + name)
         max_one = 300 * 1024 * 1024 if ext == ".pdf" else 100 * 1024 * 1024
         if getattr(f, "size", None) and f.size > max_one:
             raise HTTPException(413, "单个文件太大：" + name)
@@ -3275,9 +3283,9 @@ async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: in
         if ext == ".pdf":
             dst = COMIC_UPLOAD_DIR / (uuid.uuid4().hex + ".pdf")
             dst.write_bytes(raw)
-            payload.append((name, b"", str(dst)))
+            payload.append((name, b"", str(dst), kind))
         else:
-            payload.append((name, raw, ""))
+            payload.append((name, raw, "", kind))
     if not payload:
         return {"job": "", "total": 0, "added": 0, "items": [{"ok": False, "reason": "文件为空"}]}
     job_id = uuid.uuid4().hex[:12]

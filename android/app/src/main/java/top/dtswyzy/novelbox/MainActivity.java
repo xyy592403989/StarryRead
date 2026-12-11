@@ -868,13 +868,14 @@ public class MainActivity extends Activity {
         keepAwake(true);
         showTtsNoti(text);
         runOnUiThread(() -> {
-            tts.stop();
+            // 不要每句 stop()：stop + 重新入队会让系统 TTS 引擎反复重启，句间/段间会空 1~2 秒。
+            // 用户主动停止时 JS 会调 AndroidTTS.stop()，这里只把下一句追加进队列。
             ttsQueue.clear();
             lineMode = true;
             ttsSpeaking = true;
             Bundle params = new Bundle();
             params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "line");
-            int r = tts.speak(text == null ? "" : text, TextToSpeech.QUEUE_FLUSH, params, "line_" + System.nanoTime());
+            int r = tts.speak(text == null ? "" : text, TextToSpeech.QUEUE_ADD, params, "line_" + System.nanoTime());
             if (r != TextToSpeech.SUCCESS) ttsSpeaking = false;
         });
     }

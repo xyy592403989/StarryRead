@@ -238,21 +238,28 @@ function ttsCacheWarm(text) {
 function serverSpeakLine(text) {
   const t = (text || '').trim();
   if (!t) { window.__ttsLineDone(); return; }
-  const a = ttsAudio || (ttsAudio = new Audio());
-  try { a.pause(); } catch (e) { }
-  a.onended = () => { if (tts.playing) window.__ttsLineDone(); };
-  a.onerror = () => { if (tts.playing) window.__ttsLineDone(); };
-  if (ttsPre && ttsPre.dataset && ttsPre.dataset.txt === t) {
-    ttsPre.dataset.txt = '';
-    if (ttsPre.readyState >= 2) { a.src = ttsPre.src; }
-    else a.src = ttsUrl(t);
-  } else {
+  // 直接播放已经预取好的 Audio 对象，不要把它的 src 再赋给新对象。
+  // 重新赋 src 会触发新一轮解码/缓冲，句间就会空 1~2 秒。
+  let a = null;
+  if (ttsPre && ttsPre.dataset && ttsPre.dataset.txt === t && ttsPre.readyState >= 2) {
+    a = ttsPre;
+    ttsPre = null;
+  }
+  if (!a) {
+    a = new Audio();
     a.src = ttsUrl(t);
   }
-  const p = a.play();
+  if (ttsAudio && ttsAudio !== a) {
+    try { ttsAudio.onended = null; ttsAudio.onerror = null; ttsAudio.pause(); } catch (e) { }
+  }
+  ttsAudio = a;
+  try { a.pause(); a.currentTime = 0; } catch (e) { }
+  a.onended = () => { if (tts.playing) window.__ttsLineDone(); };
+  a.onerror = () => { if (tts.playing) window.__ttsLineDone(); };
   try { a.playbackRate = serverRate(); } catch (e) { }
+  const p = a.play();
   if (p && p.catch) p.catch(() => { if (tts.playing) window.__ttsLineDone(); });
-  // 预取下一句，减少停顿
+  // 预取下一句，并把下一句的音频元素直接留着播，减少系统拉起/解码耗时
   const arr = (tts.own && tts.own.lines) || rd.sent[tts.page] || [];
   const nx = arr[(tts.own ? tts.own.idx : tts.idx) + 1];
   if (nx && nx.t) {
@@ -260,7 +267,7 @@ function serverSpeakLine(text) {
     ttsPre.preload = 'auto';
     ttsPre.dataset.txt = nx.t;
     ttsPre.src = ttsUrl(nx.t);
-    ttsCacheWarm(nx.t);
+    try { ttsPre.load(); } catch (e) { }
   } else ttsPre = null;
 }
 
