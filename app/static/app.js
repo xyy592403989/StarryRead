@@ -395,6 +395,75 @@ const feedCard = b => `
     </div>
   </a>`;
 
+const bookAttrs = b => `data-bid="${b.id}" data-bt="${esc(b.title)}" data-ba="${esc(b.author || '')}" data-bc="${esc(b.cover || '')}" data-bcc="${b.chapter_count || 0}" data-bs="${esc(b.status || '')}"`;
+
+const rankMini = (b, i) => `
+  <a class="rank-mini" href="#/book/${b.id}" ${bookAttrs(b)}>
+    <span class="no">${String(i + 1).padStart(2, '0')}</span>
+    <span class="cov">${b.cover ? `<img src="${esc(coverThumb(b.cover))}" alt="" loading="lazy" decoding="async">` : `<span class="ph">${esc((b.title || '').slice(0, 3))}</span>`}</span>
+    <span class="meta"><span class="tt">${esc(b.title)}</span><span class="mm">${esc(b.reason || (heat(b.views) + '人在读'))} · ${esc(b.author || '佚名')}</span></span>
+  </a>`;
+
+const heroBig = b => `
+  <a class="hero-big" href="#/book/${b.id}" ${bookAttrs(b)}>
+    ${b.cover ? `<img src="${esc(b.cover)}" alt="" loading="lazy" decoding="async">` : `<span class="ph">${esc((b.title || '').slice(0, 5))}</span>`}
+    <span class="veil"><b>${esc(b.title)}</b><i>${score(b)}分 · ${esc(b.reason || (heat(b.views) + '人在读'))}</i></span>
+  </a>`;
+
+function renderRankList(list) {
+  const rank = (list || []).slice(0, 8), hero = (list || []).slice(8, 10);
+  const rb = document.getElementById('rankBoard');
+  if (rb) {
+    const grid = rb.querySelector('.rank-mini-grid');
+    if (grid) grid.innerHTML = rank.length ? rank.map(rankMini).join('') : '<div class="empty" style="grid-column:1/3">这个榜单还没有书</div>';
+    bindLongPress(rb);
+  }
+  const hp = document.getElementById('heroPair');
+  if (hp) {
+    hp.innerHTML = hero.map(heroBig).join('');
+    bindLongPress(hp);
+  }
+}
+
+async function switchHomeRank(type, tab) {
+  const tabs = document.querySelectorAll('#rankTabs [data-rt]');
+  tabs.forEach(x => x.classList.toggle('on', x === tab));
+  if (type === 'rec') { renderRankList(window.__homeRec || []); return; }
+  const grid = document.querySelector('#rankBoard .rank-mini-grid');
+  if (grid) grid.style.opacity = '.45';
+  try {
+    const d = await api('/api/rank?type=' + encodeURIComponent(type) + '&limit=20');
+    renderRankList(d.items || []);
+  } catch (e) { toast('榜单加载失败，稍后再试'); }
+  finally { if (grid) grid.style.opacity = ''; }
+}
+
+function bindHomeRankTabs() {
+  const tabs = document.getElementById('rankTabs');
+  if (!tabs || tabs.__bound) return;
+  tabs.__bound = true;
+  tabs.querySelectorAll('[data-rt]').forEach(tab => {
+    tab.onclick = () => switchHomeRank(tab.getAttribute('data-rt'), tab);
+  });
+}
+
+function renderHomeBoard(list) {
+  window.__homeRec = (list || []).slice();
+  const rb = document.getElementById('rankBoard');
+  if (!rb) return;
+  rb.innerHTML = `<div class="rank-tabs" id="rankTabs">
+      <span class="on" data-rt="rec">推荐榜</span>
+      <span data-rt="hot">人气榜</span>
+      <span data-rt="new">新书榜</span>
+      <span data-rt="done">完结榜</span>
+      <span data-rt="top">评分榜</span>
+      <span data-rt="rising">飙升榜</span>
+      <a href="#/rank" class="all">完整榜单 ›</a>
+    </div><div class="rank-mini-grid"></div>`;
+  bindHomeRankTabs();
+  renderRankList(list);
+}
+
 async function renderHome(ch) {
   ch = ch || '推荐';
   headerHome(ch);
@@ -416,9 +485,13 @@ async function renderHome(ch) {
   view.innerHTML = `
     <div class="ptr" id="ptr"><span>下拉刷新换一批</span></div>
     <div id="tagOps"></div>
-    <div class="feed" id="feed">${'<div class="skel-card"><div class="sk"></div><div class="sk s2"></div><div class="sk s3"></div></div>'.repeat(6)}</div>
+    <div id="rankBoard"><div class="rank-mini-grid">${'<div class="rank-mini sk-mini"></div>'.repeat(8)}</div></div>
+    <div class="hero-pair" id="heroPair"></div>
+    <div class="feed" id="feed"></div>
     <div class="feed-more" id="feedMore">上滑加载更多</div>`;
   bindPull();
+  const fm = document.getElementById('feedMore');
+  if (fm) fm.onclick = () => loadFeed();
   fillTagOps();
   await loadFeed();
 }
@@ -469,11 +542,13 @@ async function loadFeed() {
       }
       return;
     }
-    const box = document.getElementById('feed');
-    if (box && box.isConnected) {
-      // 首屏数据到达后先清掉骨架卡，避免顶部一直留着灰块
-      if (feed.page === 1) box.querySelectorAll('.skel-card').forEach(n => n.remove());
-      box.insertAdjacentHTML('beforeend', list.map(feedCard).join('')); bindLongPress(box);
+    if (feed.page === 1 && document.getElementById('rankBoard')) {
+      renderHomeBoard(list);
+    } else {
+      const box = document.getElementById('feed');
+      if (box && box.isConnected) {
+        box.insertAdjacentHTML('beforeend', list.map(feedCard).join('')); bindLongPress(box);
+      }
     }
     feed.shown = feed.shown.concat(list.map(b => b.id));
     if (hotText === '搜书名、作者或关键词') {
@@ -486,18 +561,37 @@ async function loadFeed() {
   } catch (e) {
     if (gen === feedGen) {
       const box = document.getElementById('feed');
-      if (box && feed.page === 1) box.querySelectorAll('.skel-card').forEach(n => n.remove());
-      if (more) more.textContent = '加载失败，上滑重试';
+      if (more) more.textContent = '加载失败，点此重试';
     }
   } finally {
     if (gen === feedGen) feed.loading = false;
   }
 }
 
+function bindHomeTabRefresh() {
+  const homeTab = document.querySelector('.tabbar a[data-tab="home"]');
+  if (!homeTab || homeTab.__tapRefresh) return;
+  homeTab.__tapRefresh = true;
+  let busy = false;
+  homeTab.addEventListener('click', e => {
+    const h = location.hash || '#/';
+    if (h !== '#/' && h !== '#/home') return;          // 不在首页就正常跳回首页
+    if (!document.getElementById('feed')) return;       // 榜单/分类等页面不拦
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    refreshFeed().then(() => toast('已为你换一批推荐')).catch(() => toast('刷新失败，稍后再试'))
+      .finally(() => { busy = false; });
+  });
+}
+
 async function refreshFeed() {
   resetFeed();
   const box = document.getElementById('feed');
   if (box) box.innerHTML = '';
+  const rb = document.getElementById('rankBoard'); if (rb) rb.innerHTML = '<div class="rank-mini-grid">' + '<div class="rank-mini sk-mini"></div>'.repeat(8) + '</div>';
+  const hp = document.getElementById('heroPair'); if (hp) hp.innerHTML = '';
   const more = document.getElementById('feedMore');
   if (more) more.textContent = '加载中…';
   await loadFeed();
@@ -842,7 +936,7 @@ function longPressAdd(el) {
 function bindLongPress(root) {
   const scope = root || document;
   if (!scope.querySelectorAll) return;
-  scope.querySelectorAll('.big-card, .fc').forEach(el => {
+  scope.querySelectorAll('.big-card, .fc, .rank-mini, .hero-big').forEach(el => {
     if (el.dataset.lpBound) return;
     el.dataset.lpBound = '1';
     let tm = 0;
@@ -863,7 +957,7 @@ function bindLongPress(root) {
 }
 document.addEventListener('click', e => {
   if (Date.now() < lpUntil) {
-    const hit = e.target && e.target.closest ? e.target.closest('.big-card, .fc, .sh-item') : null;
+    const hit = e.target && e.target.closest ? e.target.closest('.big-card, .fc, .rank-mini, .hero-big, .sh-item') : null;
     if (hit) { e.preventDefault(); e.stopPropagation(); }
   }
 }, true);
@@ -4340,6 +4434,7 @@ window.onVolumePage = d => { if (!document.body.classList.contains('reading') ||
   try { site = await api('/api/site'); } catch (e) { }
   if (site.site_name) document.title = site.site_name;
 
+  bindHomeTabRefresh();
   window.addEventListener('hashchange', route);
   await route();
   checkPushNotify();
