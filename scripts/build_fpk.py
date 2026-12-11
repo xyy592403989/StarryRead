@@ -75,6 +75,13 @@ def stage(platform: str) -> Path:
     tmp = Path(tempfile.mkdtemp(prefix=f"novelsite-{platform}-"))
     pkg = tmp / "pkg"
     shutil.copytree(FPK, pkg)
+    # 内置 wheel 里 pypdfium2 / Pillow 带平台二进制，按架构只留对应的一份
+    for wheel in (pkg / "app" / "wheels").glob("*.whl"):
+        name = wheel.name.lower()
+        if platform == "x86" and ("aarch64" in name or "arm64" in name):
+            wheel.unlink()
+        elif platform == "arm" and ("x86_64" in name or "amd64" in name):
+            wheel.unlink()
     manifest = pkg / "manifest"
     lines = manifest.read_text(encoding="utf-8").splitlines()
     lines = [f"platform={platform}" if x.startswith("platform=") else x for x in lines]

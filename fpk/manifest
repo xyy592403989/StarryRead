@@ -1,7 +1,7 @@
 appname=novelsite
-version=1.22.0
+version=2.0.0
 display_name=星空书城
-desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
+desc=自建小说漫画阅读站：手机端书城/漫画/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
 platform=all
 install_dep_apps=python312
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=1.19.19：恢复站长上传/编辑/删除书籍权限；新增书源 JSON 导入与手机端书源搜索阅读；修复字号/字体/行距设置在重启后被重置。
+changelog=2.0.0：改为纯本地书库：NAS 里的 TXT/EPUB 自动进书城，PDF 漫画自动进新增的「漫画」底栏；后台可扫描、增量更新、删除索引；搜索与书城/漫画分开。

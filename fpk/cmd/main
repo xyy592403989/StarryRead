@@ -19,7 +19,6 @@ start_app() {
   DATA_DIR="${TRIM_PKGVAR}/data" \
   TRUST_PROXY="${TRUST_PROXY:-1}" \
   TRUSTED_PROXY_IPS="${TRUSTED_PROXY_IPS:-}" \
-  SOURCE_SEED="${SOURCE_SEED:-1}" \
   SERVICE_PORT="${PORT}" \
   ADMIN_PASSWORD="${ADMIN_PASSWORD:-admin}" \
   nohup python3 -m uvicorn main:app --host 0.0.0.0 --port "${PORT}" >> "${LOGFILE}" 2>&1 &

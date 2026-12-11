@@ -17,6 +17,7 @@ function pushHistory(book, chapterTitle, chapterId) {
 }
 const getProgress = id => localStorage.getItem('novel:progress:' + id) || '';
 const getProgressAt = id => Number(localStorage.getItem('novel:progressAt:' + id) || 0);
+const comicProgress = id => Number(localStorage.getItem('novel:comic:' + id) || 0);
 const setProgress = (id, cid) => {
   localStorage.setItem('novel:progress:' + id, String(cid));
   localStorage.setItem('novel:progressAt:' + id, String(Date.now()));
@@ -1267,16 +1268,23 @@ async function renderMine() {
 
 // ---------- 详情 / 阅读 ----------
 async function renderBook(id) {
-  headerBack('书籍详情');
+  if (sessionStorage.getItem('novel:fromReader') === '1') {
+    sessionStorage.removeItem('novel:fromReader');
+    header.style.display = '';
+    header.innerHTML = `<div class="hd-row"><button class="hd-back" onclick="go('#/')">‹</button><div class="hd-title">书籍详情</div></div>`;
+  } else {
+    headerBack('书籍详情');
+  }
   window.scrollTo(0, 0);
   const d = await api('/api/books/' + id);
   const b = d.book, chs = d.chapters || [];
   track('detail', b.id);
   const done = String(b.status || '') === '完结';
+  const isComic = String(b.kind || 'text') === 'comic';
   const firstCid = chs[0] ? chs[0].id : 0;
   let pcid = getProgress(b.id) || firstCid;
   let remoteCh = 0;
-  if (uTok()) {
+  if (uTok() && !isComic) {
     try {
       const pg = await api('/api/progress?book=' + b.id);
       if (pg && pg.login && pg.last_ch) remoteCh = Number(pg.last_ch);
@@ -1301,18 +1309,19 @@ async function renderBook(id) {
         <div class="tags">
           <span class="tag orange">${b.rating ? b.rating + '分' : '暂无评分'}${b.rating_count ? ' · ' + b.rating_count + '人评' : ''}</span>
           <span class="tag">${heat(b.views)}人在读</span>
-          <span class="tag">${chs.length}章</span>
+          <span class="tag">${isComic ? ((b.page_count || 0) + '页漫画') : (chs.length + '章')}</span>
         </div>
       </div>
     </div>
     <div class="card detail-action-card">
       <div class="detail-actions">
-        ${pcid ? `<a class="btn detail-read" href="#/read/${pcid}">${getProgress(b.id) ? '继续阅读' : '开始阅读'}</a>`
-          : '<span class="btn detail-read disabled">暂无章节</span>'}
+        ${isComic ? `<a class="btn detail-read" href="#/comic/${b.id}">${comicProgress(b.id) ? '继续看' : '开始看'}</a>`
+          : (pcid ? `<a class="btn detail-read" href="#/read/${pcid}">${getProgress(b.id) ? '继续阅读' : '开始阅读'}</a>`
+          : '<span class="btn detail-read disabled">暂无章节</span>')}
         <div class="detail-mini">
           <button class="btn ghost" id="favBtn">${inShelf(b.id) ? '已在书架' : '加入书架'}</button>
           <button class="btn ghost" id="shareBtn">分享</button>
-          <button class="btn ghost dl-btn" id="dlBookBtn" data-dl-book="${b.id}">${dlRingHTML('small')}<span class="dl-label">下载全本</span></button>
+          ${isComic ? '' : `<button class="btn ghost dl-btn" id="dlBookBtn" data-dl-book="${b.id}">${dlRingHTML('small')}<span class="dl-label">下载全本</span></button>`}
         </div>
       </div>
     </div>
@@ -1334,6 +1343,8 @@ async function renderBook(id) {
       </div>
       <div class="cm-more" id="cmMore">查看全部评论 ›</div>
     </div>
+    ${isComic ? `<div class="card" style="padding:16px 14px"><div style="font-size:14px;color:#8f8f99;margin-bottom:8px">漫画</div>
+      <div style="font-size:14px;line-height:1.8;color:#3a3a42">共 ${b.page_count || 0} 页，点击上方按钮开始看。</div></div>` : `
     <div class="card" style="padding:14px 14px 4px">
       <div style="display:flex;justify-content:space-between;margin-bottom:6px">
         <span style="font-size:14px;color:#8f8f99">目录</span>
@@ -1343,7 +1354,7 @@ async function renderBook(id) {
         <span>${esc(c.title)}</span><span class="n">${c.idx}</span></a>`).join('')
         : '<div class="empty" style="padding:24px">这本还没有章节</div>'}</div>
       ${chs.length > 60 ? `<button class="btn ghost" id="chMore" style="width:100%;margin:8px 0 12px">显示全部 ${chs.length} 章</button>` : ''}
-    </div>`;
+    </div>`}`;
   loadComments(document.getElementById('cmList'), b.id, 0, 3);
   const cmSendBtn = document.getElementById('cmSend');
   if (cmSendBtn) cmSendBtn.onclick = () => sendComment(b.id, 0, document.getElementById('cmInput'));
@@ -1391,12 +1402,13 @@ function rdBack() {
   if (rdBackLock) return;
   rdBackLock = true;
   setTimeout(() => { rdBackLock = false; }, 700);
-  try {
-    if (history.length > 1) history.back();
-    else if (rd && rd.book && rd.book.id) go('#/book/' + rd.book.id);
-  } catch (e) {
-    if (rd && rd.book && rd.book.id) go('#/book/' + rd.book.id);
-  }
+  const bid = rd && rd.book && rd.book.id;
+  if (!bid) { try { history.back(); } catch (e) { } return; }
+  // 回到详情页，不再沿章节历史一页页倒退
+  sessionStorage.setItem('novel:fromReader', '1');
+  const h = '#/book/' + bid;
+  try { history.replaceState(null, '', h); route(); }
+  catch (e) { location.hash = h; }
 }
 let rdNotes = {};
 let rdClock = null;
@@ -2690,6 +2702,75 @@ const rowCard = b => `<a class="row" href="#/book/${b.id}">
     <div class="d"><span class="tag">${esc(b.status || '连载')}</span> ${esc(b.intro || '暂无简介')}</div>
   </div></a>`;
 
+const comicCard = b => `<a class="comic-card" href="#/comic/${b.id}">
+  <div class="cc-cover">${coverBlock(b)}<span class="cc-badge">${b.page_count || 0} 页</span></div>
+  <div class="cc-body"><div class="cc-title">${esc(b.title)}</div>
+    <div class="cc-sub">${esc(b.author || '佚名')} · ${esc(b.status || '连载')}</div></div></a>`;
+
+async function renderComics(q) {
+  header.style.display = '';
+  header.innerHTML = '<div class="hd-row"><div class="hd-title">漫画</div></div>';
+  setTab('comic');
+  document.body.classList.remove('reading');
+  window.scrollTo(0, 0);
+  q = q || '';
+  const d = await api('/api/books?kind=comic&size=60' + (q ? '&q=' + encodeURIComponent(q) : ''));
+  const items = d.items || [];
+  view.innerHTML = `
+    <div class="searchbox" style="margin-top:4px">
+      <input id="comicQ" placeholder="搜漫画名、作者" value="${esc(q)}" autocomplete="off">
+      <button class="btn" id="comicGo">搜索</button>
+    </div>
+    <div class="hint" style="padding:2px 2px 10px">漫画来自 NAS 书库里的 PDF 文件，和书城的 TXT/EPUB 分开显示。</div>
+    ${items.length ? `<div class="comic-grid">${items.map(comicCard).join('')}</div>` : '<div class="empty">还没有漫画。把 PDF 放进 NAS 书库，后台扫描后会自动出现在这里。</div>'}`;
+  const input = document.getElementById('comicQ');
+  const goSearch = () => go('#/comics' + (input.value.trim() ? '?q=' + encodeURIComponent(input.value.trim()) : ''));
+  document.getElementById('comicGo').onclick = goSearch;
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') goSearch(); });
+}
+
+let comicScroll = null;
+
+async function renderComic(id) {
+  if (comicScroll) { window.removeEventListener('scroll', comicScroll); comicScroll = null; }
+  header.style.display = 'none';
+  document.body.classList.add('reading');
+  window.scrollTo(0, 0);
+  const d = await api('/api/comics/' + id + '/info');
+  const b = d.book || {}, pages = Number(d.pages || 0);
+  const tok = uTok();
+  const saved = Math.min(Math.max(1, comicProgress(id) || 1), pages || 1);
+  const src = n => '/api/comics/' + id + '/pages/' + n + '.jpg' + (tok ? '?t=' + encodeURIComponent(tok) : '');
+  view.innerHTML = `<div class="comic-reader">
+    <div class="comic-bar">
+      <button class="cb-back" onclick="history.back()" aria-label="返回">‹</button>
+      <div class="cb-title">${esc(b.title || '漫画')}</div>
+      <span class="cb-count" id="comicCount">${saved}/${pages}</span>
+    </div>
+    <div class="comic-pages" id="comicPages">
+      ${Array.from({length: pages}, (_, i) => `<img src="${src(i + 1)}" alt="第 ${i + 1} 页" loading="${i < 2 ? 'eager' : 'lazy'}" decoding="async" data-page="${i + 1}">`).join('')}
+    </div>
+    <div class="comic-page-tip">已到最后一页</div>
+  </div>`;
+  const imgs = Array.from(document.querySelectorAll('#comicPages img'));
+  const count = document.getElementById('comicCount');
+  const update = () => {
+    const y = window.scrollY + 90;
+    let idx = 0;
+    for (let i = 0; i < imgs.length; i++) {
+      const r = imgs[i].getBoundingClientRect();
+      if (r.top + window.scrollY <= y) idx = i; else break;
+    }
+    const page = idx + 1;
+    count.textContent = page + '/' + pages;
+    localStorage.setItem('novel:comic:' + id, String(page));
+  };
+  comicScroll = () => { if (!comicScroll) return; requestAnimationFrame(update); };
+  window.addEventListener('scroll', comicScroll, { passive: true });
+  if (saved > 1) setTimeout(() => { const im = imgs[saved - 1]; if (im) im.scrollIntoView({ block: 'start' }); update(); }, 350);
+  update();
+}
+
 function renderSearch(q) {
   q = q || '';
   headerBack('搜索');
@@ -2703,8 +2784,7 @@ function renderSearch(q) {
       <button class="set-chip" data-sm="full">正文全文</button>
     </div>
     <div id="sug" class="sug-list"></div>
-    <div id="result"></div>
-    <div id="srcResult"></div>`;
+    <div id="result"></div>`;
   const input = document.getElementById('q');
   const sug = document.getElementById('sug');
   let sugTimer = 0;
@@ -2747,8 +2827,7 @@ function renderSearch(q) {
     const d = await api('/api/books?q=' + encodeURIComponent(kw) + '&size=30');
     box.innerHTML = d.items.length
       ? `<div class="card list">${d.items.map(rowCard).join('')}</div>`
-      : '<div class="empty">本站书库还没有这本书，正在从书源里找…</div>';
-    loadSourceSearch(kw);
+      : '<div class="empty">本站书库还没有这本书。把 TXT 放进 NAS 书库目录，后台扫描后就能看。</div>';
   };
   sug.innerHTML = ''; showHot();
   input.addEventListener('input', () => {
@@ -2829,242 +2908,6 @@ async function renderTags() {
   };
 }
 
-// ---------- 路由 ----------
-function srcCardHtml(x) {
-  return `<a class="set-row" style="display:block;text-decoration:none;color:inherit" href="#/source-book?sid=${x.source_id}&u=${encodeURIComponent(x.url)}">
-    <div style="display:flex;gap:10px;align-items:flex-start">
-      ${x.cover ? `<img src="${esc(x.cover)}" alt="" style="width:44px;height:58px;object-fit:cover;border-radius:6px;flex:none" loading="lazy">` : ''}
-      <div style="min-width:0;flex:1">
-        <div style="font-size:15px;color:#222;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</div>
-        <div style="font-size:12px;color:#888;margin-top:3px">${esc(x.author || '佚名')} · ${esc(x.source_name || '')}</div>
-        <div style="font-size:12px;color:#999;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.intro || '')}</div>
-      </div>
-    </div></a>`;
-}
-
-// 流式搜索：先到的结果先显示，慢源不再卡住整页
-async function streamSourceSearch(kw, onBatch, onDone) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 22000);
-  try {
-    const r = await fetch('/api/source/search/stream?q=' + encodeURIComponent(kw), { signal: ctrl.signal });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const rd = r.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await rd.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const chunk = buf.slice(0, i);
-        buf = buf.slice(i + 2);
-        const line = chunk.split('\n').find(l => l.indexOf('data:') === 0);
-        if (!line) continue;
-        let ev;
-        try { ev = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
-        if (ev.t === 'batch') onBatch(ev.d || []);
-        else if (ev.t === 'done') { onDone(ev.d || {}); return; }
-      }
-    }
-    onDone({});
-  } catch (e) {
-    if (e.name === 'AbortError') onDone({ timeout: true });
-    else throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function loadSourceSearch(kw) {
-  const box = document.getElementById('srcResult');
-  if (!box) return;
-  let items = [], seen = new Set(), finished = false;
-  box.innerHTML = '<div class="hint" style="padding:14px 2px" id="srcTip">正在从书源里找…</div><div class="card list" id="srcList" style="display:none"></div>';
-  const tip = () => document.getElementById('srcTip');
-  const listEl = () => document.getElementById('srcList');
-
-  const paintHead = () => {
-    const t = tip();
-    if (!t) return;
-    t.innerHTML = '书源结果 · ' + items.length + ' 本' + (finished ? '' : ' <span style="color:#b0b0b8">（还在搜…）</span>');
-  };
-
-  try {
-      await streamSourceSearch(kw, (batch) => {
-        let n = 0;
-        for (const x of batch) {
-          const k = (x.name || '') + '|' + (x.author || '');
-          if (seen.has(k)) continue;
-          seen.add(k); items.push(x); n++;
-        }
-        if (!n) return;
-        // 增量结果按匹配度重排，避免先到的源把不相关的书顶到前面
-        const rk = (x) => {
-          const nm = String(x.name || '');
-          let v = 0;
-          if (nm === kw) v += 100; else if (nm.indexOf(kw) === 0) v += 60; else if (nm.indexOf(kw) >= 0) v += 30;
-          if (x.author && String(x.author).indexOf(kw) >= 0) v += 15;
-          return v;
-        };
-        items.sort((a, b) => rk(b) - rk(a));
-        const le = listEl();
-        if (le) {
-          le.style.display = '';
-          le.innerHTML = items.map(srcCardHtml).join('');
-        }
-        paintHead();
-      }, (d) => {
-        finished = true;
-        const le = listEl();
-        if (!items.length) {
-          const st = d.stats || {};
-          const errs = d.errors || [];
-          const dnsN = errs.filter(e => e.kind === 'dns').length;
-          let m = '书源里没有找到「' + esc(kw) + '」';
-          if (d.timeout) m = '搜索超时了，换个关键词再试';
-          else if (dnsN && dnsN >= (st.checked || 0) && dnsN > 0) m = '所有书源域名都解析失败（' + dnsN + ' 个），请检查 NAS 容器网络或 DNS';
-          else if (errs.length && (st.ok || 0) > 0) m = '已尝试 ' + (st.checked || 0) + ' 个书源，其中 ' + errs.length + ' 个请求失败，没有匹配结果';
-          else if (!errs.length && st.checked) m = '已搜索 ' + (st.ok || 0) + ' 个书源，没有这本书';
-          box.innerHTML = '<div class="hint" style="padding:8px 2px">' + m + '</div>';
-          return;
-        }
-        paintHead();
-      });
-    } catch (e) {
-      if (!items.length) box.innerHTML = '<div class="hint" style="padding:8px 2px">书源搜索失败：' + esc(e.message) + '</div>';
-      else paintHead();
-  }
-}
-
-async function renderSourceBook(sid, url) {
-  headerBack('书源详情');
-  view.innerHTML = '<div class="empty">正在读取书源…</div>';
-  let d = null;
-  try {
-    d = await api('/api/source/book?source_id=' + sid + '&url=' + encodeURIComponent(url));
-  } catch (e) {
-    view.innerHTML = `<div class="empty">这个源暂时打不开（${esc(e.message || '')}）<br><br>
-      <button class="btn" id="swFromErr" style="max-width:200px;margin:0 auto">换个书源试试</button></div>`;
-    const b = document.getElementById('swFromErr');
-    if (b) b.onclick = () => pickAlternative(sid, url, '', '');
-    return;
-  }
-  view.innerHTML = `<div style="padding:18px 16px 8px;display:flex;gap:14px">
-      ${d.cover ? `<img src="${esc(d.cover)}" alt="" style="width:92px;height:122px;object-fit:cover;border-radius:8px;flex:none">` : ''}
-      <div style="min-width:0">
-        <div style="font-size:22px;font-weight:700;line-height:1.3">${esc(d.name || '未命名')}</div>
-        <div style="font-size:13px;color:#888;margin-top:8px">${esc(d.author || '佚名')} · 来源：${esc(d.source_name || '')}</div>
-        <div style="font-size:12px;color:#999;margin-top:6px">${(d.chapters || []).length} 章</div>
-        <button class="mini" id="swBtn" style="margin-top:8px">换源</button>
-      </div></div>
-    <div style="padding:0 16px 12px;font-size:13px;color:#666;line-height:1.8">${esc(d.intro || '')}</div>
-    <div class="card list" id="srcChList" style="margin:8px 16px 18px"></div>`;
-  const sw = document.getElementById('swBtn');
-  if (sw) sw.onclick = () => pickAlternative(sid, url, d.name || '', d.author || '');
-  // 章节可能上千条，分批渲染，手机上不卡
-  const list = d.chapters || [];
-  const box = document.getElementById('srcChList');
-  let shown = 0;
-  const BATCH = 120;
-  const more = document.createElement('button');
-  more.className = 'btn ghost';
-  more.style.margin = '10px 0 4px';
-  const draw = () => {
-    if (!list.length) { box.innerHTML = '<div class="empty">这个源没有解析到目录</div>'; return; }
-    const frag = document.createDocumentFragment();
-    for (let i = shown; i < Math.min(list.length, shown + BATCH); i++) {
-      const c = list[i];
-      const a = document.createElement('a');
-      a.className = 'set-row';
-      a.style.cssText = 'display:block;text-decoration:none;color:#333';
-      a.textContent = c.title || ('第 ' + (i + 1) + ' 章');
-      a.href = '#/source-read?sid=' + sid + '&u=' + encodeURIComponent(c.url) + '&b=' + encodeURIComponent(url) + '&i=' + i;
-      frag.appendChild(a);
-    }
-    box.appendChild(frag);
-    shown = Math.min(list.length, shown + BATCH);
-    if (shown >= list.length) { if (more.parentNode) more.remove(); }
-    else more.textContent = '显示更多（还有 ' + (list.length - shown) + ' 章）';
-  };
-  more.onclick = draw;
-  if (box && list.length) { draw(); if (shown < list.length) box.appendChild(more); }
-}
-
-async function pickAlternative(sid, url, name, author) {
-  if (!name) {
-    const v = prompt('要换哪本书？输入书名');
-    if (!v) return;
-    name = v.trim();
-  }
-  toast('正在找其他书源…');
-  try {
-    const d = await api('/api/source/alternatives?name=' + encodeURIComponent(name) + '&author=' + encodeURIComponent(author || '') + '&source_id=' + sid + '&url=' + encodeURIComponent(url || ''));
-    const items = d.items || [];
-    if (!items.length) { toast('没有找到其他书源'); return; }
-    const box = document.createElement('div');
-    box.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:999;display:flex;align-items:flex-end';
-    box.innerHTML = `<div style="background:#fff;width:100%;max-height:70vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px 16px calc(14px + env(safe-area-inset-bottom))">
-      <div style="font-size:15px;font-weight:600;margin-bottom:10px">换个书源（${items.length} 个）</div>
-      ${items.map((x, i) => `<button class="set-row" data-alt="${i}" style="display:block;width:100%;text-align:left;border:0;background:none;padding:10px 0;border-bottom:1px solid #f2f2f4">
-        <div style="font-size:14px;color:#222">${esc(x.name)}</div>
-        <div style="font-size:12px;color:#999;margin-top:2px">${esc(x.author || '佚名')} · ${esc(x.source_name || '')}</div></button>`).join('')}
-      <button class="btn ghost" id="altCancel" style="margin-top:12px">取消</button></div>`;
-    document.body.appendChild(box);
-    box.querySelectorAll('[data-alt]').forEach(b => b.onclick = () => {
-      const x = items[Number(b.getAttribute('data-alt'))];
-      box.remove();
-      location.hash = '#/source-book?sid=' + x.source_id + '&u=' + encodeURIComponent(x.url);
-    });
-    const cancel = box.querySelector('#altCancel');
-    if (cancel) cancel.onclick = () => box.remove();
-    box.onclick = e => { if (e.target === box) box.remove(); };
-  } catch (e) { toast('换源失败：' + e.message); }
-}
-
-function goSourceRead(sid, u, b, i) {
-  const h = '#/source-read?sid=' + sid + '&u=' + encodeURIComponent(u) + '&b=' + encodeURIComponent(b) + '&i=' + i;
-  if (location.hash.indexOf('#/source-read') === 0) {
-    try { history.replaceState(null, '', h); } catch (e) { location.hash = h; return; }
-    route(); return;
-  }
-  location.hash = h;
-}
-
-async function renderSourceRead(sid, u, b, i) {
-  if (window.SourceReader) {
-    headerBack('');
-    try { await window.SourceReader.open({ sid: sid, u: u, b: b, i: i }); return; } catch (e) { }
-  }
-  headerBack('书源阅读');
-  view.innerHTML = '<div class="empty">正在读取正文…</div>';
-  let d = null;
-  try {
-    d = await api('/api/source/chapter?source_id=' + sid + '&url=' + encodeURIComponent(u) + '&book_url=' + encodeURIComponent(b) + '&index=' + i);
-  } catch (e) {
-    view.innerHTML = `<div class="empty">这一章没读出来（${esc(e.message || '')}）<br><br>
-      <button class="btn" id="swReadErr" style="max-width:200px;margin:0 auto">换个书源试试</button></div>`;
-    const btn = document.getElementById('swReadErr');
-    if (btn) btn.onclick = () => pickAlternative(sid, b, '', '');
-    return;
-  }
-  const paras = (d.content || '').split(/\n+/).filter(x => x.trim());
-  view.innerHTML = `<div style="padding:16px 18px 110px">
-      <div style="font-size:15px;color:#888;margin-bottom:12px">${esc(d.title || '')}</div>
-      <div class="source-content" style="font-size:${getFont()}px;line-height:${getLH()};color:#1d1d1f">${paras.map(x => `<p style="margin:0 0 ${getPM()}em">${esc(x)}</p>`).join('') || '<div class="empty">这个源没有解析到正文（可能需登录或规则不支持）</div>'}</div>
-    </div>
-    <div style="position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #eee;display:flex;gap:8px;z-index:20">
-      <button class="btn ghost" id="srcPrev" style="flex:1" ${d.prev_url ? '' : 'disabled'}>上一章</button>
-      <button class="btn ghost" id="srcSwitch" style="flex:none;padding:0 14px">换源</button>
-      <button class="btn" id="srcNext" style="flex:1" ${d.next_url ? '' : 'disabled'}>下一章</button>
-    </div>`;
-  const prev = document.getElementById('srcPrev'), next = document.getElementById('srcNext'), sw = document.getElementById('srcSwitch');
-  if (prev && d.prev_url) prev.onclick = () => goSourceRead(sid, d.prev_url, b, Math.max(0, i - 1));
-  if (next && d.next_url) next.onclick = () => goSourceRead(sid, d.next_url, b, i + 1);
-  if (sw) sw.onclick = () => pickAlternative(sid, b, '', '');
-}
-
 async function route() {
   const hash = location.hash || '#/';
   try { if (window.UiNative) window.UiNative.immersive(hash.indexOf('#/read') === 0); } catch (e) { }
@@ -3072,11 +2915,8 @@ async function route() {
   const path = hash.replace(/^#\//, '');
   const parts = path.split('?')[0].split('/');
   const q = new URLSearchParams(path.split('?')[1] || '').get('q') || '';
-  const sp = new URLSearchParams(path.split('?')[1] || '');
+  if (comicScroll) { window.removeEventListener('scroll', comicScroll); comicScroll = null; }
   document.body.classList.remove('reading');
-  if (window.SourceReader && window.SourceReader.isOpen() && hash.indexOf('#/source-read') !== 0) {
-    try { window.SourceReader.close(); } catch (e) { }
-  }
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.remove('active'));
   view.innerHTML = '';
   if (OFFLINE) {
@@ -3093,6 +2933,8 @@ async function route() {
     else if (parts[0] === 'author' && parts[1]) { setTab('home'); await renderAuthor(decodeURIComponent(parts[1])); }
     else if (parts[0] === 'read' && parts[1]) { setTab('home'); await renderRead(parts[1]); }
     else if (parts[0] === 'read-book' && parts[1]) { setTab('mine'); await openBookLast(parts[1]); }
+    else if (parts[0] === 'comics') { setTab('comic'); await renderComics(q); }
+    else if (parts[0] === 'comic' && parts[1]) { setTab('comic'); await renderComic(Number(parts[1])); }
     else if (parts[0] === 'shelf') { setTab('shelf'); await renderShelf('shelf'); }
     else if (parts[0] === 'history') { setTab('shelf'); await renderShelf('history'); }
     else if (parts[0] === 'mine') { setTab('mine'); await renderMine(); }
@@ -3104,8 +2946,6 @@ async function route() {
     else if (parts[0] === 'tags') { setTab('home'); await renderTags(); }
     else if (parts[0] === 'search') { setTab('home'); renderSearch(q); }
     else if (parts[0] === 'collection' && parts[1]) { setTab('home'); await renderCollection(parts[1]); }
-    else if (parts[0] === 'source-book' && sp.get('sid') && sp.get('u')) { setTab('home'); await renderSourceBook(Number(sp.get('sid')), sp.get('u')); }
-    else if (parts[0] === 'source-read' && sp.get('sid') && sp.get('u')) { setTab('home'); await renderSourceRead(Number(sp.get('sid')), sp.get('u'), sp.get('b') || '', Number(sp.get('i') || 0)); }
     else { setTab('home'); await renderHome('推荐'); }
   } catch (e) {
     view.innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`;

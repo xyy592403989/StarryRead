@@ -15,12 +15,11 @@ RUN pip install --no-cache-dir \
     "python-multipart>=0.0.9" \
     "websocket-client>=1.8,<2" \
     "cryptography>=45,<52" \
-    "beautifulsoup4>=4.13,<5" \
-    "soupsieve>=2.6,<3"
+    "pypdfium2>=5.15,<6" \
+    "Pillow>=10,<12"
 
 ENV DATA_DIR=/data \
     ADMIN_PASSWORD=tomato123 \
-    SOURCE_SEED=1 \
     TZ=Asia/Shanghai
 
 VOLUME ["/data"]

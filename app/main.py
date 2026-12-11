@@ -32,7 +32,6 @@ from pathlib import Path
 
 from migrations import SCHEMA_VERSION, apply_migrations
 from discover import start_responder as start_discovery_responder
-import sources as source_engine
 from typing import Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
@@ -46,6 +45,9 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR = DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
+COMIC_UPLOAD_DIR = DATA_DIR / "comic_uploads"
+COMIC_UPLOAD_DIR.mkdir(exist_ok=True)
+LIBRARY_DEFAULT_DIR = (os.environ.get("LIBRARY_DIR") or str(DATA_DIR / "library")).strip()
 DB_PATH = DATA_DIR / "app.db"
 ADMIN_ENV_PWD = (os.environ.get("ADMIN_PASSWORD") or "").strip()
 TRUST_PROXY = (os.environ.get("TRUST_PROXY") or "0").strip().lower() in ("1", "true", "yes", "on")
@@ -315,6 +317,7 @@ def book_visible(book, tok=""):
 
 
 PUB_BOOKS = ("b.public=1 AND b.review_status='approved' AND (COALESCE(b.publish_at,'')='' OR b.publish_at<=datetime('now','localtime'))")
+TEXT_BOOKS = PUB_BOOKS + " AND COALESCE(b.kind,'text')='text'"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories(
@@ -337,8 +340,23 @@ CREATE TABLE IF NOT EXISTS books(
     owner_id INTEGER DEFAULT 0,
     publish_at TEXT DEFAULT '',
     public INTEGER DEFAULT 1,
-    review_status TEXT DEFAULT 'approved'
+    review_status TEXT DEFAULT 'approved',
+    kind TEXT DEFAULT 'text',
+    file_path TEXT DEFAULT '',
+    page_count INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS library_files(
+    path TEXT PRIMARY KEY,
+    book_id INTEGER DEFAULT 0,
+    mtime REAL DEFAULT 0,
+    size INTEGER DEFAULT 0,
+    encoding TEXT DEFAULT '',
+    status TEXT DEFAULT 'ok',
+    error TEXT DEFAULT '',
+    added_at TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_library_book ON library_files(book_id);
 CREATE TABLE IF NOT EXISTS chapters(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     book_id INTEGER NOT NULL,
@@ -588,6 +606,12 @@ def init_db():
             c.execute("ALTER TABLE books ADD COLUMN public INTEGER DEFAULT 1")
         if "review_status" not in bcols:
             c.execute("ALTER TABLE books ADD COLUMN review_status TEXT DEFAULT 'approved'")
+        if "kind" not in bcols:
+            c.execute("ALTER TABLE books ADD COLUMN kind TEXT DEFAULT 'text'")
+        if "file_path" not in bcols:
+            c.execute("ALTER TABLE books ADD COLUMN file_path TEXT DEFAULT ''")
+        if "page_count" not in bcols:
+            c.execute("ALTER TABLE books ADD COLUMN page_count INTEGER DEFAULT 0")
         chcols = [r[1] for r in c.execute("PRAGMA table_info(chapters)").fetchall()]
         if "status" not in chcols:
             c.execute("ALTER TABLE chapters ADD COLUMN status INTEGER DEFAULT 1")
@@ -1007,13 +1031,7 @@ def auto_cover(title, author=""):
 async def lifespan(_app: FastAPI):
     init_db()
     try:
-        source_engine.install_dns_fallback()
-    except Exception:
-        pass
-    source_engine.init_sources()
-    source_engine.seed_if_empty()
-    try:
-        source_engine.refresh_supported()
+        Path(_library_dir()).mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
     migrate_internal_tts_dirs()
@@ -1116,7 +1134,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.22.0"
+APP_VERSION = "2.0.0"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1628,24 +1646,27 @@ def home():
         cats = rows(c, "SELECT id,name FROM categories ORDER BY sort, id")
         banners = []
         hot = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
-                      "FROM books b WHERE " + PUB_BOOKS + " ORDER BY b.views DESC, b.id DESC LIMIT 12")
+                      "FROM books b WHERE " + TEXT_BOOKS + " ORDER BY b.views DESC, b.id DESC LIMIT 12")
         fresh = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
-                       "FROM books b WHERE " + PUB_BOOKS + " ORDER BY b.id DESC LIMIT 12")
+                       "FROM books b WHERE " + TEXT_BOOKS + " ORDER BY b.id DESC LIMIT 12")
         feed_ads = []
     return {"banners": banners, "categories": cats, "hot": hot, "fresh": fresh, "feed_ads": feed_ads}
 
 
 @app.get("/api/books")
-def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
+def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20, kind: str = "text"):
     page = max(1, page)
     size = min(50, max(1, size))
-    ck = "books:%s:%s:%s" % (category_id, page, size)
+    kind = (kind or "text").strip().lower()
+    if kind not in ("text", "comic", "all"):
+        kind = "text"
+    ck = "books:%s:%s:%s:%s" % (category_id, page, size, kind)
     if not q.strip():
         hit = cache_get(ck)
         if hit is not None:
             return hit
     with db() as c:
-        where = ["(" + PUB_BOOKS + ")"]
+        where = ["(" + (PUB_BOOKS if kind in ("comic", "all") else TEXT_BOOKS) + ")"]
         params = []
         if category_id:
             where.append("category_id=?")
@@ -1653,9 +1674,13 @@ def book_list(category_id: int = 0, q: str = "", page: int = 1, size: int = 20):
         if q.strip():
             where.append("(title LIKE ? OR author LIKE ?)")
             params += [f"%{q.strip()}%", f"%{q.strip()}%"]
+        if kind == "comic":
+            where.append("(COALESCE(b.kind,'text')='comic')")
+        elif kind == "all":
+            pass
         w = (" WHERE " + " AND ".join(where)) if where else ""
         total = c.execute("SELECT COUNT(*) FROM books b" + w, params).fetchone()[0]
-        order, extra = "b.views DESC, b.id DESC", []
+        order, extra = "b.created_at DESC, b.id DESC" if kind == "comic" else "b.views DESC, b.id DESC", []
         if q.strip():
             order = "CASE WHEN b.title=? THEN 0 WHEN b.title LIKE ? THEN 1 ELSE 2 END, b.views DESC, b.id DESC"
             extra = [q.strip(), q.strip() + "%"]
@@ -1689,7 +1714,7 @@ def build_recommend(liked_ids=None, seen_ids=None, seed=0, page=1, size=8, dis_i
 
     with db() as c:
         books = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
-                        "FROM books b WHERE " + PUB_BOOKS)
+                        "FROM books b WHERE " + TEXT_BOOKS)
         liked_cats = set()
         if liked_ids:
             liked_cats = {r["category_id"] for r in c.execute(
@@ -1790,6 +1815,59 @@ def book_detail(book_id: int, x_user_token: str = Header(default="")):
     book["comment_count"] = cc or 0
     book["tags"] = [t for t in re.split(r"[,,/、\s]+", book.get("tags") or "") if t][:6]
     return {"book": book, "chapters": ch, "chapter_total": len(ch)}
+
+
+def _comic_source(book_id: int):
+    with db() as c:
+        b = c.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+        if not b or (b["kind"] or "text") != "comic":
+            raise HTTPException(404, "漫画不存在")
+        row = c.execute("SELECT path FROM library_files WHERE book_id=? AND status='ok' ORDER BY updated_at DESC LIMIT 1", (book_id,)).fetchone()
+        path = (row["path"] if row else (b["file_path"] or ""))
+    if not path or Path(path).suffix.lower() != ".pdf" or not Path(path).is_file():
+        raise HTTPException(404, "漫画文件不存在")
+    return dict(b), Path(path)
+
+
+@app.get("/api/comics/{book_id}/info")
+def comic_info(book_id: int, x_user_token: str = Header(default="")):
+    b, path = _comic_source(book_id)
+    if not book_visible(b, x_user_token):
+        raise HTTPException(404, "漫画不存在")
+    try:
+        pages = int(b["page_count"] or 0) or _pdf_page_count(str(path))
+    except Exception as e:
+        raise HTTPException(500, "PDF 读取失败：" + str(e))
+    book = dict(b)
+    book["tags"] = [t for t in re.split(r"[,,/、\s]+", book.get("tags") or "") if t][:6]
+    return {"book": book, "pages": pages}
+
+
+@app.get("/api/comics/{book_id}/pages/{page}.jpg")
+def comic_page(book_id: int, page: int, x_user_token: str = Header(default=""), t: str = ""):
+    b, path = _comic_source(book_id)
+    if not book_visible(b, x_user_token or t):
+        raise HTTPException(404, "漫画不存在")
+    pages = int(b["page_count"] or 0) or _pdf_page_count(str(path))
+    if page < 1 or page > pages:
+        raise HTTPException(404, "页码超出范围")
+    out = COMIC_CACHE / str(book_id) / ("%04d.jpg" % page)
+    if not out.exists():
+        try:
+            _pdf_render_to(str(path), page, out, 1400)
+        except Exception as e:
+            raise HTTPException(500, "PDF 渲染失败：" + str(e))
+    if not out.exists() or out.stat().st_size <= 0:
+        raise HTTPException(500, "PDF 渲染失败")
+    return FileResponse(str(out), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/comics/{book_id}/download")
+def comic_download(book_id: int, x_user_token: str = Header(default=""), t: str = ""):
+    b, path = _comic_source(book_id)
+    if not book_visible(b, x_user_token or t):
+        raise HTTPException(404, "漫画不存在")
+    return FileResponse(str(path), media_type="application/pdf", filename=(b["title"] or "漫画") + ".pdf")
 
 
 @app.get("/api/books/{book_id}/toc")
@@ -2037,10 +2115,6 @@ def norm_tags(raw: str) -> str:
     return " ".join(out[:6])
 
 
-class SourceToggleIn(BaseModel):
-    enabled: bool = True
-
-
 class BookIn(BaseModel):
     title: str
     author: str = ""
@@ -2140,126 +2214,103 @@ def admin_book_delete(book_id: int, request: Request, x_admin_token: str = Heade
     with db() as c:
         title = c.execute("SELECT title FROM books WHERE id=?", (book_id,)).fetchone()
         c.execute("DELETE FROM chapters WHERE book_id=?", (book_id,))
+        c.execute("DELETE FROM comments WHERE book_id=?", (book_id,))
+        c.execute("UPDATE library_files SET book_id=0,status='ignored',updated_at=? WHERE book_id=?", (now(), book_id))
         c.execute("DELETE FROM books WHERE id=?", (book_id,))
         _CACHE.clear()
+    shutil.rmtree(COMIC_CACHE / str(book_id), ignore_errors=True)
     audit(request, "删除书籍", (title["title"] if title else "") + "#%d" % book_id)
     return {"ok": True}
 
 
-@app.get("/api/source/search/stream")
-def source_search_stream(q: str = "", source_id: int = 0):
-    """流式书源搜索：边搜边推，先回车快的结果，慢源不阻塞首屏。"""
-    def gen():
-        try:
-            for typ, payload in source_engine.search_sources_stream(q, sid=source_id):
-                yield "data: " + json.dumps({"t": typ, "d": payload}, ensure_ascii=False) + "\n\n"
-        except Exception as e:
-            yield "data: " + json.dumps({"t": "done", "d": {"items": [], "errors": [{"error": str(e)[:120]}], "stats": {}}}, ensure_ascii=False) + "\n\n"
-
-    return StreamingResponse(gen(), media_type="text/event-stream", headers={
-        "Cache-Control": "no-cache, no-transform",
-        "X-Accel-Buffering": "no",
-        "Connection": "keep-alive",
-    })
+class LibraryConfigIn(BaseModel):
+    dir: str = ""
+    recursive: bool = True
+    incremental: bool = True
+    auto: bool = False
 
 
-@app.get("/api/source/search")
-def source_search(q: str = "", source_id: int = 0):
-    q = (q or "").strip()
-    if not q:
-        return {"items": [], "errors": []}
+class LibraryScanIn(BaseModel):
+    dir: str = ""
+    recursive: bool = True
+    incremental: bool = True
+    limit: int = 10000
+
+
+@app.get("/api/admin/library")
+def admin_library(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    cfg = _library_config()
+    with db() as c:
+        files = c.execute("SELECT COUNT(*) FROM library_files WHERE status='ok'").fetchone()[0]
+        books = c.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        last_raw = c.execute("SELECT value FROM settings WHERE key='library_last_scan'").fetchone()
     try:
-        return source_engine.search_sources(q, sid=source_id)
-    except Exception as e:
-        raise HTTPException(500, "书源搜索失败：" + str(e)[:80])
+        last = json.loads(last_raw["value"]) if last_raw and last_raw["value"] else {}
+    except Exception:
+        last = {}
+    return {"config": cfg, "stats": {"files": files, "books": books},
+            "exists": os.path.isdir(cfg["dir"]), "last": last}
 
 
-@app.get("/api/source/book")
-def source_book(source_id: int, url: str):
-    try:
-        return source_engine.get_book(source_id, url)
-    except Exception as e:
-        raise HTTPException(502, "书源详情失败：" + str(e)[:100])
-
-
-@app.get("/api/source/chapter")
-def source_chapter(source_id: int, url: str, book_url: str = "", index: int = -1):
-    try:
-        return source_engine.get_chapter(source_id, url, book_url=book_url, index=index)
-    except Exception as e:
-        raise HTTPException(502, "书源正文失败：" + str(e)[:100])
-
-
-@app.get("/api/source/alternatives")
-def source_alternatives(name: str, author: str = "", source_id: int = 0, url: str = ""):
-    """同一个书名在其他书源里的版本，用于换源。"""
-    name = (name or "").strip()
-    if not name:
-        return {"items": []}
-    try:
-        r = source_engine.search_sources(name, limit=30)
-    except Exception as e:
-        raise HTTPException(500, "换源搜索失败：" + str(e)[:80])
-    out = []
-    for x in r.get("items") or []:
-        if source_id and x.get("source_id") == source_id and x.get("url") == url:
-            continue
-        n = str(x.get("name") or "")
-        if name in n or n in name:
-            out.append(x)
-    return {"items": out[:20]}
-
-
-@app.get("/api/admin/sources")
-def admin_sources(x_admin_token: str = Header(default="")):
+@app.post("/api/admin/library/config")
+def admin_library_config(body: LibraryConfigIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
-    return {"items": source_engine.list_sources()}
+    root = (body.dir or "").strip()
+    if not root:
+        raise HTTPException(400, "扫描目录不能为空")
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_dir',?)", (root,))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_recursive',?)", ("1" if body.recursive else "0",))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_incremental',?)", ("1" if body.incremental else "0",))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_auto',?)", ("1" if body.auto else "0",))
+        c.commit()
+    return {"ok": True, "config": _library_config(), "exists": os.path.isdir(root)}
 
 
-@app.post("/api/admin/sources/import")
-async def admin_sources_import(file: UploadFile = File(...), x_admin_token: str = Header(default="")):
+@app.post("/api/admin/library/scan")
+def admin_library_scan(body: LibraryScanIn, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
-    raw = await file.read()
-    if len(raw) > 12 * 1024 * 1024:
-        raise HTTPException(413, "书源 JSON 不能超过 12MB")
-    try:
-        data = json.loads(raw.decode("utf-8-sig", errors="replace"))
-    except Exception as e:
-        raise HTTPException(400, "JSON 解析失败：" + str(e)[:80])
-    if isinstance(data, dict):
-        data = data.get("sources") or data.get("items") or [data]
-    if not isinstance(data, list):
-        raise HTTPException(400, "书源文件必须是数组")
-    return source_engine.import_sources(data)
+    global LIBRARY_ACTIVE_JOB
+    old = LIBRARY_JOBS.get(LIBRARY_ACTIVE_JOB)
+    if old and old.get("state") == "running":
+        return {"job": LIBRARY_ACTIVE_JOB, "state": "running", "total": old.get("total", 0)}
+    root = (body.dir or _library_dir()).strip()
+    if not os.path.isdir(root):
+        raise HTTPException(400, "目录不存在或应用没有访问权限：" + root)
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_dir',?)", (root,))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_recursive',?)", ("1" if body.recursive else "0",))
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_incremental',?)", ("1" if body.incremental else "0",))
+        c.commit()
+    job_id = uuid.uuid4().hex[:12]
+    LIBRARY_ACTIVE_JOB = job_id
+    LIBRARY_JOBS[job_id] = {"job": job_id, "state": "running", "dir": root, "total": 0, "done": 0,
+                            "added": 0, "updated": 0, "skipped": 0, "failed": 0, "items": [],
+                            "failures": [], "started_at": now(), "finished_at": ""}
+    threading.Thread(target=_library_scan_worker, args=(job_id, root, bool(body.recursive), bool(body.incremental)), daemon=True).start()
+    return {"job": job_id, "state": "running", "dir": root}
 
 
-@app.post("/api/admin/sources/{sid}/toggle")
-def admin_source_toggle(sid: int, body: SourceToggleIn, x_admin_token: str = Header(default="")):
+@app.get("/api/admin/library/scan/status")
+def admin_library_scan_status(job: str = "", x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
-    source_engine.toggle_source(sid, body.enabled)
-    return {"ok": True}
+    jid = job or LIBRARY_ACTIVE_JOB
+    j = LIBRARY_JOBS.get(jid)
+    if not j:
+        raise HTTPException(404, "扫描任务不存在")
+    return j
 
 
-@app.delete("/api/admin/sources/{sid}")
-def admin_source_delete(sid: int, x_admin_token: str = Header(default="")):
+@app.get("/api/admin/library/files")
+def admin_library_files(limit: int = 100, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
-    source_engine.delete_source(sid)
-    return {"ok": True}
-
-
-@app.post("/api/admin/sources/{sid}/test")
-def admin_source_test(sid: int, q: str = "红楼梦", x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token, "owner")
-    return source_engine.search_sources(q, sid=sid, limit=1)
-
-
-@app.post("/api/admin/sources/enable-all")
-def admin_sources_enable_all(body: dict, x_admin_token: str = Header(default="")):
-    """被自动降权的死源可一键重新启用，只挑可解析的源。"""
-    require_admin(x_admin_token, "owner")
-    only_supported = 1 if int(body.get("supported_only", 1)) else 0
-    n = source_engine.enable_all(only_supported=bool(only_supported))
-    return {"ok": True, "count": n}
+    limit = max(1, min(int(limit or 100), 500))
+    with db() as c:
+        items = rows(c, "SELECT l.path,l.book_id,l.mtime,l.size,l.status,l.error,l.updated_at,b.title "
+                        "FROM library_files l LEFT JOIN books b ON b.id=l.book_id "
+                        "ORDER BY l.updated_at DESC LIMIT ?", (limit,))
+    return {"items": items}
 
 
 @app.get("/api/admin/books/{book_id}/chapters")
@@ -2648,7 +2699,7 @@ def _compress_upload(raw: bytes, ext: str) -> str:
 
 # ---------------- 书籍文件导入（本地上传 / 扫描文件夹） ----------------
 
-BOOK_EXTS = (".txt", ".md", ".text", ".epub")
+BOOK_EXTS = (".txt", ".md", ".text", ".epub", ".pdf")
 
 CATEGORY_KEYWORDS = [
     ("玄幻", ("玄幻", "异世", "斗气", "神魔", "高武", "大陆", "西幻")),
@@ -2820,22 +2871,264 @@ def _import_one(title, author, text, folder="", overwrite=False):
             "cover": cover, "category": _guess_category(title, "", folder) or "未分类"}
 
 
+LIBRARY_JOBS = {}
+LIBRARY_ACTIVE_JOB = ""
+
+
+def _library_dir() -> str:
+    d = settings_dict()
+    return (d.get("library_dir") or LIBRARY_DEFAULT_DIR).strip()
+
+
+def _library_config() -> dict:
+    d = settings_dict()
+    return {
+        "dir": _library_dir(),
+        "recursive": (d.get("library_recursive") or "1") == "1",
+        "incremental": (d.get("library_incremental") or "1") == "1",
+        "auto": (d.get("library_auto") or "0") == "1",
+        "last_scan_at": d.get("library_last_scan_at") or "",
+    }
+
+
+def _library_decode(raw: bytes):
+    for enc in ("utf-8", "utf-8-sig", "gb18030", "big5", "utf-16"):
+        try:
+            return raw.decode(enc), enc
+        except Exception:
+            continue
+    return raw.decode("utf-8", "ignore"), "utf-8"
+
+
+COMIC_CACHE = DATA_DIR / "comic_cache"
+
+
+def _pdf_page_count(path: str) -> int:
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(str(path))
+    try:
+        return len(doc)
+    finally:
+        doc.close()
+
+
+def _pdf_render_to(path: str, page_no: int, out: Path, width_px: int = 1400) -> Path:
+    """把 PDF 的一页渲染成 JPEG；page_no 从 1 开始。"""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(str(path))
+    try:
+        page = doc[page_no - 1]
+        try:
+            w = float(page.get_width()) or 1.0
+            bitmap = page.render(scale=max(0.2, width_px / w))
+            im = bitmap.to_pil().convert("RGB")
+            im.save(out, "JPEG", quality=82, optimize=True)
+        finally:
+            page.close()
+    finally:
+        doc.close()
+    return out
+
+
+def _pdf_cover(path: str) -> str:
+    """用第一页做封面，存到 uploads。"""
+    try:
+        out = UPLOAD_DIR / ("comic_cover_" + hashlib.md5((str(path) + "|" + str(Path(path).stat().st_mtime)).encode("utf-8")).hexdigest() + ".jpg")
+        _pdf_render_to(path, 1, out, width_px=420)
+        return "/uploads/" + out.name
+    except Exception:
+        return ""
+
+
+def _library_import_pdf(p: Path, rel: str, folder: str, incremental: bool, row, display_name: str = "") -> dict:
+    """PDF 漫画：只登记文件、页数和封面，正文由前端逐页按需渲染。"""
+    title, author = _clean_book_name(display_name or p.name)
+    title = (title or p.stem).strip()
+    pages = _pdf_page_count(str(p))
+    if pages < 1:
+        raise ValueError("PDF 没有页面")
+    cat_id = _ensure_category(_guess_category(title, "", folder))
+    cover = _pdf_cover(str(p))
+    old_id = int(row["book_id"] or 0) if row else 0
+    with db() as c:
+        if old_id and c.execute("SELECT 1 FROM books WHERE id=?", (old_id,)).fetchone():
+            c.execute("DELETE FROM chapters WHERE book_id=?", (old_id,))
+            c.execute("DELETE FROM comments WHERE book_id=?", (old_id,))
+            c.execute(
+                "UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,tags=?,public=1,review_status='approved',"
+                "kind='comic',file_path=?,page_count=?,updated_at=? WHERE id=?",
+                (title, author or "", cat_id, cover, "", "连载", "漫画", str(p), pages, now(), old_id),
+            )
+            bid = old_id
+            shutil.rmtree(COMIC_CACHE / str(bid), ignore_errors=True)
+        else:
+            cur = c.execute(
+                "INSERT INTO books(title,author,category_id,cover,intro,status,tags,public,review_status,kind,file_path,page_count,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (title, author or "", cat_id, cover, "", "连载", "漫画", 1, "approved", "comic", str(p), pages, now(), now()),
+            )
+            bid = cur.lastrowid
+        c.execute(
+            "INSERT INTO library_files(path,book_id,mtime,size,encoding,status,error,added_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(path) DO UPDATE SET book_id=excluded.book_id,mtime=excluded.mtime,size=excluded.size,"
+            "encoding=excluded.encoding,status=excluded.status,error=excluded.error,updated_at=excluded.updated_at",
+            (rel, bid, float(p.stat().st_mtime), int(p.stat().st_size), "pdf", "ok", "", now(), now()),
+        )
+    _CACHE.clear()
+    return {"ok": True, "book_id": bid, "file": p.name, "title": title,
+            "chapters": 0, "pages": pages, "updated": bool(old_id), "skipped": False}
+
+
+def _library_delete_book(c, book_id: int):
+    c.execute("DELETE FROM chapters WHERE book_id=?", (book_id,))
+    c.execute("DELETE FROM comments WHERE book_id=?", (book_id,))
+    c.execute("DELETE FROM books WHERE id=?", (book_id,))
+
+
+def _library_import_file(path: str, folder: str = "", incremental: bool = True) -> dict:
+    """导入单个本地文件；同一路径文件没变时跳过，变了就替换它自己的旧书。"""
+    p = Path(path)
+    st = p.stat()
+    mtime = float(st.st_mtime)
+    size = int(st.st_size)
+    rel = str(p)
+    with db() as c:
+        row = c.execute("SELECT * FROM library_files WHERE path=?", (rel,)).fetchone()
+        old_id = int(row["book_id"] or 0) if row else 0
+        if old_id and not c.execute("SELECT 1 FROM books WHERE id=?", (old_id,)).fetchone():
+            old_id = 0
+        if row and (row["status"] or "") == "ignored":
+            return {"ok": True, "skipped": True, "book_id": 0, "file": p.name,
+                    "title": "", "chapters": 0, "reason": "已手动删除，跳过"}
+    if incremental and row and old_id and abs(float(row["mtime"] or 0) - mtime) < 1.5:
+        return {"ok": True, "skipped": True, "book_id": old_id, "file": p.name,
+                "title": "", "chapters": 0, "reason": "文件未变化"}
+    ext = p.suffix.lower()
+    if ext == ".pdf":
+        return _library_import_pdf(p, rel, folder, incremental, row)
+    raw = p.read_bytes()
+    if ext == ".epub":
+        title, author, text = _epub_text(raw)
+        enc = "epub"
+        if not title:
+            title, author = _clean_book_name(p.name)
+    else:
+        text, enc = _library_decode(raw)
+        title, author = _clean_book_name(p.name)
+    title = (title or p.stem).strip()
+    parts = _split_book_text(text)
+    if not parts:
+        raise ValueError("正文为空")
+    cat_id = _ensure_category(_guess_category(title, "", folder))
+    try:
+        cover = auto_cover(title, author)
+    except Exception:
+        cover = ""
+    with db() as c:
+        if old_id:
+            # 更新时保留原书 id，书架/阅读进度/评论链接不会断
+            c.execute("DELETE FROM chapters WHERE book_id=?", (old_id,))
+            c.execute("DELETE FROM comments WHERE book_id=?", (old_id,))
+            c.execute(
+                "UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,tags=?,public=1,review_status='approved',"
+                "kind='text',file_path=?,page_count=0,updated_at=? WHERE id=?",
+                (title, author or "", cat_id, cover, "", "连载", "本地", rel, now(), old_id),
+            )
+            bid = old_id
+        else:
+            cur = c.execute(
+                "INSERT INTO books(title,author,category_id,cover,intro,status,tags,public,review_status,kind,file_path,page_count,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (title, author or "", cat_id, cover, "", "连载", "本地", 1, "approved", "text", rel, 0, now(), now()),
+            )
+            bid = cur.lastrowid
+        for i, (ct, cc) in enumerate(parts, start=1):
+            c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
+                      (bid, i, ct, cc, now()))
+        c.execute(
+            "INSERT INTO library_files(path,book_id,mtime,size,encoding,status,error,added_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(path) DO UPDATE SET book_id=excluded.book_id,mtime=excluded.mtime,size=excluded.size,"
+            "encoding=excluded.encoding,status=excluded.status,error=excluded.error,updated_at=excluded.updated_at",
+            (rel, bid, mtime, size, enc, "ok", "", now(), now()),
+        )
+    _CACHE.clear()
+    return {"ok": True, "book_id": bid, "file": p.name, "title": title,
+            "chapters": len(parts), "updated": bool(old_id), "skipped": False}
+
+
+def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: bool):
+    job = LIBRARY_JOBS[job_id]
+    files = []
+    try:
+        if recursive:
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "@eaDir"]
+                for fn in sorted(filenames):
+                    if Path(fn).suffix.lower() in BOOK_EXTS:
+                        files.append((os.path.join(dirpath, fn), os.path.basename(dirpath) if dirpath != root else ""))
+        else:
+            for fn in sorted(os.listdir(root)):
+                fp = os.path.join(root, fn)
+                if os.path.isfile(fp) and Path(fn).suffix.lower() in BOOK_EXTS:
+                    files.append((fp, ""))
+    except Exception as e:
+        job.update({"state": "failed", "error": "扫描目录失败：" + str(e), "finished_at": now()})
+        return
+    job["total"] = len(files)
+    for path, folder in files:
+        job["done"] += 1
+        try:
+            r = _library_import_file(path, folder, incremental=incremental)
+            if r.get("skipped"):
+                job["skipped"] += 1
+            elif r.get("updated"):
+                job["updated"] += 1
+            else:
+                job["added"] += 1
+            if len(job["items"]) < 300:
+                job["items"].append(r)
+        except Exception as e:
+            job["failed"] += 1
+            err = {"ok": False, "file": os.path.basename(path), "reason": str(e)[:200]}
+            job["items"].append(err)
+            job["failures"].append(err)
+    job["state"] = "done"
+    job["finished_at"] = now()
+    try:
+        with db() as c:
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_last_scan_at',?)", (now(),))
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_last_scan',?)",
+                      (json.dumps({k: job[k] for k in ("total", "added", "updated", "skipped", "failed", "finished_at")}, ensure_ascii=False),))
+            c.commit()
+    except Exception:
+        pass
+
+
 IMPORT_JOBS = {}
 
 
 def _import_worker(job_id, files, overwrite):
     job = IMPORT_JOBS[job_id]
-    for name, raw in files:
+    for item in files:
+        name, raw, path = (item + ("",))[:3] if len(item) < 3 else item
         try:
             ext = Path(name).suffix.lower()
-            if ext == ".epub":
+            if ext == ".pdf" and path:
+                r = _library_import_pdf(Path(path), str(path), "", False, None, name)
+            elif ext == ".epub":
                 t, a, text = _epub_text(raw)
                 if not t:
                     t, a = _clean_book_name(name)
+                r = _import_one(t, a, text, overwrite=bool(overwrite))
             else:
                 text = _decode_text(raw)
                 t, a = _clean_book_name(name)
-            r = _import_one(t, a, text, overwrite=bool(overwrite))
+                r = _import_one(t, a, text, overwrite=bool(overwrite))
             r["file"] = name
         except Exception as e:
             r = {"ok": False, "file": name, "reason": "解析失败：" + str(e)}
@@ -2850,24 +3143,32 @@ def _import_worker(job_id, files, overwrite):
 @app.post("/api/admin/import/upload")
 async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: int = 0,
                               x_admin_token: str = Header(default="")):
-    """上传 txt / epub：大文件丢后台线程解析，前端拿 job id 轮询，不再卡住请求。"""
+    """上传 txt / epub / pdf：大文件丢后台线程解析，前端拿 job id 轮询，不再卡住请求。PDF 自动进漫画。"""
     require_admin(x_admin_token)
     payload = []
     total_bytes = 0
     for f in files:
         name = _fix_name(f.filename or "未命名.txt")
-        if not name.lower().endswith((".txt", ".epub")):
+        ext = Path(name).suffix.lower()
+        if ext not in (".txt", ".md", ".text", ".epub", ".pdf"):
             continue
-        if getattr(f, "size", None) and f.size > 100 * 1024 * 1024:
-            raise HTTPException(413, "单个文件不能超过 100MB：" + name)
+        max_one = 300 * 1024 * 1024 if ext == ".pdf" else 100 * 1024 * 1024
+        if getattr(f, "size", None) and f.size > max_one:
+            raise HTTPException(413, "单个文件太大：" + name)
         raw = await f.read()
-        if len(raw) > 100 * 1024 * 1024:
-            raise HTTPException(413, "单个文件不能超过 100MB：" + name)
+        if len(raw) > max_one:
+            raise HTTPException(413, "单个文件太大：" + name)
         total_bytes += len(raw)
-        if total_bytes > 500 * 1024 * 1024:
-            raise HTTPException(413, "一次上传总大小不能超过 500MB")
-        if raw:
-            payload.append((name, raw))
+        if total_bytes > 800 * 1024 * 1024:
+            raise HTTPException(413, "一次上传总大小不能超过 800MB")
+        if not raw:
+            continue
+        if ext == ".pdf":
+            dst = COMIC_UPLOAD_DIR / (uuid.uuid4().hex + ".pdf")
+            dst.write_bytes(raw)
+            payload.append((name, b"", str(dst)))
+        else:
+            payload.append((name, raw, ""))
     if not payload:
         return {"job": "", "total": 0, "added": 0, "items": [{"ok": False, "reason": "文件为空"}]}
     job_id = uuid.uuid4().hex[:12]
@@ -2907,12 +3208,22 @@ def admin_import_scan(body: ScanIn, overwrite: int = 0, x_admin_token: str = Hea
                 files.append((p, ""))
     items = []
     for path, folder in files[:limit]:
+        ext = Path(path).suffix.lower()
+        if ext == ".pdf":
+            try:
+                with db() as c:
+                    row = c.execute("SELECT * FROM library_files WHERE path=?", (path,)).fetchone()
+                r = _library_import_pdf(Path(path), path, folder, False, row)
+            except Exception as e:
+                r = {"ok": False, "file": os.path.basename(path), "reason": "PDF 导入失败：" + str(e)}
+            r["file"] = os.path.basename(path)
+            items.append(r)
+            continue
         try:
             raw = Path(path).read_bytes()
         except Exception as e:
             items.append({"ok": False, "file": os.path.basename(path), "reason": "读取失败：" + str(e)})
             continue
-        ext = Path(path).suffix.lower()
         if ext == ".epub":
             t, a, text = _epub_text(raw)
             if not t:
@@ -3503,7 +3814,7 @@ def rank_list(type: str = "hot", limit: int = 20):
     """榜单：hot 人气、new 最新、done 完结、top 评分、rising 飙升（近 30 天新书按人气）。"""
     limit = min(50, max(5, limit))
     base = ("SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
-            "FROM books b WHERE " + PUB_BOOKS)
+            "FROM books b WHERE " + TEXT_BOOKS)
     with db() as c:
         if type == "new":
             items = rows(c, base + " ORDER BY b.id DESC LIMIT ?", (limit,))
@@ -3515,7 +3826,7 @@ def rank_list(type: str = "hot", limit: int = 20):
             items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count, "
                             "(SELECT COALESCE(AVG(score),0) FROM user_state WHERE book_id=b.id AND score>0) AS avg_score, "
                             "(SELECT COUNT(*) FROM user_state WHERE book_id=b.id AND score>0) AS rate_count "
-                            "FROM books b WHERE " + PUB_BOOKS +
+                            "FROM books b WHERE " + TEXT_BOOKS +
                             " ORDER BY avg_score DESC, rate_count DESC, b.views DESC LIMIT ?", (limit,))
         else:
             items = rows(c, base + " ORDER BY b.views DESC, b.id DESC LIMIT ?", (limit,))
@@ -3533,13 +3844,13 @@ def search_suggest(q: str = "", limit: int = 8):
         return {"items": []}
     limit = min(12, max(1, limit))
     with db() as c:
-        items = rows(c, "SELECT b.id, b.title, b.author, b.cover FROM books b WHERE (" + PUB_BOOKS + ") "
+        items = rows(c, "SELECT b.id, b.title, b.author, b.cover FROM books b WHERE (" + TEXT_BOOKS + ") "
                         "AND (b.title LIKE ? OR b.author LIKE ?) ORDER BY b.views DESC, b.id DESC LIMIT ?",
                      (kw + "%", kw + "%", limit))
         # 拼音首字母联想（如 dpcq → 斗破苍穹），纯字母输入才走
         if not items and kw.isascii() and kw.replace(" ", "").isalpha():
             low = kw.lower()
-            pool = rows(c, "SELECT b.id, b.title, b.author, b.cover FROM books b WHERE (" + PUB_BOOKS + ") "
+            pool = rows(c, "SELECT b.id, b.title, b.author, b.cover FROM books b WHERE (" + TEXT_BOOKS + ") "
                            "ORDER BY b.views DESC, b.id DESC LIMIT 400")
             items = [x for x in pool if py_initials(x["title"]).startswith(low)][:limit]
     return {"items": items}
@@ -3572,7 +3883,7 @@ def collection_detail(cid: int):
             raise HTTPException(404, "书单不存在")
         items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
                         "FROM collection_books cb JOIN books b ON b.id=cb.book_id "
-                        "WHERE cb.collection_id=? AND (" + PUB_BOOKS + ") ORDER BY cb.sort, b.id", (cid,))
+                        "WHERE cb.collection_id=? AND (" + TEXT_BOOKS + ") ORDER BY cb.sort, b.id", (cid,))
     return {"collection": dict(col), "items": items}
 
 
@@ -3771,7 +4082,7 @@ def book_similar(book_id: int, limit: int = 6):
             return {"items": []}
         cat = b["category_id"] or 0
         items = rows(c, "SELECT b.*, (SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
-                        "FROM books b WHERE (" + PUB_BOOKS + ") AND b.id<>? "
+                        "FROM books b WHERE (" + TEXT_BOOKS + ") AND b.id<>? "
                         "ORDER BY (b.category_id=?) DESC, b.views DESC, ABS(b.id-?) ASC LIMIT ?",
                      (book_id, cat, book_id, limit))
     return {"items": items}
@@ -3949,12 +4260,12 @@ def search_full(q: str = "", page: int = 0, size: int = 20):
             qmarks = ",".join("?" * len(ids))
             chs = rows(c, "SELECT ch.id, ch.book_id, ch.idx, ch.title, ch.content, b.title AS book_title, b.author "
                           "FROM chapters ch JOIN books b ON b.id=ch.book_id "
-                          "WHERE ch.id IN (" + qmarks + ") AND " + CH_PUB + " AND (" + PUB_BOOKS.replace("b.", "b.") + ") "
+                          "WHERE ch.id IN (" + qmarks + ") AND " + CH_PUB + " AND (" + TEXT_BOOKS.replace("b.", "b.") + ") "
                           "ORDER BY b.views DESC, ch.book_id, ch.idx LIMIT 400", tuple(ids))
         else:
             chs = rows(c, "SELECT ch.id, ch.book_id, ch.idx, ch.title, ch.content, b.title AS book_title, b.author "
                           "FROM chapters ch JOIN books b ON b.id=ch.book_id "
-                          "WHERE ch.content LIKE ? AND " + CH_PUB + " AND (" + PUB_BOOKS + ") "
+                          "WHERE ch.content LIKE ? AND " + CH_PUB + " AND (" + TEXT_BOOKS + ") "
                           "ORDER BY b.views DESC, ch.book_id, ch.idx LIMIT 200", (like,))
     hits = []
     for ch in chs:
@@ -3983,7 +4294,7 @@ def author_page(name: str = "", limit: int = 60):
     with db() as c:
         items = rows(c, "SELECT b.id, b.title, b.author, b.cover, b.views, b.status, b.intro, "
                         "(SELECT COUNT(*) FROM chapters WHERE book_id=b.id AND COALESCE(status,1)=1 AND (COALESCE(publish_at,'')='' OR publish_at<=datetime('now','localtime'))) AS chapter_count "
-                        "FROM books b WHERE " + PUB_BOOKS + " AND b.author=? ORDER BY b.views DESC LIMIT ?",
+                        "FROM books b WHERE " + TEXT_BOOKS + " AND b.author=? ORDER BY b.views DESC LIMIT ?",
                      (nm, limit))
         total_views = c.execute("SELECT COALESCE(SUM(views),0) FROM books WHERE author=?", (nm,)).fetchone()[0]
         total_books = c.execute("SELECT COUNT(*) FROM books WHERE author=?", (nm,)).fetchone()[0]
@@ -4250,7 +4561,7 @@ def tag_page(name: str = "", page: int = 1, size: int = 20):
         raise HTTPException(404, "标签不存在")
     names = [x.strip() for x in re.split(r"[+,，]", raw) if x.strip()][:4]
     size = min(40, max(5, size)); page = max(1, page)
-    where = "(" + PUB_BOOKS + ")"
+    where = "(" + TEXT_BOOKS + ")"
     params = []
     for n in names:
         where += " AND (' '||replace(replace(b.tags,',',' '),'，',' ')||' ') LIKE ?"

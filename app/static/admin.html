@@ -91,7 +91,7 @@
       <button data-tab="users"><i>👤</i>用户</button>
       <button data-tab="stats"><i>📈</i>数据</button>
       <button data-tab="tools"><i>🧰</i>工具</button>
-      <button data-tab="sources"><i>📡</i>书源</button>
+      <button data-tab="library"><i>🗄️</i>书库</button>
       <button data-tab="about"><i>ℹ️</i>关于</button>
     </nav>
     <div class="side-foot"><span class="ver" id="admVer">v--</span><button id="admLogout">退出</button></div>
@@ -182,10 +182,10 @@
       </div>
 
       <div class="panel">
-        <h3>导入书籍文件（txt / epub）</h3>
+        <h3>导入书籍文件（TXT / EPUB / PDF）</h3>
         <label>方式一：从电脑上传（可多选，自动分章、自动配封面、自动归类）</label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <input type="file" id="book_files" accept=".txt,.md,.text,.epub" multiple style="flex:1;min-width:220px;padding:6px">
+          <input type="file" id="book_files" accept=".txt,.md,.text,.epub,.pdf" multiple style="flex:1;min-width:220px;padding:6px">
           <button class="btn2" id="importUpload">上传并导入</button>
         </div>
         <label style="margin-top:14px">方式二：扫描 NAS 上的书籍文件夹（先在「应用设置 → 可访问文件」授权该文件夹）</label>
@@ -197,7 +197,7 @@
           </label>
           <button class="btn2" id="scanImport">扫描并自动导入</button>
         </div>
-        <div class="hint">同名书已存在会自动跳过；书名按文件名识别，分类按书名/文件夹名自动匹配（玄幻/仙侠/都市/科幻/悬疑/历史/言情/游戏）。</div>
+        <div class="hint">TXT / EPUB 进「书城」，PDF 自动进「漫画」。同名书已存在会自动跳过；书名按文件名识别，分类按书名/文件夹名自动匹配。</div>
         <div class="ok" id="importMsg"></div>
         <div id="importResult"></div>
       </div>
@@ -449,19 +449,34 @@
       </div>
     </div>
 
-    <div id="tab-sources" class="tabpane" style="display:none">
+    <div id="tab-library" class="tabpane" style="display:none">
       <div class="panel">
-        <h3>导入书源 JSON</h3>
-        <div class="hint" style="margin:0 0 10px">支持 Legado/阅读格式 JSON。导入后只启用规则能自动解析的源；含 JS 规则的源会保留但不启用，可后续手工排查。</div>
-        <input type="file" id="srcFile" accept=".json,application/json" style="display:none">
-        <button class="btn2" id="srcPick">选择 JSON 文件</button>
-        <button class="btn2 gray" id="srcRefresh">刷新列表</button>
-        <div class="hint" id="srcMsg" style="margin-top:8px"></div>
+        <h3>本地书库扫描</h3>
+        <div class="hint" style="margin:0 0 10px">把 TXT / EPUB 放进 NAS 书库目录，这里扫描入库。默认目录是应用数据目录下的 <b>library</b>；也可以用「应用设置 → 可访问文件」授权其他文件夹。</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input id="libDir" list="dirList" placeholder="/data/library" style="flex:1;min-width:260px">
+          <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap"><input type="checkbox" id="libRec" style="width:auto"> 含子文件夹</label>
+          <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap"><input type="checkbox" id="libInc" style="width:auto"> 增量扫描</label>
+        </div>
+        <div class="btnline" style="margin-top:10px">
+          <button class="btn2" id="libSave">保存目录</button>
+          <button class="btn2" id="libScan">开始扫描</button>
+          <button class="btn2 gray" id="libRefresh">刷新结果</button>
+        </div>
+        <div class="hint" id="libMsg" style="margin-top:8px"></div>
+        <div id="libProgress" style="margin-top:10px"></div>
       </div>
       <div class="panel">
-        <h3>书源列表</h3>
-        <div class="hint" style="margin:0 0 10px">测试会只搜当前源；搜索关键词默认「红楼梦」。启用后手机端搜索会带出书源结果。</div>
-        <div id="srcList" class="hint">还没有书源</div>
+        <h3>书库统计</h3>
+        <div id="libStats" class="hint">--</div>
+      </div>
+      <div class="panel">
+        <h3>最近扫描文件</h3>
+        <div id="libFiles" class="hint">还没有扫描记录</div>
+      </div>
+      <div class="panel">
+        <h3>失败列表</h3>
+        <div id="libFailures" class="hint">暂无失败</div>
       </div>
     </div>
 
