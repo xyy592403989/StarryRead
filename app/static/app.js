@@ -2888,11 +2888,36 @@ async function renderSourceBook(sid, url) {
         <button class="mini" id="swBtn" style="margin-top:8px">换源</button>
       </div></div>
     <div style="padding:0 16px 12px;font-size:13px;color:#666;line-height:1.8">${esc(d.intro || '')}</div>
-    <div class="card list" style="margin:8px 16px 18px">
-      ${(d.chapters || []).length ? d.chapters.map((c, i) => `<a class="set-row" style="display:block;text-decoration:none;color:#333" href="#/source-read?sid=${sid}&u=${encodeURIComponent(c.url)}&b=${encodeURIComponent(url)}&i=${i}">${esc(c.title)}</a>`).join('') : '<div class="empty">这个源没有解析到目录</div>'}
-    </div>`;
+    <div class="card list" id="srcChList" style="margin:8px 16px 18px"></div>`;
   const sw = document.getElementById('swBtn');
   if (sw) sw.onclick = () => pickAlternative(sid, url, d.name || '', d.author || '');
+  // 章节可能上千条，分批渲染，手机上不卡
+  const list = d.chapters || [];
+  const box = document.getElementById('srcChList');
+  let shown = 0;
+  const BATCH = 120;
+  const more = document.createElement('button');
+  more.className = 'btn ghost';
+  more.style.margin = '10px 0 4px';
+  const draw = () => {
+    if (!list.length) { box.innerHTML = '<div class="empty">这个源没有解析到目录</div>'; return; }
+    const frag = document.createDocumentFragment();
+    for (let i = shown; i < Math.min(list.length, shown + BATCH); i++) {
+      const c = list[i];
+      const a = document.createElement('a');
+      a.className = 'set-row';
+      a.style.cssText = 'display:block;text-decoration:none;color:#333';
+      a.textContent = c.title || ('第 ' + (i + 1) + ' 章');
+      a.href = '#/source-read?sid=' + sid + '&u=' + encodeURIComponent(c.url) + '&b=' + encodeURIComponent(url) + '&i=' + i;
+      frag.appendChild(a);
+    }
+    box.appendChild(frag);
+    shown = Math.min(list.length, shown + BATCH);
+    if (shown >= list.length) { if (more.parentNode) more.remove(); }
+    else more.textContent = '显示更多（还有 ' + (list.length - shown) + ' 章）';
+  };
+  more.onclick = draw;
+  if (box && list.length) { draw(); if (shown < list.length) box.appendChild(more); }
 }
 
 async function pickAlternative(sid, url, name, author) {
@@ -2936,6 +2961,10 @@ function goSourceRead(sid, u, b, i) {
 }
 
 async function renderSourceRead(sid, u, b, i) {
+  if (window.SourceReader) {
+    headerBack('');
+    try { await window.SourceReader.open({ sid: sid, u: u, b: b, i: i }); return; } catch (e) { }
+  }
   headerBack('书源阅读');
   view.innerHTML = '<div class="empty">正在读取正文…</div>';
   let d = null;
@@ -2973,6 +3002,9 @@ async function route() {
   const q = new URLSearchParams(path.split('?')[1] || '').get('q') || '';
   const sp = new URLSearchParams(path.split('?')[1] || '');
   document.body.classList.remove('reading');
+  if (window.SourceReader && window.SourceReader.isOpen() && hash.indexOf('#/source-read') !== 0) {
+    try { window.SourceReader.close(); } catch (e) { }
+  }
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.remove('active'));
   view.innerHTML = '';
   if (OFFLINE) {

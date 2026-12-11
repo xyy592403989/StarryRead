@@ -1,5 +1,5 @@
 appname=novelsite
-version=1.20.0
+version=1.21.0
 display_name=星空书城
 desc=自建小说阅读站：手机端阅读前台 + 单后台管理，传书、自动配封面、智能推荐
 source=thirdparty
