@@ -394,6 +394,15 @@ body.paper .reader .content{color:#0d0d0d}
 .set-row .tick{color:var(--primary);font-weight:700}
 body.paper .set-row .tick{color:#111}
 .set-in{width:100%;height:46px;border-radius:12px;background:var(--chip);border:1px solid var(--line);color:var(--text);padding:0 14px;font-size:15px;margin-top:10px;outline:none}
+.pwd-wrap{position:relative;margin-top:10px}
+.pwd-wrap .set-in{margin-top:0;padding-right:48px}
+.pwd-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:transparent;font-size:19px;line-height:1;color:var(--text-2);cursor:pointer}
+.auth-hint{min-height:18px;padding:5px 6px 0;font-size:12.5px;line-height:1.4;color:var(--text-2)}
+.auth-hint.ok{color:#1a9b63}
+.auth-hint.bad{color:#e05252}
+.auth-link{display:block;margin:12px auto 0;padding:4px 8px;border:0;background:transparent;color:var(--primary);font-size:13.5px}
+.reset-box{padding:8px 4px 24px}
+.reset-title{font-size:20px;font-weight:700;padding:12px 4px 2px}
 .set-btn{width:100%;height:46px;margin-top:14px;border:0;border-radius:23px;background:var(--primary);color:#fff;font-size:15px;font-weight:600}
 .set-btn:active{opacity:.86}
 .set-note{padding:10px 6px 4px;font-size:12px;line-height:1.6;color:var(--text-2)}

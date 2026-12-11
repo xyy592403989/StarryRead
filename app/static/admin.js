@@ -835,8 +835,8 @@ async function loadUsersAdmin(page) {
   try {
     const d = await api('/api/admin/users?page=' + usPage + '&size=20');
     $('usTotal').textContent = '共 ' + d.total + ' 个用户';
-    $('usTable').innerHTML = d.items.length ? ('<table><tr><th>用户名</th><th>昵称</th><th>角色</th><th>IP 地址</th><th>书</th><th>评论</th><th>注册</th><th>书库公开</th><th>账号</th></tr>'
-      + d.items.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.nickname || '') + '</td><td>' + (u.role === 'author' ? '作者' : '读者') + '</td><td style="font-family:monospace">' + esc(u.last_ip || '—') + '</td><td>' + (u.books || 0) + '</td>'
+    $('usTable').innerHTML = d.items.length ? ('<table><tr><th>用户名</th><th>昵称</th><th>邮箱</th><th>角色</th><th>IP 地址</th><th>书</th><th>评论</th><th>注册</th><th>书库公开</th><th>账号</th></tr>'
+      + d.items.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.nickname || '') + '</td><td>' + esc(u.email || '—') + '</td><td>' + (u.role === 'author' ? '作者' : '读者') + '</td><td style="font-family:monospace">' + esc(u.last_ip || '—') + '</td><td>' + (u.books || 0) + '</td>'
         + '<td>' + (u.comments || 0) + '</td><td>' + esc((u.created_at || '').slice(0, 10)) + '</td>'
         + '<td><button class="mini" data-p="' + u.id + '" data-v="' + (u.public ? 0 : 1) + '">' + (u.public ? '已公开·点此关闭' : '仅自己·点此公开') + '</button></td>'
         + '<td><button class="mini" data-e="' + u.id + '" data-v="' + (u.enabled ? 0 : 1) + '">' + (u.enabled ? '正常·点此停用' : '已停用·点此恢复') + '</button> '
@@ -873,6 +873,46 @@ async function loadUsersAdmin(page) {
   } catch (e) { $('usTable').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }
 }
 
+async function loadMailAdmin() {
+  if ((localStorage.getItem('novel:adminRole') || 'owner') !== 'owner') return;
+  try {
+    const d = await api('/api/admin/mail');
+    $('mailSite').value = d.site_url || '';
+    $('mailHost').value = d.host || '';
+    $('mailPort').value = d.port || 465;
+    $('mailSec').value = d.security || 'ssl';
+    $('mailFrom').value = d.from_addr || '';
+    $('mailUser').value = d.user || '';
+    $('mailEnabled').checked = !!d.enabled;
+    $('mailMsg').textContent = d.pass_set ? '已保存 SMTP 密码/授权码；改密码时再填新的。' : '还没有保存 SMTP 密码/授权码。';
+  } catch (e) { $('mailMsg').textContent = '加载失败：' + e.message; }
+}
+
+async function saveMailAdmin() {
+  try {
+    await api('/api/admin/mail', json('PUT', {
+      enabled: $('mailEnabled').checked ? 1 : 0,
+      host: $('mailHost').value.trim(),
+      port: Number($('mailPort').value || 465),
+      security: $('mailSec').value,
+      user: $('mailUser').value.trim(),
+      from_addr: $('mailFrom').value.trim(),
+      password: $('mailPass').value.trim(),
+      site_url: $('mailSite').value.trim()
+    }));
+    $('mailPass').value = '';
+    $('mailMsg').textContent = '邮件设置已保存';
+    loadMailAdmin();
+  } catch (e) { $('mailMsg').textContent = '保存失败：' + e.message; }
+}
+
+async function testMailAdmin() {
+  try {
+    await api('/api/admin/mail/test', json('POST', { to: $('mailTestTo').value.trim() }));
+    $('mailMsg').textContent = '测试邮件已发送，请查收（也看看垃圾箱）';
+  } catch (e) { $('mailMsg').textContent = '测试失败：' + e.message; }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   const r0 = document.getElementById('clAdd'); if (r0) r0.onclick = async () => {
     const t = document.getElementById('cl_title').value.trim();
@@ -886,7 +926,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const r1 = document.getElementById('cmRefresh'); if (r1) r1.onclick = () => loadCommentsAdmin(1);
   const r1a = document.getElementById('cmPending'); if (r1a) r1a.onclick = () => loadCommentsAdmin(1, 0);
   const r1b = document.getElementById('cmAll'); if (r1b) r1b.onclick = () => loadCommentsAdmin(1, -1);
-  const r2 = document.getElementById('usRefresh'); if (r2) r2.onclick = () => loadUsersAdmin(1);
+  const r2 = document.getElementById('usRefresh'); if (r2) r2.onclick = () => { loadUsersAdmin(1); loadMailAdmin(); };
+  const ms = document.getElementById('mailSave'); if (ms) ms.onclick = saveMailAdmin;
+  const mt = document.getElementById('mailTest'); if (mt) mt.onclick = testMailAdmin;
 });
 
 /* ---------- 本地书库（书城单目录） ---------- */
@@ -989,7 +1031,7 @@ async function boot() {
   $('loginPanel').style.display = 'none';
   $('main').style.display = 'block';
   try {
-    await Promise.all([loadCats(), loadBooks(), loadRec(),  loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections()]);
+    await Promise.all([loadCats(), loadBooks(), loadRec(),  loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections(), loadMailAdmin()]);
     loadCoverLib();
     loadTagOps();
     await loadDirs();

@@ -16,12 +16,17 @@ import secrets
 import os
 import re
 import shutil
+import smtplib
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import wave
+from email.message import EmailMessage
+from email.utils import formataddr
 import threading
 import urllib.parse
 import urllib.request
@@ -224,6 +229,88 @@ def hash_pwd(username, pwd):
                               ("u|" + (username or "")).encode("utf-8"), 100000).hex()
 
 
+def norm_username(u):
+    """统一全角/半角并去掉首尾空白，避免“看起来一样”的账号登录失败。"""
+    return unicodedata.normalize("NFKC", (u or "").strip())
+
+
+EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+
+
+def norm_email(e):
+    return unicodedata.normalize("NFKC", (e or "").strip()).lower()
+
+
+def check_email(e):
+    e = norm_email(e)
+    if e and (len(e) > 120 or not EMAIL_RE.match(e)):
+        raise HTTPException(400, "邮箱格式不对")
+    return e
+
+
+def public_base(request):
+    u = (settings_dict().get("site_url") or "").strip().rstrip("/")
+    if not u:
+        u = str(request.base_url).rstrip("/")
+    return u
+
+
+def smtp_config():
+    cfg = settings_dict()
+    enc = (cfg.get("smtp_pass_enc") or "").strip()
+    pwd = ""
+    if enc:
+        try:
+            pwd = _admin_unseal(enc)
+        except Exception:
+            pwd = ""
+    return {
+        "enabled": (cfg.get("smtp_enabled") or "0") == "1",
+        "host": (cfg.get("smtp_host") or "").strip(),
+        "port": int((cfg.get("smtp_port") or "465").strip() or 465),
+        "security": (cfg.get("smtp_security") or "ssl").strip().lower(),
+        "user": (cfg.get("smtp_user") or "").strip(),
+        "password": pwd,
+        "from": (cfg.get("smtp_from") or "").strip() or (cfg.get("smtp_user") or "").strip(),
+    }
+
+
+def send_site_mail(to_addr, subject, text, html=""):
+    to_addr = check_email(to_addr)
+    if not to_addr:
+        raise RuntimeError("收件邮箱为空")
+    cfg = smtp_config()
+    if not cfg["enabled"] or not cfg["host"] or not cfg["from"]:
+        raise RuntimeError("站长还没配置邮件服务")
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = formataddr(((settings_dict().get("site_name") or "星空书城"), cfg["from"]))
+    msg["To"] = to_addr
+    msg.set_content(text)
+    if html:
+        msg.add_alternative(html, subtype="html")
+    host, port, sec = cfg["host"], cfg["port"], cfg["security"]
+    timeout = 20
+    if sec == "ssl":
+        server = smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl.create_default_context())
+    else:
+        server = smtplib.SMTP(host, port, timeout=timeout)
+        server.ehlo()
+        if sec == "starttls":
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+    try:
+        if cfg["user"] and cfg["password"]:
+            server.login(cfg["user"], cfg["password"])
+        server.send_message(msg)
+    finally:
+        try:
+            server.quit()
+        except Exception:
+            pass
+
+
+
 def user_ver(uid):
     try:
         with db() as c:
@@ -410,6 +497,7 @@ CREATE TABLE IF NOT EXISTS users(
     username TEXT NOT NULL UNIQUE,
     pwd TEXT NOT NULL,
     nickname TEXT DEFAULT '',
+    email TEXT DEFAULT '',
     created_at TEXT,
     last_login TEXT,
     last_ip TEXT DEFAULT '',
@@ -506,6 +594,20 @@ CREATE TABLE IF NOT EXISTS login_fail(
     ts REAL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_login_fail ON login_fail(ip, ts);
+CREATE TABLE IF NOT EXISTS pwd_reset(
+    token_hash TEXT PRIMARY KEY,
+    uid INTEGER NOT NULL,
+    created_at REAL DEFAULT 0,
+    used INTEGER DEFAULT 0,
+    ip TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_pwd_reset_uid ON pwd_reset(uid, created_at);
+CREATE TABLE IF NOT EXISTS pwd_reset_log(
+    email TEXT DEFAULT '',
+    ip TEXT DEFAULT '',
+    ts REAL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_pwd_reset_log ON pwd_reset_log(email, ip, ts);
 """
 
 DEFAULT_SETTINGS = {
@@ -527,6 +629,13 @@ DEFAULT_SETTINGS = {
     "min_version": "1.0.0",
     "user_reg": "1",
     "author_reg": "1",
+    "site_url": "",
+    "smtp_enabled": "0",
+    "smtp_host": "smtp.qq.com",
+    "smtp_port": "465",
+    "smtp_security": "ssl",
+    "smtp_user": "",
+    "smtp_from": "",
 }
 
 
@@ -693,6 +802,12 @@ def init_db():
             c.execute("ALTER TABLE users ADD COLUMN token_ver INTEGER DEFAULT 1")
         if "last_ip" not in ucols:
             c.execute("ALTER TABLE users ADD COLUMN last_ip TEXT DEFAULT ''")
+        if "email" not in ucols:
+            c.execute("ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''")
+        try:
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(email) WHERE email<>''")
+        except sqlite3.IntegrityError:
+            print("邮箱唯一索引未建立：老数据里有重复邮箱")
         # 每天自动备份一份数据库（只留最近一份，出错能回退）
         try:
             bak = DATA_DIR / "app.db.bak"
@@ -1165,7 +1280,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.1.3"
+APP_VERSION = "2.1.4"
 APP_STARTED_AT = time.time()
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
@@ -1212,6 +1327,7 @@ REPO_RELEASES = REPO_URL + "/releases"
 LICENSE_NAME = "MIT License"
 # 本地兜底更新日志（GitHub 拉不到时用）
 LOCAL_CHANGELOG = [
+    ("2.1.4", "新增邮箱找回密码：注册/账号页可绑邮箱，忘记密码发一次性重置链接；新增用户名实时查重、注册确认密码、密码显示/隐藏；作者可在「我的账号」自行开关书库公开；后台新增 SMTP 邮件配置与测试。"),
     ("2.1.3", "修复听书返回首页即停止；新增全局听书迷你条；在线 mp3 改用原生播放器 + 前台服务，息屏后台连续播放；网络断线自动重试，连续失败才暂停。"),
     ("2.1.2", "修复从旧版本升级安装后，旧数据库缺少 content_hash 字段导致服务启动失败；初始化顺序改为先补字段再建索引。"),
     ("2.1.1", "修复飞牛桌面入口端口显示 ${wizard_port} 导致无法打开；固定使用 8090 端口，去掉自定义端口向导。"),
@@ -2785,6 +2901,7 @@ class SettingsIn(BaseModel):
 _OWNER_ONLY_SETTINGS = {
     "tts_local_url", "tts_local_method", "tts_local_token", "tts_engine", "tts_edge_voice",
     "force_update", "min_version", "splash_enabled", "user_reg", "author_reg",
+    "site_url", "smtp_enabled", "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_from",
 }
 
 
@@ -2792,7 +2909,7 @@ _OWNER_ONLY_SETTINGS = {
 def admin_settings_get(x_admin_token: str = Header(default="")):
     role = require_admin(x_admin_token)
     d = settings_dict()
-    for k in ("admin_password", "admin_password_enc", "admin_pwd_hash"):
+    for k in ("admin_password", "admin_password_enc", "admin_pwd_hash", "smtp_pass_enc"):
         d.pop(k, None)
     # 广告模块已移除，老库里的 ad_* 配置不再对后台暴露
     for k in [k for k in d if k.startswith("ad_")]:
@@ -3831,10 +3948,11 @@ class RegIn(BaseModel):
     username: str = ""
     password: str = ""
     nickname: str = ""
+    email: str = ""
 
 
 def _check_name(u):
-    u = (u or "").strip()
+    u = norm_username(u)
     if not re.fullmatch(r"[\w\u4e00-\u9fa5]{2,20}", u):
         raise HTTPException(400, "用户名 2-20 位，只能中文、字母、数字、下划线")
     return u
@@ -3859,12 +3977,26 @@ def client_ip(request):
     return _forwarded_for_ip(request) or remote
 
 
+@app.get("/api/user/check_name")
+def user_check_name(u: str = ""):
+    """注册前实时检查用户名是否可用；不暴露密码等信息。"""
+    try:
+        n = _check_name(u)
+    except HTTPException as e:
+        return {"ok": True, "available": False, "reason": str(e.detail)}
+    with db() as c:
+        exists = c.execute("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (n,)).fetchone()
+    return {"ok": True, "available": not bool(exists),
+            "reason": "" if not exists else "这个用户名已经被注册了，请换一个"}
+
+
 def _do_register(body: RegIn, request: Request, role: str):
     u = _check_name(body.username)
     p = (body.password or "").strip()
     if len(p) < 8:
         raise HTTPException(400, "密码至少 8 位")
     nick = ((body.nickname or u).strip() or u)[:20]
+    email = check_email(getattr(body, "email", ""))
     ip = client_ip(request)[:40]
     with db() as c:
         # 同一 IP 每小时最多 3 个、每天最多 6 个账号，防止批量注册灌评论
@@ -3875,13 +4007,15 @@ def _do_register(body: RegIn, request: Request, role: str):
         if len(day) >= 6:
             raise HTTPException(429, "今天注册次数已用完，明天再试")
         c.execute("INSERT INTO reg_log(ip, ts) VALUES(?,?)", (ip, time.time()))
-        if c.execute("SELECT 1 FROM users WHERE username=?", (u,)).fetchone():
+        if c.execute("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (u,)).fetchone():
             raise HTTPException(400, "用户名已被注册")
-        cur = c.execute("INSERT INTO users(username,pwd,nickname,created_at,last_login,last_ip,enabled,public,token_ver,role) "
-                        "VALUES(?,?,?,?,?,?,1,0,1,?)", (u, hash_pwd(u, p), nick, now(), now(), ip[:64], role))
+        if email and c.execute("SELECT 1 FROM users WHERE lower(email)=?", (email,)).fetchone():
+            raise HTTPException(400, "这个邮箱已绑定其他账号")
+        cur = c.execute("INSERT INTO users(username,pwd,nickname,email,created_at,last_login,last_ip,enabled,public,token_ver,role) "
+                        "VALUES(?,?,?,?,?,?,?,1,0,1,?)", (u, hash_pwd(u, p), nick, email, now(), now(), ip[:64], role))
         uid = cur.lastrowid
     return {"ok": True, "token": user_token(uid),
-            "user": {"id": uid, "username": u, "nickname": nick, "public": 0, "role": role}}
+            "user": {"id": uid, "username": u, "nickname": nick, "email": email, "public": 0, "role": role}}
 
 
 @app.post("/api/user/register")
@@ -3903,7 +4037,7 @@ def author_register(body: RegIn, request: Request):
 
 @app.post("/api/user/login")
 def user_login(body: RegIn, request: Request):
-    u = (body.username or "").strip()
+    u = norm_username(body.username)
     p = (body.password or "").strip()
     ip = client_ip(request) or (request.client.host if request.client else "?") or "?"
     key = "user:%s|%s" % (u[:40], ip)
@@ -3911,8 +4045,8 @@ def user_login(body: RegIn, request: Request):
         n = c.execute("SELECT COUNT(*) FROM login_fail WHERE ip=? AND ts>?", (key, time.time() - 600)).fetchone()[0]
         if n >= 5:
             raise HTTPException(429, "密码错误次数过多，请 10 分钟后再试")
-        r = c.execute("SELECT * FROM users WHERE username=?", (u,)).fetchone()
-        if not r or not hmac.compare_digest(r["pwd"], hash_pwd(u, p)):
+        r = c.execute("SELECT * FROM users WHERE username=? COLLATE NOCASE", (u,)).fetchone()
+        if not r or not hmac.compare_digest(r["pwd"], hash_pwd(r["username"], p)):
             c.execute("INSERT INTO login_fail(ip, ts) VALUES(?,?)", (key, time.time()))
             c.execute("DELETE FROM login_fail WHERE ts<?", (time.time() - 86400 * 7,))
             c.commit()
@@ -3923,6 +4057,7 @@ def user_login(body: RegIn, request: Request):
         c.execute("UPDATE users SET last_login=?, last_ip=? WHERE id=?", (now(), ip[:64], r["id"]))
     return {"ok": True, "token": user_token(r["id"], ver=int(r["token_ver"] or 1)),
             "user": {"id": r["id"], "username": r["username"], "nickname": r["nickname"],
+                     "email": r["email"] if "email" in r.keys() else "",
                      "public": r["public"], "role": (r["role"] or "reader")}}
 
 
@@ -3935,6 +4070,7 @@ def user_me(x_user_token: str = Header(default="")):
         nb = c.execute("SELECT COUNT(*) FROM books WHERE owner_id=?", (u["id"],)).fetchone()[0]
         nc = c.execute("SELECT COUNT(*) FROM comments WHERE user_id=?", (u["id"],)).fetchone()[0]
     return {"user": {"id": u["id"], "username": u["username"], "nickname": u["nickname"],
+                     "email": u.get("email") or "",
                      "public": u["public"], "role": (u.get("role") or "reader")}, "books": nb, "comments": nc}
 
 
@@ -3956,6 +4092,111 @@ def user_pwd(body: UserPwdIn, x_user_token: str = Header(default="")):
         c.execute("UPDATE users SET pwd=?, token_ver=COALESCE(token_ver,1)+1 WHERE id=?",
                   (hash_pwd(u["username"], body.new.strip()), u["id"]))
     return {"ok": True, "token": user_token(u["id"])}
+
+
+class EmailBindIn(BaseModel):
+    email: str = ""
+
+
+@app.post("/api/user/email")
+def user_email_bind(body: EmailBindIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        raise HTTPException(401, "未登录")
+    email = check_email(body.email)
+    if not email:
+        raise HTTPException(400, "请输入邮箱")
+    with db() as c:
+        if c.execute("SELECT 1 FROM users WHERE lower(email)=? AND id<>?", (email, u["id"])).fetchone():
+            raise HTTPException(400, "这个邮箱已绑定其他账号")
+        c.execute("UPDATE users SET email=? WHERE id=?", (email, u["id"]))
+    return {"ok": True, "email": email}
+
+
+class ForgotIn(BaseModel):
+    email: str = ""
+
+
+@app.post("/api/user/forgot")
+def user_forgot(body: ForgotIn, request: Request):
+    """发一次性重置链接。无论邮箱是否存在都返回同样的结果，避免被枚举。"""
+    email = check_email(body.email)
+    if not email:
+        raise HTTPException(400, "请输入邮箱")
+    cfg = smtp_config()
+    if not cfg["enabled"] or not cfg["host"] or not cfg["from"]:
+        raise HTTPException(503, "站长还没配置邮件服务，请联系站长重置密码")
+    ip = client_ip(request) or (request.client.host if request.client else "?") or "?"
+    t = time.time()
+    with db() as c:
+        n_email = c.execute("SELECT COUNT(*) FROM pwd_reset_log WHERE email=? AND ts>?", (email, t - 3600)).fetchone()[0]
+        n_ip = c.execute("SELECT COUNT(*) FROM pwd_reset_log WHERE ip=? AND ts>?", (ip, t - 3600)).fetchone()[0]
+        if n_email >= 3 or n_ip >= 8:
+            raise HTTPException(429, "请求太频繁，请 1 小时后再试")
+        c.execute("INSERT INTO pwd_reset_log(email,ip,ts) VALUES(?,?,?)", (email, ip[:64], t))
+        c.execute("DELETE FROM pwd_reset_log WHERE ts<?", (t - 86400 * 7,))
+        u = c.execute("SELECT * FROM users WHERE lower(email)=? AND enabled=1", (email,)).fetchone()
+        if not u:
+            return {"ok": True}
+        raw = secrets.token_urlsafe(32)
+        h = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        c.execute("INSERT INTO pwd_reset(token_hash,uid,created_at,used,ip) VALUES(?,?,?,0,?)",
+                  (h, u["id"], t, ip[:64]))
+        c.execute("DELETE FROM pwd_reset WHERE created_at<?", (t - 86400 * 7,))
+    link = public_base(request) + "/#/reset?token=" + urllib.parse.quote(raw, safe="")
+    name = (settings_dict().get("site_name") or "星空书城")
+    subject = "【%s】重置登录密码" % name
+    text = ("你好，%s：\n\n有人为你的账号申请重置登录密码。\n"
+            "请在 30 分钟内打开下面的链接设置新密码：\n%s\n\n"
+            "如果这不是你本人操作，请忽略这封邮件，原密码仍然有效。\n\n%s"
+            % (u["username"], link, name))
+    html = ("<p>你好，<b>%s</b>：</p><p>有人为你的账号申请重置登录密码。</p>"
+            "<p>请在 <b>30 分钟</b>内点击下面的按钮设置新密码：</p>"
+            "<p><a href=\"%s\" style=\"display:inline-block;padding:11px 20px;background:#ff6b57;"
+            "color:#fff;border-radius:8px;text-decoration:none\">重置登录密码</a></p>"
+            "<p style=\"color:#888;font-size:13px\">按钮打不开时，复制这个链接到浏览器：<br>%s</p>"
+            "<p style=\"color:#888;font-size:13px\">如果这不是你本人操作，请忽略这封邮件，原密码仍然有效。</p>"
+            % (html_lib.escape(u["username"]), html_lib.escape(link), html_lib.escape(link)))
+    try:
+        send_site_mail(email, subject, text, html)
+    except Exception as e:
+        with db() as c:
+            c.execute("DELETE FROM pwd_reset WHERE token_hash=?", (h,))
+        print("重置邮件发送失败：", e)
+        raise HTTPException(503, "邮件发送失败，请检查后台邮件配置或联系站长")
+    return {"ok": True}
+
+
+class ResetIn(BaseModel):
+    token: str = ""
+    password: str = ""
+
+
+@app.post("/api/user/reset")
+def user_reset(body: ResetIn):
+    raw = (body.token or "").strip()
+    p = (body.password or "").strip()
+    if len(raw) < 16:
+        raise HTTPException(400, "重置链接无效")
+    if len(p) < 8:
+        raise HTTPException(400, "密码至少 8 位")
+    h = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    t = time.time()
+    with db() as c:
+        r = c.execute("SELECT * FROM pwd_reset WHERE token_hash=?", (h,)).fetchone()
+        if not r or int(r["used"] or 0) or t - float(r["created_at"] or 0) > 1800:
+            raise HTTPException(400, "重置链接已失效，请重新获取")
+        u = c.execute("SELECT * FROM users WHERE id=? AND enabled=1", (r["uid"],)).fetchone()
+        if not u:
+            raise HTTPException(400, "账号不存在或已停用")
+        c.execute("UPDATE users SET pwd=?, token_ver=COALESCE(token_ver,1)+1 WHERE id=?",
+                  (hash_pwd(u["username"], p), u["id"]))
+        c.execute("UPDATE pwd_reset SET used=1 WHERE token_hash=?", (h,))
+        c.execute("DELETE FROM pwd_reset WHERE uid=? AND token_hash<>?", (u["id"], h))
+    return {"ok": True, "token": user_token(u["id"], ver=int(u["token_ver"] or 1) + 1),
+            "user": {"id": u["id"], "username": u["username"], "nickname": u["nickname"],
+                     "email": u["email"] if "email" in u.keys() else "",
+                     "public": u["public"], "role": (u["role"] or "reader")}}
 
 
 class PublicIn(BaseModel):
@@ -4327,7 +4568,7 @@ def admin_users(page: int = 1, size: int = 20, x_admin_token: str = Header(defau
     page = max(1, page)
     with db() as c:
         total = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        items = rows(c, "SELECT u.id,u.username,u.nickname,u.enabled,u.public,u.role,u.created_at,u.last_login,u.last_ip,"
+        items = rows(c, "SELECT u.id,u.username,u.nickname,u.email,u.enabled,u.public,u.role,u.created_at,u.last_login,u.last_ip,"
                         "(SELECT COUNT(*) FROM books WHERE owner_id=u.id) AS books,"
                         "(SELECT COUNT(*) FROM comments WHERE user_id=u.id) AS comments "
                         "FROM users u ORDER BY u.id DESC LIMIT ? OFFSET ?", [size, (page - 1) * size])
@@ -4555,6 +4796,77 @@ def admin_user_pwd(uid: int, x_admin_token: str = Header(default="")):
         c.execute("UPDATE users SET pwd=?, token_ver=COALESCE(token_ver,1)+1 WHERE id=?",
                   (hash_pwd(u["username"], temp), uid))
     return {"ok": True, "password": temp}
+
+
+class MailIn(BaseModel):
+    enabled: int = 0
+    host: str = "smtp.qq.com"
+    port: int = 465
+    security: str = "ssl"
+    user: str = ""
+    password: str = ""
+    from_addr: str = ""
+    site_url: str = ""
+    clear_pass: int = 0
+
+
+@app.get("/api/admin/mail")
+def admin_mail_get(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    cfg = smtp_config()
+    return {"enabled": 1 if cfg["enabled"] else 0, "host": cfg["host"], "port": cfg["port"],
+            "security": cfg["security"], "user": cfg["user"], "from_addr": cfg["from"],
+            "site_url": (settings_dict().get("site_url") or ""),
+            "pass_set": 1 if cfg["password"] else 0}
+
+
+@app.put("/api/admin/mail")
+def admin_mail_put(body: MailIn, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    host = (body.host or "").strip()
+    security = (body.security or "ssl").strip().lower()
+    if security not in ("ssl", "starttls", "none"):
+        raise HTTPException(400, "加密方式只能是 ssl、starttls 或 none")
+    if not (1 <= int(body.port) <= 65535):
+        raise HTTPException(400, "端口不对")
+    from_addr = check_email(body.from_addr)
+    site_url = (body.site_url or "").strip().rstrip("/")
+    if site_url and not re.match(r"^https?://", site_url):
+        raise HTTPException(400, "站点地址要以 http:// 或 https:// 开头")
+    with db() as c:
+        vals = {"smtp_enabled": "1" if body.enabled else "0", "smtp_host": host,
+                "smtp_port": str(int(body.port)), "smtp_security": security,
+                "smtp_user": (body.user or "").strip(), "smtp_from": from_addr,
+                "site_url": site_url}
+        for k, v in vals.items():
+            c.execute("INSERT INTO settings(key,value) VALUES(?,?) "
+                      "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
+        if body.clear_pass:
+            c.execute("DELETE FROM settings WHERE key='smtp_pass_enc'")
+        elif (body.password or "").strip():
+            c.execute("INSERT INTO settings(key,value) VALUES('smtp_pass_enc',?) "
+                      "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (_admin_seal(body.password.strip()),))
+    audit(request, "修改邮件服务设置", host)
+    return {"ok": True}
+
+
+class MailTestIn(BaseModel):
+    to: str = ""
+
+
+@app.post("/api/admin/mail/test")
+def admin_mail_test(body: MailTestIn, request: Request, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    to = check_email(body.to)
+    if not to:
+        raise HTTPException(400, "请输入收件邮箱")
+    try:
+        send_site_mail(to, "【%s】邮件配置测试" % (settings_dict().get("site_name") or "星空书城"),
+                       "这是一封测试邮件。\n\n如果你收到它，说明星空书城的找回密码邮件已经可以正常发送。")
+    except Exception as e:
+        raise HTTPException(400, "发送失败：%s" % str(e)[:120])
+    return {"ok": True}
 
 
 class CollectionIn(BaseModel):

@@ -2937,7 +2937,9 @@ async function route() {
   if (hash.indexOf('#/read') !== 0) stopReadClock();
   const path = hash.replace(/^#\//, '');
   const parts = path.split('?')[0].split('/');
-  const q = new URLSearchParams(path.split('?')[1] || '').get('q') || '';
+  const query = new URLSearchParams(path.split('?')[1] || '');
+  const q = query.get('q') || '';
+  const resetToken = query.get('token') || '';
   if (comicCleanup) { comicCleanup(); comicCleanup = null; }
   document.body.classList.remove('reading');
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.remove('active'));
@@ -2962,6 +2964,7 @@ async function route() {
     else if (parts[0] === 'history') { setTab('shelf'); await renderShelf('history'); }
     else if (parts[0] === 'mine') { setTab('mine'); await renderMine(); }
     else if (parts[0] === 'mybooks') { setTab('mine'); await renderMyBooks(); }
+    else if (parts[0] === 'reset') { setTab('mine'); await renderReset(resetToken); }
     else if (parts[0] === 'downloads') { setTab('mine'); await renderDownloads(); }
     else if (parts[0] === 'channel') { setTab('home'); await renderHome(decodeURIComponent(parts[1] || '推荐')); }
     else if (parts[0] === 'category') { setTab('category'); await renderCategory(parts[1]); }
@@ -3027,6 +3030,46 @@ async function loadUser(force) {
   return uPromise;
 }
 
+function pwdEye(id) {
+  return '<div class="pwd-wrap"><input class="set-in" id="' + id + '" type="password" placeholder="密码（至少 8 位）" autocomplete="new-password">'
+    + '<button type="button" class="pwd-eye" data-eye="' + id + '" aria-label="显示密码">👁</button></div>';
+}
+
+function bindEyes(root) {
+  root.querySelectorAll('[data-eye]').forEach(b => {
+    b.onclick = () => {
+      const el = root.querySelector('#' + b.getAttribute('data-eye'));
+      if (!el) return;
+      const show = el.type === 'password';
+      el.type = show ? 'text' : 'password';
+      b.textContent = show ? '🙈' : '👁';
+      b.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+    };
+  });
+}
+
+function bindNameCheck(m) {
+  const inp = m.querySelector('#auUser');
+  const tip = m.querySelector('#auUserMsg');
+  if (!inp || !tip) return;
+  let timer = 0, seq = 0;
+  const run = async () => {
+    const v = inp.value.trim();
+    if (v.length < 2) { tip.textContent = ''; tip.className = 'auth-hint'; return; }
+    const my = ++seq;
+    try {
+      const d = await api('/api/user/check_name?u=' + encodeURIComponent(v));
+      if (my !== seq) return;
+      tip.textContent = d.available ? '这个用户名可以用' : (d.reason || '这个用户名不能用，请换一个');
+      tip.className = 'auth-hint ' + (d.available ? 'ok' : 'bad');
+    } catch (e) {
+      if (my === seq) { tip.textContent = ''; tip.className = 'auth-hint'; }
+    }
+  };
+  inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 350); });
+  inp.addEventListener('blur', run);
+}
+
 function openAuth(mode, regRole) {
   const tab = mode === 'reg' ? 'reg' : 'login';
   const rr = regRole === 'author' ? 'author' : 'reader';
@@ -3040,54 +3083,128 @@ function openAuth(mode, regRole) {
       + '<button class="set-chip' + (rr === 'reader' ? ' on' : '') + '" data-r="reader">读者注册</button>'
       + '<button class="set-chip' + (rr === 'author' ? ' on' : '') + '" data-r="author">作者注册</button>'
       + '</div>' : '')
-    + '<input class="set-in" id="auUser" placeholder="用户名（2-20 位，中文/字母/数字）" autocomplete="username">'
-    + '<input class="set-in" id="auNick" placeholder="昵称（注册用，可留空）" style="display:' + (isReg ? '' : 'none') + '">'
-    + '<input class="set-in" id="auPwd" type="password" placeholder="密码（至少 8 位）" autocomplete="current-password">'
+    + '<input class="set-in" id="auUser" placeholder="用户名（2-20 位，中文/字母/数字；不是昵称）" autocomplete="username">'
+    + (isReg ? '<div class="auth-hint" id="auUserMsg"></div>' : '')
+    + '<input class="set-in" id="auNick" placeholder="昵称（展示用，可留空）" style="display:' + (isReg ? '' : 'none') + '">'
+    + (isReg ? '<input class="set-in" id="auEmail" type="email" placeholder="邮箱（选填，用于忘记密码时找回）" autocomplete="email">' : '')
+    + '<div class="pwd-wrap"><input class="set-in" id="auPwd" type="password" placeholder="密码（至少 8 位）" autocomplete="' + (isReg ? 'new-password' : 'current-password') + '">'
+    + '<button type="button" class="pwd-eye" data-eye="auPwd" aria-label="显示密码">👁</button></div>'
+    + (isReg ? '<div class="pwd-wrap"><input class="set-in" id="auPwd2" type="password" placeholder="再输一次密码" autocomplete="new-password">'
+      + '<button type="button" class="pwd-eye" data-eye="auPwd2" aria-label="显示密码">👁</button></div>' : '')
     + '<button class="set-btn" id="auGo">' + (isReg ? (rr === 'author' ? '注册作者账号' : '注册读者账号') : '登录') + '</button>'
-    + '<div class="set-note">' + (isReg ? (rr === 'author' ? '作者账号登录后会多出「我的书库」，可以上传书籍和章节；书籍需站长审核后才会公开。' : '读者账号只能看书、评论，不显示上传入口。') : '登录入口共用；登录后按账号身份显示功能，作者才会出现「我的书库」。') + '</div>');
+    + (isReg ? '' : '<button type="button" class="auth-link" id="auForgot">忘记密码？用邮箱重置</button>')
+    + '<div class="set-note">' + (isReg
+      ? (rr === 'author' ? '作者账号登录后会多出「我的书库」，可以上传书籍和章节；书籍需站长审核后才会公开。' : '读者账号只能看书、评论，不显示上传入口。')
+      : '登录填的是注册时的用户名，昵称不能用来登录。') + '</div>');
+  bindEyes(m);
+  if (isReg) bindNameCheck(m);
   m.querySelectorAll('#auTabs .set-chip').forEach(c => {
     c.onclick = () => { const mm = c.getAttribute('data-m'); closeSheet(); openAuth(mm, rr); };
   });
   if (isReg) m.querySelectorAll('#auRole .set-chip').forEach(c => {
     c.onclick = () => { const r2 = c.getAttribute('data-r'); closeSheet(); openAuth('reg', r2); };
   });
+  const fg = m.querySelector('#auForgot');
+  if (fg) fg.onclick = () => { closeSheet(); openForgot(); };
   document.getElementById('auGo').onclick = () => doAuth(tab, rr);
 }
 
 async function doAuth(mode, role) {
   const u = (document.getElementById('auUser').value || '').trim();
   const p = (document.getElementById('auPwd').value || '').trim();
+  const p2 = document.getElementById('auPwd2') ? (document.getElementById('auPwd2').value || '').trim() : '';
   const nk = (document.getElementById('auNick').value || '').trim();
+  const em = document.getElementById('auEmail') ? (document.getElementById('auEmail').value || '').trim() : '';
   if (!u || !p) return toast('用户名和密码都要填');
+  if (mode === 'reg' && p.length < 8) return toast('密码至少 8 位');
+  if (mode === 'reg' && p !== p2) return toast('两次输入的密码不一致');
   try {
     const url = mode === 'reg'
       ? (role === 'author' ? '/api/user/author/register' : '/api/user/register')
       : '/api/user/login';
     const d = await api(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: u, password: p, nickname: nk })
+      body: JSON.stringify({ username: u, password: p, nickname: nk, email: em })
     });
     try { localStorage.setItem(UTOK_KEY, d.token); } catch (e) { }
     uInfo = null;
     await loadUser(true);
     shelfCloudPull(true);
     closeSheet();
-    toast(mode === 'reg' ? (role === 'author' ? '作者账号注册成功，已登录' : '读者账号注册成功，已登录') : '登录成功');
+    toast(mode === 'reg' ? ('注册成功，登录账号是 ' + d.user.username) : '登录成功');
     route();
   } catch (e) {
-    toast(e.message === 'HTTP 400' ? '用户名已被注册或格式不对'
-      : (e.message === 'HTTP 401' ? '用户名或密码不对'
-      : (e.message === 'HTTP 403' ? '站长已关闭注册' : '操作失败，请重试')));
+    const detail = e && e.detail ? String(e.detail) : '';
+    if (e && e.status === 401) toast(detail || '用户名或密码不对');
+    else if (e && e.status === 403) toast(detail || '站长已关闭注册');
+    else if (e && e.status === 429) toast(detail || '操作太频繁，请稍后再试');
+    else toast(detail || (e && e.message === 'HTTP 400' ? '用户名已被注册或格式不对' : '操作失败，请重试'));
   }
+}
+
+function openForgot() {
+  const m = openSheet('用邮箱找回密码',
+    '<input class="set-in" id="fgEmail" type="email" placeholder="注册时绑定的邮箱" autocomplete="email">'
+    + '<button class="set-btn" id="fgGo">发送重置链接</button>'
+    + '<div class="set-note">邮件里的链接 30 分钟内有效，只能使用一次。没收到请检查垃圾箱。</div>');
+  const btn = m.querySelector('#fgGo');
+  btn.onclick = async () => {
+    const email = (m.querySelector('#fgEmail').value || '').trim();
+    if (!email || email.indexOf('@') < 1) return toast('请输入正确的邮箱');
+    try {
+      await api('/api/user/forgot', { method: 'POST', body: JSON.stringify({ email: email }) });
+      closeSheet();
+      toast('如果这个邮箱绑定过账号，重置链接已经发出，请查收');
+    } catch (e) {
+      toast((e && e.detail) ? String(e.detail) : '发送失败，请稍后再试');
+    }
+  };
+}
+
+async function renderReset(tok) {
+  headerBack('重置登录密码');
+  window.scrollTo(0, 0);
+  if (!tok) {
+    view.innerHTML = '<div class="empty">重置链接不完整，请从邮件里重新打开</div>';
+    return;
+  }
+  view.innerHTML = '<div class="reset-box">'
+    + '<div class="reset-title">设置新的登录密码</div>'
+    + '<div class="set-note">链接 30 分钟内有效，只能使用一次。</div>'
+    + pwdEye('rsPwd')
+    + '<div class="pwd-wrap"><input class="set-in" id="rsPwd2" type="password" placeholder="再输一次新密码" autocomplete="new-password">'
+    + '<button type="button" class="pwd-eye" data-eye="rsPwd2" aria-label="显示密码">👁</button></div>'
+    + '<button class="set-btn" id="rsGo">确认重置</button></div>';
+  bindEyes(view);
+  view.querySelector('#rsGo').onclick = async () => {
+    const p = (view.querySelector('#rsPwd').value || '').trim();
+    const p2 = (view.querySelector('#rsPwd2').value || '').trim();
+    if (p.length < 8) return toast('密码至少 8 位');
+    if (p !== p2) return toast('两次输入的密码不一致');
+    try {
+      const d = await api('/api/user/reset', { method: 'POST', body: JSON.stringify({ token: tok, password: p }) });
+      try { localStorage.setItem(UTOK_KEY, d.token); } catch (e) { }
+      uInfo = null;
+      await loadUser(true);
+      toast('密码已重置，已经帮你登录');
+      location.hash = '#/';
+    } catch (e) {
+      toast((e && e.detail) ? String(e.detail) : '重置失败，请重新获取链接');
+    }
+  };
 }
 
 function openUserPwd() {
   const m = openSheet('修改登录密码',
-    '<input class="set-in" id="upOld" type="password" placeholder="原密码">'
-    + '<input class="set-in" id="upNew" type="password" placeholder="新密码（至少 8 位）">'
-    + '<input class="set-in" id="upNew2" type="password" placeholder="再输一次新密码">'
+    '<div class="pwd-wrap"><input class="set-in" id="upOld" type="password" placeholder="原密码" autocomplete="current-password">'
+    + '<button type="button" class="pwd-eye" data-eye="upOld" aria-label="显示密码">👁</button></div>'
+    + '<div class="pwd-wrap"><input class="set-in" id="upNew" type="password" placeholder="新密码（至少 8 位）" autocomplete="new-password">'
+    + '<button type="button" class="pwd-eye" data-eye="upNew" aria-label="显示密码">👁</button></div>'
+    + '<div class="pwd-wrap"><input class="set-in" id="upNew2" type="password" placeholder="再输一次新密码" autocomplete="new-password">'
+    + '<button type="button" class="pwd-eye" data-eye="upNew2" aria-label="显示密码">👁</button></div>'
     + '<button class="set-btn" id="upSave">保存新密码</button>'
-    + '<div class="set-note">这里改的是读者账号登录密码，不是后台管理员密码。改完当前登录不会掉线。</div>');
+    + '<div class="set-note">这里改的是账号登录密码，不是后台管理员密码。改完当前登录不会掉线。</div>');
+  bindEyes(m);
   m.querySelector('#upSave').onclick = async () => {
     const o = m.querySelector('#upOld').value.trim();
     const n1 = m.querySelector('#upNew').value.trim();
@@ -3107,12 +3224,15 @@ async function openUserCenter() {
   const d = await loadUser(true);
   if (!d) { openAuth('login'); return; }
   const pub = d.user.public ? 1 : 0;
+  const email = d.user.email || '';
   const m = openSheet('我的账号',
     '<div class="uc-head"><div class="me-avatar">' + esc(avatarChar()) + '</div>'
     + '<div class="uc-nm"><b>' + esc(nickText()) + '</b><span>@' + esc(d.user.username) + ' · 上架 ' + (d.books || 0) + ' 本 · 评论 ' + (d.comments || 0) + ' 条</span></div></div>'
     + '<div class="set-list">'
     + (isAuthor() ? '<button class="set-row" id="ucBooks"><span>我的书库</span><i class="val">上传 / 管理我的书 ›</i></button>' : '')
+    + (isAuthor() ? '<button class="set-row" id="ucPub"><span>书库公开</span><i class="val">' + (pub ? '已公开 · 点此关闭' : '仅自己可见 · 点此公开') + '</i></button>' : '')
     + (isAdmin() ? '<button class="set-row" id="ucAdmin"><span>管理后台</span><i class="val">站长权限 ›</i></button>' : '')
+    + '<button class="set-row" id="ucEmail"><span>找回密码邮箱</span><i class="val">' + (email ? esc(email) : '未绑定 ›') + '</i></button>'
     + '<button class="set-row" id="ucPwd"><span>修改登录密码</span><i class="val">›</i></button>'
     + '<button class="set-row" id="ucOut"><span>退出登录</span><i class="val">›</i></button>'
     + '</div>'
@@ -3121,18 +3241,35 @@ async function openUserCenter() {
   if (ucBooks) ucBooks.onclick = () => { closeSheet(); go('#/mybooks'); };
   const ucAdmin = m.querySelector('#ucAdmin');
   if (ucAdmin) ucAdmin.onclick = () => { closeSheet(); location.href = '/admin'; };
+  const ucEmail = m.querySelector('#ucEmail');
+  if (ucEmail) ucEmail.onclick = () => { closeSheet(); openEmailBind(email); };
   const ucPwd = m.querySelector('#ucPwd');
   if (ucPwd) ucPwd.onclick = () => { closeSheet(); openUserPwd(); };
   const ucPub = m.querySelector('#ucPub');
   if (ucPub) ucPub.onclick = async () => {
     try {
       await api('/api/user/public', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: pub ? 0 : 1 }) });
-      closeSheet(); toast(pub ? '已改为仅自己可见' : '已公开'); openUserCenter();
-    } catch (e) { toast('操作失败'); }
+      closeSheet(); toast(pub ? '书库已改为仅自己可见' : '书库已公开'); openUserCenter();
+    } catch (e) { toast((e && e.detail) ? String(e.detail) : '操作失败'); }
   };
   m.querySelector('#ucOut').onclick = () => {
     try { localStorage.removeItem(UTOK_KEY); } catch (e) { }
     uInfo = null; window.myBookCount = 0; closeSheet(); toast('已退出登录'); route();
+  };
+}
+
+function openEmailBind(cur) {
+  const m = openSheet('找回密码邮箱',
+    '<input class="set-in" id="emAddr" type="email" placeholder="例如 name@qq.com" autocomplete="email" value="' + esc(cur || '') + '">'
+    + '<button class="set-btn" id="emSave">保存邮箱</button>'
+    + '<div class="set-note">绑定后忘记密码时，可以在这里收一次性重置链接。换邮箱直接覆盖，原邮箱不再收到链接。</div>');
+  m.querySelector('#emSave').onclick = async () => {
+    const email = (m.querySelector('#emAddr').value || '').trim();
+    if (!email || email.indexOf('@') < 1) return toast('请输入正确的邮箱');
+    try {
+      await api('/api/user/email', { method: 'POST', body: JSON.stringify({ email: email }) });
+      closeSheet(); toast('邮箱已保存'); openUserCenter();
+    } catch (e) { toast((e && e.detail) ? String(e.detail) : '保存失败'); }
   };
 }
 

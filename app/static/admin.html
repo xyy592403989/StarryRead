@@ -287,6 +287,34 @@
         <div id="usTable"></div>
         <div class="ok" id="usMsg"></div>
       </div>
+      <div class="panel">
+        <h3>邮件找回密码 <span class="hint" style="display:inline">（用户注册时填邮箱，忘记密码可自助收链接）</span></h3>
+        <label>站点公开地址（邮件里的链接要用它，例如 https://dtswyzy.fnos.net）</label>
+        <input id="mailSite" placeholder="https://你的域名">
+        <div class="row2">
+          <div><label>SMTP 服务器</label><input id="mailHost" placeholder="smtp.qq.com"></div>
+          <div><label>端口</label><input id="mailPort" type="number" placeholder="465"></div>
+        </div>
+        <div class="row2">
+          <div><label>加密方式</label><select id="mailSec"><option value="ssl">SSL（常用 465）</option><option value="starttls">STARTTLS（常用 587）</option><option value="none">不加密（一般不用）</option></select></div>
+          <div><label>发件邮箱</label><input id="mailFrom" type="email" placeholder="name@qq.com"></div>
+        </div>
+        <label>SMTP 登录账号（通常是发件邮箱）</label>
+        <input id="mailUser" placeholder="name@qq.com">
+        <label>SMTP 密码 / 授权码（QQ 邮箱填授权码，不是登录密码）</label>
+        <input id="mailPass" type="password" placeholder="留空表示不修改已保存的密码">
+        <div class="btnline">
+          <button class="btn2" id="mailSave">保存邮件设置</button>
+          <label style="display:flex;align-items:center;gap:7px;margin:0"><input id="mailEnabled" type="checkbox" style="width:auto;margin:0"> 启用</label>
+        </div>
+        <label>发送测试邮件到</label>
+        <div class="btnline" style="margin-top:6px">
+          <input id="mailTestTo" type="email" placeholder="收件邮箱" style="flex:1;min-width:180px">
+          <button class="btn2 gray" id="mailTest">发送测试</button>
+        </div>
+        <div class="ok" id="mailMsg"></div>
+        <div class="hint">QQ 邮箱：smtp.qq.com + 465 + SSL，登录账号填完整 QQ 邮箱，密码填「授权码」。163 邮箱：smtp.163.com + 465 + SSL。</div>
+      </div>
     </div>
 
     <div id="tab-stats" class="tabpane" style="display:none">
