@@ -340,6 +340,15 @@
 
     <div id="tab-tools" class="tabpane" style="display:none">
       <div class="panel">
+        <h3>运行状态 <button class="mini" id="rtRefresh" style="margin-left:auto">刷新</button></h3>
+        <div class="hint" style="margin:0 0 10px">版本、实际监听端口、服务存活、数据和缓存占用；出问题先看这里，再看下方最近日志。</div>
+        <div id="rtGrid" class="stats" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))"></div>
+        <div id="rtErr" class="err"></div>
+        <details style="margin-top:12px"><summary class="hint" style="cursor:pointer">最近 80 行 app.log</summary>
+          <pre id="rtLog" style="margin:8px 0 0;padding:12px;background:#fafbfc;border:1px solid #eaedf2;border-radius:10px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap"></pre>
+        </details>
+      </div>
+      <div class="panel">
         <h3>备份与恢复</h3>
         <div class="hint" style="margin:0 0 10px">每天自动备份一份（保留最近 14 份），也可以手动备份。下载得到加密 .zip.enc（或旧的 .zip/.db）；恢复会先自动再备份一份，再用当前后台密码解密。删除只移除备份文件，不影响当前站点。</div>
         <div class="btnline"><button class="btn2" id="bkNow">立即备份</button>
@@ -352,14 +361,6 @@
         <div class="hint" style="margin:0 0 8px">逗号分隔；命中即进待审核，不直接显示</div>
         <textarea id="badWords" style="min-height:70px"></textarea>
         <div class="btnline"><button class="btn2" id="badSave">保存</button><span class="ok" id="badMsg"></span></div>
-      </div>
-      <div class="panel">
-        <h3>备份 / 恢复</h3>
-        <div class="hint" style="margin:0 0 10px">导出包含数据库与全部封面图片的 zip；恢复前会自动存一份当前库</div>
-        <button class="mini" id="tlBackup">导出备份</button>
-        <button class="mini" id="tlRestore" style="margin-left:8px">从备份恢复</button>
-        <input type="file" id="tlRestoreFile" accept=".zip" style="display:none">
-        <div class="hint" id="tlRestoreMsg" style="margin-top:8px"></div>
       </div>
       <div class="panel">
         <h3>二级管理员</h3>

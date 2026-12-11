@@ -150,7 +150,8 @@ async function loadAudit() {
 function bindTools() {
   if (toolsBound) return;
   toolsBound = true;
-  loadSubAdmins(); loadAudit();
+  loadSubAdmins(); loadAudit(); loadRuntime();
+  if ($('rtRefresh')) $('rtRefresh').onclick = loadRuntime;
   const bw = $('badWords');
   if (bw) {
     api('/api/admin/settings').then(d => { bw.value = (d.values && d.values.comment_badwords) || ''; }).catch(() => { });
@@ -171,7 +172,7 @@ function bindTools() {
       loadSubAdmins(); loadAudit();
     } catch (e) { alert('新增失败：' + e.message); }
   };
-  $('tlBackup').onclick = async () => {
+  if ($('tlBackup')) $('tlBackup').onclick = async () => {
     try {
       const r = await fetch('/api/admin/backup', { headers: { 'X-Admin-Token': token } });
       if (!r.ok) throw new Error('导出失败');
@@ -183,8 +184,8 @@ function bindTools() {
       $('tlRestoreMsg').textContent = '已导出，请妥善保存';
     } catch (e) { $('tlRestoreMsg').textContent = '导出失败：' + (e.message || ''); }
   };
-  $('tlRestore').onclick = () => $('tlRestoreFile').click();
-  $('tlRestoreFile').onchange = async () => {
+  if ($('tlRestore')) $('tlRestore').onclick = () => $('tlRestoreFile').click();
+  if ($('tlRestoreFile')) $('tlRestoreFile').onchange = async () => {
     const f = $('tlRestoreFile').files[0]; if (!f) return;
     if (!confirm('恢复会覆盖当前数据库，确定继续？')) { $('tlRestoreFile').value = ''; return; }
     const fd = new FormData(); fd.append('file', f);
@@ -194,6 +195,51 @@ function bindTools() {
       $('tlRestoreMsg').textContent = r.ok ? '已恢复：请刷新页面；若数据仍是旧的，重启星空书城应用后再看' : ('失败：' + (r.detail || ''));
     } catch (e) { $('tlRestoreMsg').textContent = '恢复失败：' + (e.message || ''); }
   };
+}
+
+function fmtSize(n) {
+  n = Number(n) || 0;
+  if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+
+function fmtUptime(sec) {
+  sec = Number(sec) || 0;
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? d + '天' + h + '小时' : h ? h + '小时' + m + '分' : m + '分钟';
+}
+
+async function loadRuntime() {
+  const grid = $('rtGrid'); if (!grid) return;
+  try {
+    const d = await api('/api/admin/runtime');
+    const c = d.counts || {};
+    const cards = [
+      ['版本', 'v' + d.version],
+      ['端口', String(d.port)],
+      ['服务', d.ok ? '正常' : '异常'],
+      ['运行时长', fmtUptime(d.uptime)],
+      ['数据库', fmtSize(d.db_size)],
+      ['数据目录', fmtSize(d.data && d.data.size)],
+      ['语音缓存', (d.tts_cache && d.tts_cache.files || 0) + ' 个 / ' + fmtSize(d.tts_cache && d.tts_cache.size)],
+      ['备份', (d.backup_dir && d.backup_dir.files || 0) + ' 个 / ' + fmtSize(d.backup_dir && d.backup_dir.size)],
+      ['书籍', String(c.books || 0)],
+      ['章节', String(c.chapters || 0)],
+      ['用户', String(c.users || 0)],
+      ['剩余空间', fmtSize(d.disk && d.disk.free)]
+    ];
+    grid.innerHTML = cards.map(([k, v]) => '<div style="background:#fafafa;border-radius:12px;padding:12px;text-align:center">'
+      + '<div style="font-size:18px;font-weight:700;color:' + (k === '服务' && !d.ok ? '#d4380d' : '#ff5a2c') + '">' + esc(v) + '</div>'
+      + '<div class="hint" style="margin:4px 0 0">' + k + '</div></div>').join('');
+    const err = $('rtErr');
+    if (err) err.textContent = (d.errors && d.errors.length) ? ('最近错误：' + d.errors.join(' / ')) : '';
+    const log = $('rtLog');
+    if (log) log.textContent = d.log_tail || '（没有找到 app.log，可能不是 FPK 安装或日志路径不同）';
+  } catch (e) {
+    grid.innerHTML = '<div class="hint">读取失败：' + esc(e.message || '') + '</div>';
+  }
 }
 
 async function checkServerOutdated() {
@@ -630,8 +676,11 @@ $('importUpload').onclick = async () => {
       renderImport(d.items || []);
     } else {
       let j = d;
-      for (let i = 0; i < 300 && j.state !== 'done'; i++) {
-        $('importMsg').textContent = `后台解析中：${j.done || 0}/${j.total || 0}（大 PDF 会慢一点）…`;
+      for (let i = 0; i < 600 && j.state !== 'done'; i++) {
+        const bt = Number(j.bytes_total || 0), bd = Number(j.bytes_done || 0);
+        const bp = bt > 0 ? Math.min(100, Math.round(bd * 100 / bt)) : 0;
+        $('importMsg').textContent = `后台解析中：${j.done || 0}/${j.total || 0}`
+          + (bt > 0 ? `，已处理 ${fmtSize(bd)} / ${fmtSize(bt)}（${bp}%）` : '') + '（大 PDF 会慢一点）…';
         await new Promise(r => setTimeout(r, 1200));
         j = await api('/api/admin/import/job?job=' + encodeURIComponent(d.job));
       }

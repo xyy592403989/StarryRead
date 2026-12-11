@@ -1241,16 +1241,20 @@ async function renderBook(id) {
   const isComic = String(b.kind || 'text') === 'comic';
   const firstCid = chs[0] ? chs[0].id : 0;
   let pcid = getProgress(b.id) || firstCid;
-  let remoteCh = 0;
+  let remoteCh = 0, remotePara = 0;
   if (uTok() && !isComic) {
     try {
       const pg = await api('/api/progress?book=' + b.id);
-      if (pg && pg.login && pg.last_ch) remoteCh = Number(pg.last_ch);
+      if (pg && pg.login && pg.last_ch) {
+        remoteCh = Number(pg.last_ch);
+        remotePara = Math.max(0, Number(pg.last_para) || 0);
+      }
       const rat = Date.parse(String((pg && pg.at) || '').replace(' ', 'T')) || 0;
       const localCh = Number(getProgress(b.id) || 0);
       const lat = getProgressAt(b.id);
       if (remoteCh && (!localCh || rat > lat + 60000)) {
         setProgress(b.id, remoteCh);
+        try { localStorage.setItem('novel:pos:' + b.id, JSON.stringify({ cid: remoteCh, para: remotePara, at: rat || Date.now() })); } catch (e) { }
         pcid = remoteCh;
         if (localCh && localCh !== remoteCh) toast('已同步你在别的设备上的阅读进度');
       } else if (localCh) {
@@ -1892,6 +1896,20 @@ function bmPct() {
   const p = rd.pages > 1 ? rd.page / (rd.pages - 1) : 1;
   return Math.max(1, Math.min(100, Math.round(p * 100)));
 }
+async function bmCloudPut(bm) {
+  if (!uTok() || !bm) return;
+  try {
+    await api('/api/bookmarks', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ book: bmBookId(), cid: bm.cid, title: bm.title, pct: bm.pct, pos: bm.pos }) });
+  } catch (e) { }
+}
+async function bmCloudDel(cid) {
+  if (!uTok()) return;
+  try { await api('/api/bookmarks?book=' + bmBookId() + '&cid=' + cid, { method: 'DELETE' }); } catch (e) { }
+}
+function bmStore(list, bid) {
+  try { localStorage.setItem(bmKey(bid || bmBookId()), JSON.stringify((list || []).slice(0, 50))); } catch (e) { }
+}
 async function toggleBookmark() {
   const cid = rd.cid || rd.chapterId; if (!cid) return;
   const bid = bmBookId(); if (!bid) return;
@@ -1901,20 +1919,36 @@ async function toggleBookmark() {
   if (i >= 0) {
     list.splice(i, 1);
     toast('已取消书签');
+    bmCloudDel(cid);
     try { await pushState(bid, { mark_delete: Number(cid) }); } catch (e) { }
   } else {
     const bm = { cid: Number(cid), title: rd.ctitle || rd.title || '', pct: bmPct(), pos: pos, t: Date.now() };
     list.unshift(bm);
     toast('已添加书签 · 第' + ((rd.page || 0) + 1) + '页');
+    bmCloudPut(bm);
     try { await pushState(bid, { bookmark: bm }); } catch (e) { }
   }
-  try { localStorage.setItem(bmKey(bid), JSON.stringify(list.slice(0, 50))); } catch (e) { }
+  bmStore(list);
 }
 function bmSync(bid) {
   loadState(bid).then(st => {
     const list = (st && st.bookmarks) || [];
     if (list.length) { try { localStorage.setItem(bmKey(bid), JSON.stringify(list)); } catch (e) { } }
   }).catch(() => { });
+  if (uTok()) {
+    api('/api/bookmarks?book=' + bid).then(d => {
+      const remote = (d && d.items) || [];
+      if (!remote.length) return;
+      const merged = bmList(bid).slice();
+      remote.forEach(x => {
+        const i = merged.findIndex(y => Number(y.cid) === Number(x.cid));
+        const it = { cid: Number(x.cid), title: x.title || '', pct: x.pct || 0, pos: x.pos || 0, t: Date.parse(String(x.t || '').replace(' ', 'T')) || 0 };
+        if (i >= 0) merged[i] = it; else merged.push(it);
+      });
+      merged.sort((a, b) => (b.t || 0) - (a.t || 0));
+      bmStore(merged, bid);
+    }).catch(() => { });
+  }
 }
 function showReaderTips() {
   const old = document.getElementById('rdTipBar');
@@ -2481,12 +2515,12 @@ function curOffset() { return (rd.offsets && rd.offsets[rd.page]) || 0; }
 
 async function addBookmark() {
   if (!rd.book) return;
-  await pushState(rd.book.id, {
-    bookmark: {
-      cid: Number(rd.cid), title: rd.ctitle || '', pos: curOffset(),
-      pct: rd.pages ? Math.round((rd.page + 1) / rd.pages * 100) : 0
-    }
-  });
+  const bm = { cid: Number(rd.cid), title: rd.ctitle || '', pos: curOffset(),
+    pct: rd.pages ? Math.round((rd.page + 1) / rd.pages * 100) : 0, t: Date.now() };
+  const list = bmList(rd.book.id).filter(x => Number(x.cid) !== bm.cid);
+  list.unshift(bm); bmStore(list, rd.book.id);
+  bmCloudPut(bm);
+  await pushState(rd.book.id, { bookmark: bm }).catch(() => { });
   toast('已添加书签');
 }
 

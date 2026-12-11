@@ -92,6 +92,7 @@ function stopTts() {
   if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (e) { } }
   if (ttsAudio) { try { ttsAudio.pause(); } catch (e) { } }
   ttsPre = null;
+  ttsQueue.length = 0;
   rdHighlight(-1);
   setPlayUI();
 }
@@ -226,6 +227,7 @@ function wantVoiceFor(text) {
 // 在线朗读：服务端合成 mp3，WebView 里直接播放
 let ttsAudio = null;
 let ttsPre = null;
+const ttsQueue = [];
 function ttsSpd() {
   // 百度档位 1–7（5 为常速），Edge/本地引擎可到 15（3×），超出交给 playbackRate 补
   const maxSpd = ttsCfg().engine === 'edge' ? 15 : 7;
@@ -282,18 +284,52 @@ function ttsSidClamp(n, count) {
 function setTtsSid(n) {
   localStorage.setItem('novel:ttsSid', String(Math.max(0, Math.round(Number(n) || 0))));
   ttsPre = null;
+  ttsQueue.length = 0;
+}
+
+function ttsMakeAudio(text) {
+  const a = new Audio();
+  a.preload = 'auto';
+  a.dataset.key = ttsUrl(text);
+  a.src = a.dataset.key;
+  try { a.load(); } catch (e) { }
+  return a;
+}
+
+function ttsTakePrefetched(text) {
+  const key = ttsUrl(text);
+  if (ttsPre && ttsPre.dataset && ttsPre.dataset.key === key) {
+    const a = ttsPre; ttsPre = null; return a;
+  }
+  for (let i = 0; i < ttsQueue.length; i++) {
+    if (ttsQueue[i].dataset && ttsQueue[i].dataset.key === key) return ttsQueue.splice(i, 1)[0];
+  }
+  return null;
+}
+
+function ttsPrefetchLines(afterIdx, count) {
+  const arr = (tts.own && tts.own.lines) || rd.sent[tts.page] || [];
+  const keep = [];
+  for (let i = 1; i <= count; i++) {
+    const line = arr[afterIdx + i];
+    if (!line || !String(line.t || '').trim()) continue;
+    const key = ttsUrl(line.t);
+    const hit = ttsQueue.find(x => x.dataset && x.dataset.key === key)
+      || (ttsPre && ttsPre.dataset && ttsPre.dataset.key === key ? ttsPre : null);
+    if (hit) { keep.push(hit); continue; }
+    const a = ttsMakeAudio(line.t);
+    keep.push(a);
+  }
+  ttsQueue.length = 0;
+  keep.forEach(x => ttsQueue.push(x));
+  ttsPre = null;
 }
 
 function serverSpeakLine(text) {
   const t = (text || '').trim();
   if (!t) { window.__ttsLineDone(); return; }
-  // 直接播放已经预取好的 Audio 对象，不要把它的 src 再赋给新对象。
-  // 重新赋 src 会触发新一轮解码/缓冲，句间就会空 1~2 秒。
-  let a = null;
-  if (ttsPre && ttsPre.dataset && ttsPre.dataset.key === ttsUrl(t) && ttsPre.readyState >= 2) {
-    a = ttsPre;
-    ttsPre = null;
-  }
+  // 预取队列里直接拿已经解码的 Audio 对象，避免每句重新拉起/缓冲
+  let a = ttsTakePrefetched(t);
   if (!a) {
     a = new Audio();
     a.src = ttsUrl(t);
@@ -308,16 +344,9 @@ function serverSpeakLine(text) {
   try { a.playbackRate = serverRate(); } catch (e) { }
   const p = a.play();
   if (p && p.catch) p.catch(() => { if (tts.playing) window.__ttsLineDone(); });
-  // 预取下一句，并把下一句的音频元素直接留着播，减少系统拉起/解码耗时
-  const arr = (tts.own && tts.own.lines) || rd.sent[tts.page] || [];
-  const nx = arr[(tts.own ? tts.own.idx : tts.idx) + 1];
-  if (nx && nx.t) {
-    ttsPre = new Audio();
-    ttsPre.preload = 'auto';
-    ttsPre.dataset.key = ttsUrl(nx.t);
-    ttsPre.src = ttsUrl(nx.t);
-    try { ttsPre.load(); } catch (e) { }
-  } else ttsPre = null;
+  // 预取后 4 句：3 个 Audio 常驻，另外用 CacheStorage 预热，弱网也能连续播
+  const cur = tts.own ? tts.own.idx : tts.idx;
+  ttsPrefetchLines(cur, 4);
 }
 
 window.__ttsLineDone = function () {

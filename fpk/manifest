@@ -1,5 +1,5 @@
 appname=novelsite
-version=2.0.15
+version=2.1.0
 display_name=星空书城
 desc=自建小说阅读站：手机端书城/分类/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.0.15：修复升级/改端口后桌面图标仍指向旧端口、旧进程占端口不重启；边听边看切换条、备份删除、安装自定义端口保留。
+changelog=2.1.0：新增后台运行状态（端口/日志/容量）、听书 4 句预取、导入同内容去重与字节进度、书签云端同步、APK 断点续传+校验和、安全响应头。

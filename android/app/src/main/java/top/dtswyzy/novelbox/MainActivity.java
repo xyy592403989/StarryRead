@@ -48,6 +48,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.security.MessageDigest;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
@@ -87,6 +88,7 @@ public class MainActivity extends Activity {
     private String pendingBase = "";
     private String pendingPath = "";
     private String pendingVer = "";
+    private String pendingSha = "";
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -450,6 +452,7 @@ public class MainActivity extends Activity {
                 final String notes = o.optString("notes", "");
                 final boolean force = o.optInt("force", 0) == 1;
                 final int apkSize = o.optInt("apk_size", 0);
+                final String apkSha = o.optString("apk_sha256", "");
                 if (ver.isEmpty()) {
                     if (manual) runOnUiThread(() -> android.widget.Toast.makeText(this,
                             "检查更新失败：服务端没有返回版本信息", android.widget.Toast.LENGTH_LONG).show());
@@ -471,7 +474,7 @@ public class MainActivity extends Activity {
                             .setMessage(msg.toString())
                             .setCancelable(!force)
                             .setPositiveButton("立即更新", (d, w) -> {
-                                if (!apkPath.isEmpty()) startInAppUpdate(base, apkPath, apkVer.isEmpty() ? ver : apkVer);
+                                if (!apkPath.isEmpty()) startInAppUpdate(base, apkPath, apkVer.isEmpty() ? ver : apkVer, apkSha);
                                 else openUrl(page);
                             });
                     if (!force) b.setNegativeButton("以后再说", (d, w) -> { });
@@ -496,18 +499,19 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (!pendingPath.isEmpty() && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
-            String base = pendingBase, path = pendingPath, ver = pendingVer;
-            pendingBase = pendingPath = pendingVer = "";
-            startInAppUpdate(base, path, ver);
+            String base = pendingBase, path = pendingPath, ver = pendingVer, sha = pendingSha;
+            pendingBase = pendingPath = pendingVer = pendingSha = "";
+            startInAppUpdate(base, path, ver, sha);
         }
     }
 
     /** 应用内下载 APK 并直接拉起系统安装器（签名一致就是覆盖升级，不会再提示冲突） */
-    private void startInAppUpdate(final String base, final String path, final String ver) {
+    private void startInAppUpdate(final String base, final String path, final String ver, final String sha) {
         if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
             pendingBase = base;
             pendingPath = path;
             pendingVer = ver;
+            pendingSha = sha;
             new AlertDialog.Builder(this)
                     .setTitle("需要允许安装应用")
                     .setMessage("系统要求先允许「星空书城」安装应用，打开开关回来后会自动继续下载安装。")
@@ -519,7 +523,7 @@ public class MainActivity extends Activity {
                         }
                     })
                     .setNegativeButton("取消", (d, w) -> {
-                        pendingBase = pendingPath = pendingVer = "";
+                        pendingBase = pendingPath = pendingVer = pendingSha = "";
                     })
                     .show();
             return;
@@ -535,17 +539,31 @@ public class MainActivity extends Activity {
         final String url = path.startsWith("http") ? path : (normalizeBase(base) + path);
         new Thread(() -> {
             File outFile = new File(getCacheDir(), "updates/StarryRead-" + ver + ".apk");
+            File partFile = new File(outFile.getAbsolutePath() + ".part");
             try {
                 outFile.getParentFile().mkdirs();
+                long existing = partFile.exists() ? partFile.length() : 0;
                 HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
-                conn.connect();
-                int total = conn.getContentLength();
+                conn.setRequestProperty("Accept-Encoding", "identity");
+                if (existing > 0) conn.setRequestProperty("Range", "bytes=" + existing + "-");
+                int code = conn.getResponseCode();
+                if (code == 416) {
+                    partFile.delete();
+                    throw new Exception("断点已失效，请重新下载");
+                }
+                boolean append = existing > 0 && code == 206;
+                if (!append) {
+                    existing = 0;
+                    if (partFile.exists() && !partFile.delete()) throw new Exception("无法清理旧下载临时文件");
+                }
+                if (code != 200 && code != 206) throw new Exception("服务器不支持断点续传：" + code);
+                long total = existing + conn.getContentLength();
                 InputStream in = conn.getInputStream();
-                FileOutputStream fos = new FileOutputStream(outFile);
+                FileOutputStream fos = new FileOutputStream(partFile, append);
                 byte[] buf = new byte[8192];
-                long done = 0;
+                long done = existing;
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     fos.write(buf, 0, n);
@@ -558,23 +576,46 @@ public class MainActivity extends Activity {
                 fos.close();
                 in.close();
                 conn.disconnect();
+                if (total > 0 && partFile.length() != total) throw new Exception("下载不完整，请重试");
+                if (sha != null && !sha.isEmpty()) {
+                    String local = sha256(partFile);
+                    if (!local.equalsIgnoreCase(sha)) {
+                        partFile.delete();
+                        throw new Exception("安装包校验失败，已清理临时文件，请重新下载");
+                    }
+                }
+                if (outFile.exists()) outFile.delete();
+                if (!partFile.renameTo(outFile)) throw new Exception("保存安装包失败");
                 runOnUiThread(() -> {
                     dlg.dismiss();
                     installApk(outFile, ver);
                 });
             } catch (Exception e) {
-                outFile.delete();
+                long kept = partFile.exists() ? partFile.length() : 0;
                 runOnUiThread(() -> {
                     dlg.dismiss();
                     new AlertDialog.Builder(MainActivity.this)
                             .setTitle("下载失败")
-                            .setMessage("网络中断或下载超时。\n可以重试，或改用浏览器打开发布页手动下载。")
-                            .setPositiveButton("重试", (d, w) -> startInAppUpdate(base, path, ver))
+                            .setMessage("网络中断或下载超时。\n" + (kept > 0 ? "已保留 " + (kept / 1024) + " KB，重试会从断点继续。" : "可以重试，或改用浏览器打开发布页手动下载。"))
+                            .setPositiveButton("重试", (d, w) -> startInAppUpdate(base, path, ver, sha))
                             .setNegativeButton("浏览器下载", (d, w) -> openUrl("https://github.com/xyy592403989/StarryRead/releases/latest"))
                             .show();
                 });
             }
         }).start();
+    }
+
+    private String sha256(File f) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        InputStream in = new java.io.FileInputStream(f);
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        in.close();
+        byte[] out = md.digest();
+        StringBuilder sb = new StringBuilder();
+        for (byte b : out) sb.append(String.format("%02x", b));
+        return sb.toString();
     }
 
     private void installApk(File apk, String ver) {

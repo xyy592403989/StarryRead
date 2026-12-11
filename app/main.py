@@ -345,7 +345,8 @@ CREATE TABLE IF NOT EXISTS books(
     review_status TEXT DEFAULT 'approved',
     kind TEXT DEFAULT 'text',
     file_path TEXT DEFAULT '',
-    page_count INTEGER DEFAULT 0
+    page_count INTEGER DEFAULT 0,
+    content_hash TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS library_files(
     path TEXT PRIMARY KEY,
@@ -356,9 +357,11 @@ CREATE TABLE IF NOT EXISTS library_files(
     status TEXT DEFAULT 'ok',
     error TEXT DEFAULT '',
     added_at TEXT,
-    updated_at TEXT
+    updated_at TEXT,
+    content_hash TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_library_book ON library_files(book_id);
+CREATE INDEX IF NOT EXISTS ix_books_hash ON books(content_hash);
 CREATE TABLE IF NOT EXISTS chapters(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     book_id INTEGER NOT NULL,
@@ -393,6 +396,16 @@ CREATE TABLE IF NOT EXISTS user_state(
     UNIQUE(device, book_id)
 );
 CREATE INDEX IF NOT EXISTS ix_state_book ON user_state(book_id);
+CREATE TABLE IF NOT EXISTS user_bookmarks(
+    user_id INTEGER NOT NULL,
+    book_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    title TEXT DEFAULT '',
+    pct INTEGER DEFAULT 0,
+    pos INTEGER DEFAULT 0,
+    updated_at TEXT DEFAULT '',
+    PRIMARY KEY(user_id, book_id, chapter_id)
+);
 CREATE TABLE IF NOT EXISTS users(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
@@ -614,6 +627,12 @@ def init_db():
             c.execute("ALTER TABLE books ADD COLUMN file_path TEXT DEFAULT ''")
         if "page_count" not in bcols:
             c.execute("ALTER TABLE books ADD COLUMN page_count INTEGER DEFAULT 0")
+        if "content_hash" not in bcols:
+            c.execute("ALTER TABLE books ADD COLUMN content_hash TEXT DEFAULT ''")
+        lcols = [r[1] for r in c.execute("PRAGMA table_info(library_files)").fetchall()]
+        if "content_hash" not in lcols:
+            c.execute("ALTER TABLE library_files ADD COLUMN content_hash TEXT DEFAULT ''")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_books_hash ON books(content_hash)")
         chcols = [r[1] for r in c.execute("PRAGMA table_info(chapters)").fetchall()]
         if "status" not in chcols:
             c.execute("ALTER TABLE chapters ADD COLUMN status INTEGER DEFAULT 1")
@@ -1096,6 +1115,16 @@ async def rate_limit(request: Request, call_next):
 
 
 @app.middleware("http")
+async def security_headers(request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    resp.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=()")
+    return resp
+
+
+@app.middleware("http")
 async def no_cache_static(request, call_next):
     resp = await call_next(request)
     path = request.url.path
@@ -1137,7 +1166,8 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.15"
+APP_VERSION = "2.1.0"
+APP_STARTED_AT = time.time()
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1183,6 +1213,7 @@ REPO_RELEASES = REPO_URL + "/releases"
 LICENSE_NAME = "MIT License"
 # 本地兜底更新日志（GitHub 拉不到时用）
 LOCAL_CHANGELOG = [
+    ("2.1.0", "新增后台运行状态（端口/日志/容量）、听书 4 句预取、导入同内容去重与字节进度、书签云端同步、APK 断点续传+校验和。"),
     ("1.7.6", "点段评气泡只开段评不再翻页；阅读页下拉手势添加/取消书签；阅读页禁用下拉刷新；后台新增「关于」页。"),
     ("1.7.5", "阅读页真实像素测量分页，正文铺满整屏；顶部章节名+正文铺满+底部页码电量。"),
     ("1.7.4", "阅读页测量分页（初版），去掉废弃底栏留白。"),
@@ -1269,6 +1300,26 @@ def api_about(request: Request, response: Response):
     }
 
 
+_APK_SHA_CACHE = {}
+
+
+def _apk_sha256(path: Path):
+    """APK 校验和，按 mtime/size 缓存，供手机端下载后校验。"""
+    try:
+        st = path.stat()
+        key = (str(path), int(st.st_mtime), int(st.st_size))
+        if _APK_SHA_CACHE.get("key") != key:
+            h = hashlib.sha256()
+            with path.open("rb") as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    h.update(chunk)
+            _APK_SHA_CACHE.clear()
+            _APK_SHA_CACHE.update({"key": key, "sha": h.hexdigest()})
+        return _APK_SHA_CACHE.get("sha") or ""
+    except Exception:
+        return ""
+
+
 @app.get("/api/app/version")
 def app_version():
     """手机 APK 启动时查版本：永远给「当前版本对应」的安装包，绝不返回旧包。"""
@@ -1281,6 +1332,7 @@ def app_version():
             "apk_version": APP_VERSION,
             "apk_url": "/api/app/apk/" + name,
             "apk_size": local.stat().st_size if has_local else 0,
+            "apk_sha256": _apk_sha256(local) if has_local else "",
             "notes": notes_text()[:600],
             "force": 1 if cfg.get("force_update") == "1" else 0}
 
@@ -1810,11 +1862,35 @@ def tts_options():
     }
 
 
+def _tts_prune(keep: Path = None, max_files: int = 3000, max_bytes: int = 200 * 1024 * 1024):
+    """语音缓存只留最近 3000 句 / 200MB，防止长期听书把 NAS 磁盘写满。"""
+    try:
+        files = [p for p in TTS_DIR.glob("*") if p.is_file() and p != keep]
+        total = sum(p.stat().st_size for p in files)
+        if len(files) <= max_files and total <= max_bytes:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime)
+        left = len(files)
+        for p in files:
+            if left <= max_files and total <= max_bytes:
+                break
+            try:
+                sz = p.stat().st_size
+                p.unlink()
+                total -= sz
+                left -= 1
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+
 def _tts_response(data, ext, key):
     TTS_DIR.mkdir(parents=True, exist_ok=True)
     f = TTS_DIR / (key + ext)
     if not f.exists():
         f.write_bytes(data)
+    _tts_prune(keep=f)
     return FileResponse(str(f),
                         media_type="audio/wav" if ext == ".wav" else "audio/mpeg",
                         headers={"Cache-Control": "public, max-age=604800"})
@@ -1866,6 +1942,7 @@ def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice
         if not data or len(data) < 2000:
             raise HTTPException(502, "语音合成失败")
         cache_file.write_bytes(data)
+    _tts_prune(keep=cache_file)
     return FileResponse(str(cache_file), media_type="audio/mpeg",
                         headers={"Cache-Control": "public, max-age=604800"})
 
@@ -2851,6 +2928,79 @@ def admin_stats(x_admin_token: str = Header(default="")):
     return out
 
 
+def _dir_stats(path: Path):
+    files = 0
+    size = 0
+    try:
+        for p in path.rglob("*"):
+            if p.is_file():
+                files += 1
+                size += p.stat().st_size
+    except Exception:
+        pass
+    return {"files": files, "size": size}
+
+
+def _tail_file(path: Path, lines: int = 60):
+    try:
+        if not path.exists():
+            return ""
+        raw = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n".join(raw[-lines:])
+    except Exception:
+        return ""
+
+
+@app.get("/api/admin/runtime")
+def admin_runtime(x_admin_token: str = Header(default="")):
+    """后台「运行状态」：版本、端口、服务健康、数据/缓存大小和最近错误。"""
+    require_admin(x_admin_token)
+    log_paths = []
+    pkgvar = (os.environ.get("TRIM_PKGVAR") or "").strip()
+    if pkgvar:
+        log_paths.append(Path(pkgvar) / "app.log")
+    log_paths.append(DATA_DIR / "app.log")
+    log_text = ""
+    used_log = ""
+    for p in log_paths:
+        if p.exists():
+            log_text = _tail_file(p, 80)
+            used_log = str(p)
+            break
+    err_lines = [x for x in log_text.splitlines() if ("ERROR" in x or "Traceback" in x or "Exception" in x)]
+    with db() as c:
+        counts = {
+            "books": c.execute("SELECT COUNT(*) FROM books").fetchone()[0],
+            "chapters": c.execute("SELECT COUNT(*) FROM chapters").fetchone()[0],
+            "users": c.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+            "comments": c.execute("SELECT COUNT(*) FROM comments WHERE COALESCE(status,'ok')='ok'").fetchone()[0],
+        }
+        quick = c.execute("SELECT 1").fetchone()
+    try:
+        disk = shutil.disk_usage(str(DATA_DIR))
+        disk_info = {"total": disk.total, "used": disk.used, "free": disk.free}
+    except Exception:
+        disk_info = {"total": 0, "used": 0, "free": 0}
+    return {
+        "ok": bool(quick),
+        "version": APP_VERSION,
+        "port": int(os.environ.get("SERVICE_PORT") or os.environ.get("PORT") or 8090),
+        "started_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(APP_STARTED_AT)),
+        "uptime": int(max(0, time.time() - APP_STARTED_AT)),
+        "python": sys.version.split()[0],
+        "pid": os.getpid(),
+        "db_size": DB_PATH.stat().st_size if DB_PATH.exists() else 0,
+        "data": _dir_stats(DATA_DIR),
+        "tts_cache": _dir_stats(TTS_DIR),
+        "backup_dir": _dir_stats(BACKUP_DIR),
+        "counts": counts,
+        "disk": disk_info,
+        "log_path": used_log,
+        "log_tail": log_text,
+        "errors": err_lines[-8:],
+    }
+
+
 @app.get("/api/admin/backup")
 def admin_backup(x_admin_token: str = Header(default="")):
     """导出数据包：数据库 + 上传的封面/图片，zip 下载。"""
@@ -3081,11 +3231,27 @@ def _clean_book_name(filename):
     return stem, author
 
 
-def _import_one(title, author, text, folder="", overwrite=False):
-    """建一本书并写章节，返回摘要；重名默认跳过，overwrite=True 时整本替换。"""
+def _content_hash(text):
+    """正文指纹：忽略空白差异，用来识别改名/重复文件。"""
+    norm = re.sub(r"\s+", "", text or "")
+    if not norm:
+        return ""
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def _dup_by_hash(c, h, exclude_id=0):
+    if not h:
+        return None
+    return c.execute("SELECT id,title FROM books WHERE content_hash=? AND id<>? LIMIT 1",
+                     (h, int(exclude_id or 0))).fetchone()
+
+
+def _import_one_impl(title, author, text, folder="", overwrite=False):
+    """建一本书并写章节，返回摘要；重名/同正文默认跳过，overwrite=True 时整本替换。"""
     title = (title or "").strip()
     if not title:
         return {"ok": False, "reason": "书名为空"}
+    h = _content_hash(text)
     old_id = 0
     with db() as c:
         r = c.execute("SELECT id FROM books WHERE title=?", (title,)).fetchone()
@@ -3093,6 +3259,10 @@ def _import_one(title, author, text, folder="", overwrite=False):
             if not overwrite:
                 return {"ok": False, "dup": True, "id": r["id"], "reason": "书库里已有《%s》" % title}
             old_id = r["id"]
+        d = _dup_by_hash(c, h, old_id)
+        if d:
+            return {"ok": False, "dup": True, "id": d["id"], "reason": "书库里已有同内容《%s》" % d["title"]}
+        if old_id:
             c.execute("DELETE FROM chapters WHERE book_id=?", (old_id,))
             c.execute("DELETE FROM comments WHERE book_id=?", (old_id,))
             c.execute("DELETE FROM books WHERE id=?", (old_id,))
@@ -3106,9 +3276,9 @@ def _import_one(title, author, text, folder="", overwrite=False):
     except Exception:
         cover = ""
     with db() as c:
-        cur = c.execute("INSERT INTO books(title,author,category_id,cover,intro,status,created_at,updated_at) "
-                        "VALUES(?,?,?,?,?,?,?,?)",
-                        (title, author or "", cat_id, cover, "", "连载", now(), now()))
+        cur = c.execute("INSERT INTO books(title,author,category_id,cover,intro,status,created_at,updated_at,content_hash) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)",
+                        (title, author or "", cat_id, cover, "", "连载", now(), now(), h))
         bid = cur.lastrowid
         for i, (ct, cc) in enumerate(parts, start=1):
             c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
@@ -3119,6 +3289,15 @@ def _import_one(title, author, text, folder="", overwrite=False):
 
 LIBRARY_JOBS = {}
 LIBRARY_ACTIVE_JOB = ""
+
+
+IMPORT_LOCK = threading.Lock()
+
+
+def _import_one(title, author, text, folder="", overwrite=False):
+    # 多个上传任务/扫描任务可能同时跑，串行化「查重 + 写库」避免同名/同内容双插
+    with IMPORT_LOCK:
+        return _import_one_impl(title, author, text, folder, overwrite)
 
 
 def _library_kind(kind: str = "") -> str:
@@ -3249,6 +3428,10 @@ def _library_import_pdf(p: Path, rel: str, folder: str, incremental: bool, row, 
     cover = _pdf_cover(str(p))
     old_id = int(row["book_id"] or 0) if row else 0
     with db() as c:
+        d = _dup_by_hash(c, h, old_id)
+        if d:
+            return {"ok": False, "dup": True, "book_id": d["id"], "file": p.name,
+                    "reason": "书库里已有同内容《%s》" % d["title"]}
         if old_id and c.execute("SELECT 1 FROM books WHERE id=?", (old_id,)).fetchone():
             c.execute("DELETE FROM chapters WHERE book_id=?", (old_id,))
             c.execute("DELETE FROM comments WHERE book_id=?", (old_id,))
@@ -3285,6 +3468,7 @@ def _library_import_pdf_text(p: Path, rel: str, folder: str, incremental: bool, 
     text = _pdf_extract_text(str(p))
     if len(re.sub(r"\s+", "", text)) < 20:
         raise ValueError("这个 PDF 没有文字层（可能是扫描版/图片版），请放到漫画目录")
+    h = _content_hash(text)
     parts = _split_book_text(text)
     if not parts:
         raise ValueError("PDF 没有可提取的正文")
@@ -3292,31 +3476,36 @@ def _library_import_pdf_text(p: Path, rel: str, folder: str, incremental: bool, 
     cover = _pdf_cover(str(p))
     old_id = int(row["book_id"] or 0) if row else 0
     with db() as c:
+        d = _dup_by_hash(c, h, old_id)
+        if d:
+            return {"ok": False, "dup": True, "book_id": d["id"], "file": p.name,
+                    "reason": "书库里已有同内容《%s》" % d["title"]}
         if old_id and c.execute("SELECT 1 FROM books WHERE id=?", (old_id,)).fetchone():
             c.execute("DELETE FROM chapters WHERE book_id=?", (old_id,))
             c.execute("DELETE FROM comments WHERE book_id=?", (old_id,))
             c.execute(
                 "UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,tags=?,public=1,review_status='approved',"
-                "kind='text',file_path=?,page_count=0,updated_at=? WHERE id=?",
-                (title, author or "", cat_id, cover, "", "连载", "本地", rel, now(), old_id),
+                "kind='text',file_path=?,page_count=0,content_hash=?,updated_at=? WHERE id=?",
+                (title, author or "", cat_id, cover, "", "连载", "本地", rel, h, now(), old_id),
             )
             bid = old_id
         else:
             cur = c.execute(
-                "INSERT INTO books(title,author,category_id,cover,intro,status,tags,public,review_status,kind,file_path,page_count,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (title, author or "", cat_id, cover, "", "连载", "本地", 1, "approved", "text", rel, 0, now(), now()),
+                "INSERT INTO books(title,author,category_id,cover,intro,status,tags,public,review_status,kind,file_path,page_count,created_at,updated_at,content_hash) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (title, author or "", cat_id, cover, "", "连载", "本地", 1, "approved", "text", rel, 0, now(), now(), h),
             )
             bid = cur.lastrowid
         for i, (ct, cc) in enumerate(parts, start=1):
             c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
                       (bid, i, ct, cc, now()))
         c.execute(
-            "INSERT INTO library_files(path,book_id,mtime,size,encoding,status,error,added_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?) "
+            "INSERT INTO library_files(path,book_id,mtime,size,encoding,status,error,added_at,updated_at,content_hash) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(path) DO UPDATE SET book_id=excluded.book_id,mtime=excluded.mtime,size=excluded.size,"
-            "encoding=excluded.encoding,status=excluded.status,error=excluded.error,updated_at=excluded.updated_at",
-            (rel, bid, float(p.stat().st_mtime), int(p.stat().st_size), "pdf-text", "ok", "", now(), now()),
+            "encoding=excluded.encoding,status=excluded.status,error=excluded.error,updated_at=excluded.updated_at,"
+            "content_hash=excluded.content_hash",
+            (rel, bid, float(p.stat().st_mtime), int(p.stat().st_size), "pdf-text", "ok", "", now(), now(), h),
         )
     _CACHE.clear()
     return {"ok": True, "book_id": bid, "file": p.name, "title": title,
@@ -3329,7 +3518,7 @@ def _library_delete_book(c, book_id: int):
     c.execute("DELETE FROM books WHERE id=?", (book_id,))
 
 
-def _library_import_file(path: str, folder: str = "", incremental: bool = True, kind: str = "book") -> dict:
+def _library_import_file_impl(path: str, folder: str = "", incremental: bool = True, kind: str = "book") -> dict:
     """导入单个本地文件；同一路径文件没变时跳过，变了就替换它自己的旧书。"""
     kind = _library_kind(kind)
     p = Path(path)
@@ -3365,6 +3554,7 @@ def _library_import_file(path: str, folder: str = "", incremental: bool = True, 
         text, enc = _library_decode(raw)
         title, author = _clean_book_name(p.name)
     title = (title or p.stem).strip()
+    h = _content_hash(text)
     parts = _split_book_text(text)
     if not parts:
         raise ValueError("正文为空")
@@ -3374,36 +3564,46 @@ def _library_import_file(path: str, folder: str = "", incremental: bool = True, 
     except Exception:
         cover = ""
     with db() as c:
+        d = _dup_by_hash(c, h, old_id)
+        if d:
+            return {"ok": False, "dup": True, "book_id": d["id"], "file": p.name,
+                    "reason": "书库里已有同内容《%s》" % d["title"]}
         if old_id:
             # 更新时保留原书 id，书架/阅读进度/评论链接不会断
             c.execute("DELETE FROM chapters WHERE book_id=?", (old_id,))
             c.execute("DELETE FROM comments WHERE book_id=?", (old_id,))
             c.execute(
                 "UPDATE books SET title=?,author=?,category_id=?,cover=?,intro=?,status=?,tags=?,public=1,review_status='approved',"
-                "kind='text',file_path=?,page_count=0,updated_at=? WHERE id=?",
-                (title, author or "", cat_id, cover, "", "连载", "本地", rel, now(), old_id),
+                "kind='text',file_path=?,page_count=0,content_hash=?,updated_at=? WHERE id=?",
+                (title, author or "", cat_id, cover, "", "连载", "本地", rel, h, now(), old_id),
             )
             bid = old_id
         else:
             cur = c.execute(
-                "INSERT INTO books(title,author,category_id,cover,intro,status,tags,public,review_status,kind,file_path,page_count,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (title, author or "", cat_id, cover, "", "连载", "本地", 1, "approved", "text", rel, 0, now(), now()),
+                "INSERT INTO books(title,author,category_id,cover,intro,status,tags,public,review_status,kind,file_path,page_count,created_at,updated_at,content_hash) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (title, author or "", cat_id, cover, "", "连载", "本地", 1, "approved", "text", rel, 0, now(), now(), h),
             )
             bid = cur.lastrowid
         for i, (ct, cc) in enumerate(parts, start=1):
             c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
                       (bid, i, ct, cc, now()))
         c.execute(
-            "INSERT INTO library_files(path,book_id,mtime,size,encoding,status,error,added_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?) "
+            "INSERT INTO library_files(path,book_id,mtime,size,encoding,status,error,added_at,updated_at,content_hash) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(path) DO UPDATE SET book_id=excluded.book_id,mtime=excluded.mtime,size=excluded.size,"
-            "encoding=excluded.encoding,status=excluded.status,error=excluded.error,updated_at=excluded.updated_at",
-            (rel, bid, mtime, size, enc, "ok", "", now(), now()),
+            "encoding=excluded.encoding,status=excluded.status,error=excluded.error,updated_at=excluded.updated_at,"
+            "content_hash=excluded.content_hash",
+            (rel, bid, mtime, size, enc, "ok", "", now(), now(), h),
         )
     _CACHE.clear()
     return {"ok": True, "book_id": bid, "file": p.name, "title": title,
             "chapters": len(parts), "updated": bool(old_id), "skipped": False}
+
+
+def _library_import_file(path: str, folder: str = "", incremental: bool = True, kind: str = "book") -> dict:
+    with IMPORT_LOCK:
+        return _library_import_file_impl(path, folder, incremental, kind)
 
 
 def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: bool, kind: str = "book"):
@@ -3431,7 +3631,14 @@ def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: b
         job["done"] += 1
         try:
             r = _library_import_file(path, folder, incremental=incremental, kind=kind)
-            if r.get("skipped"):
+            if not r.get("ok"):
+                job["failed"] += 1
+                if len(job["items"]) < 300:
+                    job["items"].append(r)
+                if len(job["failures"]) < 300:
+                    job["failures"].append(r)
+                continue
+            if r.get("skipped") or r.get("dup"):
                 job["skipped"] += 1
             elif r.get("updated"):
                 job["updated"] += 1
@@ -3462,7 +3669,9 @@ IMPORT_JOBS = {}
 def _import_worker(job_id, files, overwrite):
     job = IMPORT_JOBS[job_id]
     for item in files:
-        name, raw, path, kind = (tuple(item) + ("", "", "book"))[:4] if len(item) < 4 else tuple(item)[:4]
+        vals = list(item) + ["", "", "book", 0]
+        name, raw, path, kind, nbytes = vals[:5]
+        nbytes = int(nbytes or 0)
         kind = _library_kind(kind)
         try:
             ext = Path(name).suffix.lower()
@@ -3485,6 +3694,7 @@ def _import_worker(job_id, files, overwrite):
             r = {"ok": False, "file": name, "reason": "解析失败：" + str(e)}
         job["items"].append(r)
         job["done"] += 1
+        job["bytes_done"] = int(job.get("bytes_done") or 0) + nbytes
         if r.get("ok"):
             job["added"] += 1
     job["state"] = "done"
@@ -3521,14 +3731,15 @@ async def admin_import_upload(files: list[UploadFile] = File(...), overwrite: in
         if ext == ".pdf":
             dst = COMIC_UPLOAD_DIR / (uuid.uuid4().hex + ".pdf")
             dst.write_bytes(raw)
-            payload.append((name, b"", str(dst), kind))
+            payload.append((name, b"", str(dst), kind, len(raw)))
         else:
-            payload.append((name, raw, "", kind))
+            payload.append((name, raw, "", kind, len(raw)))
     if not payload:
         return {"job": "", "total": 0, "added": 0, "items": [{"ok": False, "reason": "文件为空"}]}
     job_id = uuid.uuid4().hex[:12]
     IMPORT_JOBS[job_id] = {"job": job_id, "state": "running", "total": len(payload),
-                           "done": 0, "added": 0, "items": []}
+                           "done": 0, "added": 0, "bytes_total": total_bytes, "bytes_done": 0,
+                           "items": []}
     threading.Thread(target=_import_worker, args=(job_id, payload, overwrite), daemon=True).start()
     return {"job": job_id, "state": "running", "total": len(payload)}
 
@@ -4553,6 +4764,54 @@ def progress_get(book: int = 0, x_user_token: str = Header(default="")):
             "last_pct": (r["last_pct"] if r else 0) or 0,
             "last_para": (r["last_para"] if r else 0) or 0,
             "at": r["updated_at"] if r else ""}
+
+
+class BookmarkIn(BaseModel):
+    book: int = 0
+    cid: int = 0
+    title: str = ""
+    pct: int = 0
+    pos: int = 0
+
+
+@app.get("/api/bookmarks")
+def bookmarks_get(book: int = 0, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u or not book:
+        return {"login": bool(u), "items": []}
+    with db() as c:
+        items = rows(c, "SELECT chapter_id,title,pct,pos,updated_at FROM user_bookmarks "
+                        "WHERE user_id=? AND book_id=? ORDER BY updated_at DESC LIMIT 100",
+                     (u["id"], book))
+    return {"login": True, "items": [{"cid": x["chapter_id"], "title": x["title"], "pct": x["pct"],
+                                      "pos": x["pos"], "t": x["updated_at"]} for x in items]}
+
+
+@app.post("/api/bookmarks")
+def bookmarks_set(body: BookmarkIn, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        return {"ok": False, "login": False}
+    if not body.book or not body.cid:
+        raise HTTPException(400, "参数不全")
+    with db() as c:
+        c.execute("INSERT INTO user_bookmarks(user_id,book_id,chapter_id,title,pct,pos,updated_at) "
+                  "VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id,book_id,chapter_id) DO UPDATE SET "
+                  "title=excluded.title,pct=excluded.pct,pos=excluded.pos,updated_at=excluded.updated_at",
+                  (u["id"], body.book, body.cid, (body.title or "")[:80], max(0, min(100, body.pct or 0)),
+                   max(0, body.pos or 0), now()))
+    return {"ok": True}
+
+
+@app.delete("/api/bookmarks")
+def bookmarks_del(book: int = 0, cid: int = 0, x_user_token: str = Header(default="")):
+    u = cur_user(x_user_token)
+    if not u:
+        return {"ok": False, "login": False}
+    with db() as c:
+        c.execute("DELETE FROM user_bookmarks WHERE user_id=? AND book_id=? AND chapter_id=?",
+                  (u["id"], book, cid))
+    return {"ok": True}
 
 
 class PinIn(BaseModel):
