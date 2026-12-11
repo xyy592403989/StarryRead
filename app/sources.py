@@ -748,6 +748,37 @@ PRIORITY_SOURCES = ("笔迷读吧", "下书小说", "无奈书库")
 _SEARCH_MEM: dict = {}
 
 
+def _relevant(items: list, q: str) -> tuple:
+    """过滤掉与关键词毫无关系的脏结果；同时判断这个源是不是没按关键词搜（返回全站列表）。"""
+    if not q:
+        return items, False
+    keep, hit = [], 0
+    for x in items:
+        nm = str(x.get("name") or "")
+        au = str(x.get("author") or "")
+        if q in nm or q in au:
+            keep.append(x)
+            hit += 1
+    noisy = bool(items) and hit == 0
+    return keep, noisy
+
+
+def _rank(x: dict, q: str) -> float:
+    name = str(x.get("name") or "")
+    author = str(x.get("author") or "")
+    s = 0
+    if name == q:
+        s += 100
+    elif name.startswith(q):
+        s += 60
+    elif q in name:
+        s += 30
+    if q and q in author:
+        s += 15
+    s -= min(len(name) - len(q), 30) * 0.2 if len(name) > len(q) else 0
+    return s
+
+
 def search_sources(q: str, sid: int = 0, limit: int = 0) -> dict:
     init_sources()
     # 同一个关键词 10 分钟内直接复用结果，手机上反复搜同一本书秒开
@@ -784,28 +815,12 @@ def search_sources(q: str, sid: int = 0, limit: int = 0) -> dict:
     srcs.sort(key=lambda s: 0 if s["name"] in PRIORITY_SOURCES else 1)
 
     errors = []
-    alive, dns_dead = [], []
-    with ThreadPoolExecutor(max_workers=min(32, max(1, len(srcs)))) as ex:
-        futs = {ex.submit(dns_ready, _host_of(s["base_url"]), 2.5): s for s in srcs}
-        for f in as_completed(futs):
-            s = futs[f]
-            try:
-                ok = f.result()
-            except Exception:
-                ok = False
-            (alive if ok else dns_dead).append(s)
-    dns_dead_ids = {s["id"] for s in dns_dead}
-    alive = [s for s in srcs if s["id"] not in dns_dead_ids]   # 保持优先级顺序
+    alive, dns_dead = list(srcs), []
 
-    for s in dns_dead:
-        err = "域名解析失败：%s" % (_host_of(s["base_url"]) or "空地址")
-        errors.append({"source_id": s["id"], "source": s["name"], "error": err, "kind": "dns"})
-        _score_record(s["id"], False, err)
-
-    budget = float(os.environ.get("SOURCE_SEARCH_BUDGET", "10") or 10)
+    budget = float(os.environ.get("SOURCE_SEARCH_BUDGET", "9") or 9)
     deadline = time.time() + budget
     out, empty = [], 0
-    pool = ThreadPoolExecutor(max_workers=min(32, max(1, len(alive))))
+    pool = ThreadPoolExecutor(max_workers=min(64, max(1, len(alive))))
     futs = {pool.submit(search_one, s, q): s for s in alive}
     pending = set(futs)
     try:
@@ -826,14 +841,18 @@ def search_sources(q: str, sid: int = 0, limit: int = 0) -> dict:
                     _score_record(s["id"], False, msg)
                     continue
                 if items:
-                    out.extend(items)
-                    _score_record(s["id"], True)
+                    items, noisy = _relevant(items, q)
+                    if noisy:
+                        _score_record(s["id"], False, "搜索未按关键词返回")
+                    elif items:
+                        out.extend(items)
+                        _score_record(s["id"], True)
                 else:
                     empty += 1
                     _score_record(s["id"], False, "搜索页无结果")
             # 已有命中就只再等一小会儿补量，避免整页被慢源拖住
             if out:
-                deadline = min(deadline, time.time() + 3.0)
+                deadline = min(deadline, time.time() + 2.5)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
 
@@ -844,22 +863,7 @@ def search_sources(q: str, sid: int = 0, limit: int = 0) -> dict:
             continue
         seen.add(k); uniq.append(x)
 
-    def rank(x):
-        name = str(x.get("name") or "")
-        author = str(x.get("author") or "")
-        s = 0
-        if name == q:
-            s += 100
-        elif name.startswith(q):
-            s += 60
-        elif q in name:
-            s += 30
-        if q and q in author:
-            s += 15
-        s -= min(len(name) - len(q), 30) * 0.2 if len(name) > len(q) else 0
-        return s
-
-    uniq.sort(key=lambda x: (-rank(x), len(str(x.get("name") or ""))))
+    uniq.sort(key=lambda x: (-_rank(x, q), len(str(x.get("name") or ""))))
     res = {"items": uniq[:80], "errors": errors,
            "stats": {"checked": len(srcs), "dns_failed": len(dns_dead),
                      "ok": len(alive), "empty": empty}}
@@ -1178,3 +1182,104 @@ def get_chapter(sid: int, url: str, book_url: str = "", index: int = -1) -> dict
         data["content"] = "\n".join(_head).strip()
     _cache_set(cache_key, data)
     return data
+
+
+def search_sources_stream(q: str, sid: int = 0, limit: int = 0):
+    """流式搜索：每跑完一批源就吐一次结果，前端先看到先显示，不必等最慢的源。"""
+    init_sources()
+    q = str(q or "").strip()
+    if not q:
+        yield ("done", {"items": [], "errors": [], "stats": {"checked": 0}})
+        return
+    _ck = (q, int(sid or 0))
+    _hit = _SEARCH_MEM.get(_ck)
+    if _hit and time.time() - _hit[0] < 600:
+        d = dict(_hit[1])
+        d["cached"] = True
+        if d.get("items"):
+            yield ("batch", d["items"])
+        yield ("done", d)
+        return
+
+    with _conn() as c:
+        if sid:
+            rows = c.execute("SELECT * FROM book_sources WHERE id=? AND supported=1", (sid,)).fetchall()
+        else:
+            cap = limit or 120
+            rows = c.execute(
+                "SELECT s.* FROM book_sources s LEFT JOIN source_score sc ON sc.source_id=s.id "
+                "WHERE s.enabled=1 AND s.supported=1 "
+                "ORDER BY COALESCE(sc.last_ok,'') DESC, COALESCE(sc.fail_count,0) ASC, s.id LIMIT ?",
+                (cap,),
+            ).fetchall()
+    srcs = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["raw"] = json.loads(d.get("raw_json") or "{}")
+        except Exception:
+            d["raw"] = {}
+        srcs.append({"id": d["id"], "name": d["name"], "base_url": d["base_url"], "raw": d["raw"]})
+    if not srcs:
+        yield ("done", {"items": [], "errors": [{"error": "没有已启用且规则可解析的书源"}],
+                        "stats": {"checked": 0, "ok": 0, "empty": 0}})
+        return
+    srcs.sort(key=lambda s: 0 if s["name"] in PRIORITY_SOURCES else 1)
+
+    budget = float(os.environ.get("SOURCE_SEARCH_BUDGET", "9") or 9)
+    deadline = time.time() + budget
+    errors, seen, allitems = [], set(), []
+    total = len(srcs)
+    emitted = 0
+    pool = ThreadPoolExecutor(max_workers=min(64, max(1, total)))
+    futs = {pool.submit(search_one, s, q): s for s in srcs}
+    pending = set(futs)
+    empty = 0
+    try:
+        while pending:
+            remain = deadline - time.time()
+            if remain <= 0:
+                break
+            done, pending = wait(pending, timeout=min(remain, 1.2), return_when=FIRST_COMPLETED)
+            batch = []
+            for f in done:
+                s = futs[f]
+                try:
+                    items = f.result() or []
+                except Exception as e:
+                    msg = str(e)[:120]
+                    kind = "dns" if ("Name or service not known" in msg or "getaddrinfo" in msg) else (
+                        "timeout" if "timed out" in msg.lower() else "http")
+                    errors.append({"source_id": s["id"], "source": s["name"], "error": msg, "kind": kind})
+                    _score_record(s["id"], False, msg)
+                    continue
+                if items:
+                    items, noisy = _relevant(items, q)
+                    if noisy:
+                        _score_record(s["id"], False, "搜索未按关键词返回")
+                        continue
+                    _score_record(s["id"], True)
+                    for x in items:
+                        k = (x.get("name", ""), x.get("author", ""))
+                        if k in seen:
+                            continue
+                        seen.add(k)
+                        batch.append(x)
+                else:
+                    empty += 1
+                    _score_record(s["id"], False, "搜索页无结果")
+            if batch:
+                batch.sort(key=lambda x: (-_rank(x, q), len(str(x.get("name") or ""))))
+                emitted += len(batch)
+                allitems.extend(batch)
+                yield ("batch", batch)
+            # 已经有命中，就不再等慢源，最多再等 2.5 秒补量
+            if emitted:
+                deadline = min(deadline, time.time() + 2.5)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    res = {"items": allitems[:80], "errors": errors,
+           "stats": {"checked": total, "dns_failed": len([e for e in errors if e.get("kind") == "dns"]),
+                     "ok": total - empty - len(errors), "empty": empty}}
+    yield ("done", res)

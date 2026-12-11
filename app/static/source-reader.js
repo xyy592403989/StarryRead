@@ -6,6 +6,7 @@
   const PAD = 20;          // 左右留白
   const KEY_MODE = 'sr:mode';
   const KEY_THEME = 'sr:theme';
+  const KEY_BRIGHT = 'sr:bright';
 
   const ST = {
     sid: 0, book: '', idx: 0, list: [], loadedList: false,
@@ -54,8 +55,10 @@
         <div class="sr-flow" id="srFlow"></div>
         <div class="sr-scroll" id="srScroll"></div>
         <div class="sr-flipfx" id="srFlipFx"></div>
+        <div class="sr-skel" id="srSkel"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <div class="sr-tip" id="srTip"></div>
       </div>
+      <div class="sr-dim" id="srDim"></div>
       <div class="sr-top" id="srTop">
         <button class="sr-tb" id="srBack" aria-label="返回">‹</button>
         <div class="sr-hd" id="srHd"></div>
@@ -80,6 +83,7 @@
             <span>行距</span>
             <button class="sr-mini" id="srLhDown">－</button>
             <button class="sr-mini" id="srLhUp">＋</button></div>
+          <div class="sr-row"><span>亮度</span><input type="range" class="sr-bright" id="srBright" min="30" max="100" step="1" value="100"></div>
           <div class="sr-row"><span>背景</span>
             <button class="sr-mini" data-theme="light">白</button>
             <button class="sr-mini" data-theme="sepia">米黄</button>
@@ -111,12 +115,22 @@
     root.querySelector('#srLhDown').onclick = () => { setLh(lineH() - 0.1); };
     root.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => { ST.theme = b.getAttribute('data-theme'); set(KEY_THEME, ST.theme); applyTheme(); });
     root.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => switchMode(b.getAttribute('data-mode')));
+    const brEl = root.querySelector('#srBright');
+    const bv = Number(get(KEY_BRIGHT, '100'));
+    if (brEl) { brEl.value = String(isFinite(bv) && bv > 0 ? bv : 100); brEl.oninput = () => applyBright(Number(brEl.value)); }
+    applyBright(isFinite(bv) && bv > 0 ? bv : 100);
     root.querySelector('#srSheet').onclick = e => { if (e.target.id === 'srSheet') closeSheet(); };
 
     bindTap();
     bindSwipe();
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
+    window.addEventListener('popstate', onPop);
+    if (window.visualViewport) {
+      ST.vv = () => { clearTimeout(ST.vvT); ST.vvT = setTimeout(onResize, 160); };
+      window.visualViewport.addEventListener('resize', ST.vv);
+      window.visualViewport.addEventListener('scroll', ST.vv);
+    }
     ST.mode = get(KEY_MODE, 'scroll');
     ST.theme = get(KEY_THEME, 'light');
     markMode();
@@ -132,21 +146,38 @@
     root.style.setProperty('--sr-sub', ST.theme === 'night' ? '#7c7c86' : '#9a9aa3');
   }
 
+  function applyBright(v) {
+    v = Math.max(30, Math.min(100, Number(v) || 100));
+    set(KEY_BRIGHT, v);
+    const d = root && root.querySelector('#srDim');
+    if (d) d.style.opacity = String(((100 - v) / 100) * 0.72);
+  }
+
   function markMode() {
     if (!root) return;
     root.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.getAttribute('data-mode') === ST.mode));
     root.setAttribute('data-mode', ST.mode);
   }
 
+  // 当前阅读位置占整章的比例，用于改字号/行距后不跳页
+  function viewPct() {
+    if (ST.mode === 'scroll') {
+      const b = scrollBox;
+      return b && b.scrollHeight > b.clientHeight ? b.scrollTop / (b.scrollHeight - b.clientHeight) : 0;
+    }
+    return ST.pages > 1 ? ST.page / (ST.pages - 1) : 0;
+  }
   function setFont(v) {
     v = Math.max(13, Math.min(28, v));
+    const p = viewPct();
     set('novel:font', v);
-    if (ST.mode === 'scroll') renderScroll(true); else { renderPages(true); }
+    if (ST.mode === 'scroll') renderScroll(false, { pct: p }); else renderPages(false, { pct: p });
   }
   function setLh(v) {
     v = Math.max(1.4, Math.min(2.6, Math.round(v * 100) / 100));
+    const p = viewPct();
     set('novel:lh', v);
-    if (ST.mode === 'scroll') renderScroll(true); else { renderPages(true); }
+    if (ST.mode === 'scroll') renderScroll(false, { pct: p }); else renderPages(false, { pct: p });
   }
 
   /* ---------- 交互 ---------- */
@@ -203,10 +234,35 @@
     goPage(ST.page - 1, true);
   }
 
-  function toggleMenu(force) {
-    ST.menu = force == null ? !ST.menu : !!force;
-    if (root) root.classList.toggle('menu', ST.menu);
+  // 返回键分层：菜单或目录开着时先关它们，而不是直接退出阅读
+  let menuGuard = false, sheetGuard = false, skipPop = 0;
+  function toggleMenu(force, fromPop) {
+    const want = force == null ? !ST.menu : !!force;
+    const was = !!ST.menu;
+    ST.menu = want;
+    if (root) root.classList.toggle('menu', want);
+    if (want && !was && !menuGuard) {
+      menuGuard = true;
+      try { history.pushState({ srMenu: 1 }, ''); } catch (e) { }
+    } else if (!want && was && menuGuard) {
+      menuGuard = false;
+      if (!fromPop) { skipPop++; try { history.back(); } catch (e) { } }
+    }
   }
+  function guardSheet() {
+    if (sheetGuard) return;
+    sheetGuard = true;
+    try { history.pushState({ srToc: 1 }, ''); } catch (e) { }
+  }
+  function onPop() {
+    if (skipPop > 0) { skipPop--; return; }
+    const sh = root && root.querySelector('#srSheet');
+    if (sh && sh.classList.contains('on')) { closeSheet(true); return; }
+    if (ST.menu) toggleMenu(false, true);
+  }
+
+  function showSkel() { const e = root && root.querySelector('#srSkel'); if (e) e.classList.add('on'); }
+  function hideSkel() { const e = root && root.querySelector('#srSkel'); if (e) e.classList.remove('on'); }
 
   /* ---------- 章节数据 ---------- */
   async function open(opt) {
@@ -244,13 +300,13 @@
   async function loadChapter(url, pos) {
     if (!url) return;
     ST.busy = true;
-    showTip('正在读取正文…');
+    if (!ST.ch) showSkel(); else showTip('正在读取正文…');
     try {
       const d = await api('/api/source/chapter?source_id=' + ST.sid + '&url=' + encodeURIComponent(url)
         + '&book_url=' + encodeURIComponent(ST.book) + '&index=' + ST.idx);
       if (!ST.alive) return;
       ST.ch = d;
-      hideTip();
+      hideTip(); hideSkel();
       const errBox = stage && stage.querySelector('.sr-err');
       if (errBox) errBox.remove();
       if (ST.mode === 'scroll') renderScroll(false, pos); else renderPages(false, pos);
@@ -279,14 +335,20 @@
   function updateHead() {
     if (!root) return;
     const t = (ST.ch && ST.ch.title) || '书源阅读';
-    const total = ST.list.length;
+    const total = (ST.list && ST.list.length) || 0;
     const hd = root.querySelector('#srHd');
-    if (hd) hd.innerHTML = '<b>' + esc(t) + '</b><span>' + (total ? (ST.idx + 1) + '/' + total : (ST.ch && ST.ch.source_name ? esc(ST.ch.source_name) : '')) + '</span>';
+    let sub;
+    if (total) {
+      const pct = Math.min(100, Math.max(0, ((ST.idx + viewPct()) / total) * 100));
+      sub = '第 ' + (ST.idx + 1) + '/' + total + ' 章 · ' + pct.toFixed(1) + '%';
+      if (ST.mode !== 'scroll' && ST.pages > 1) sub += ' · ' + (ST.page + 1) + '/' + ST.pages + ' 页';
+    } else {
+      sub = (ST.ch && ST.ch.source_name) ? esc(ST.ch.source_name) : '';
+    }
+    if (hd) hd.innerHTML = '<b>' + esc(t) + '</b><span>' + sub + '</span>';
     const prevB = root.querySelector('#srPrev'), nextB = root.querySelector('#srNext');
     if (prevB) prevB.disabled = !_hasPrev();
     if (nextB) nextB.disabled = !_hasNext();
-    const pg = root.querySelector('#srPageNo');
-    if (pg) pg.textContent = ST.mode === 'scroll' ? '' : (ST.page + 1) + '/' + ST.pages;
   }
 
   function _hasNext() {
@@ -341,10 +403,15 @@
     flow.innerHTML = '<div class="sr-inner">'
       + '<h2 class="sr-ctitle">' + esc((ST.ch && ST.ch.title) || '') + '</h2>'
       + (ps.length ? ps.map(x => '<p>' + esc(x) + '</p>').join('') : '<p class="sr-empty">这个源没有解析到正文</p>')
+      + (_hasNext()
+        ? '<button class="sr-chapend" id="srChapEnd"><b>本章完</b>点这里看下一章 ›</button>'
+        : '<div class="sr-end">全书读完了</div>')
       + '</div>';
     flow.style.fontSize = fontSize() + 'px';
     flow.style.lineHeight = lineH();
     flow.querySelectorAll('p').forEach(p => { p.style.margin = '0 0 ' + paraM() + 'em'; });
+    const ce = flow.querySelector('#srChapEnd');
+    if (ce) ce.onclick = e => { e.stopPropagation(); nextChapter(); };
     requestAnimationFrame(() => {
       measure();
       let target = 0;
@@ -367,23 +434,24 @@
     ST.pages = Math.max(1, Math.round(total / (w + GAP)));
   }
 
-  function applyTransform(anim) {
+  function applyTransform(anim, dir) {
     if (!flow) return;
     const off = ST.page * (ST.colW + GAP);
     flow.style.transition = anim && ST.mode === 'flip' ? 'transform .34s cubic-bezier(.32,.72,.28,1)' : (anim ? 'transform .22s ease-out' : 'none');
     flow.style.transform = 'translate3d(' + (-off) + 'px,0,0)';
-    if (anim && ST.mode === 'flip') flipFx();
+    if (anim && ST.mode === 'flip') flipFx(dir);
     updateHead();
     savePos();
   }
 
-  function flipFx() {
+  function flipFx(dir) {
     const fx = root && root.querySelector('#srFlipFx');
     if (!fx) return;
-    fx.classList.remove('go');
+    fx.classList.remove('go', 'back');
     void fx.offsetWidth;
+    if (dir < 0) fx.classList.add('back');
     fx.classList.add('go');
-    setTimeout(() => fx.classList.remove('go'), 420);
+    setTimeout(() => { fx.classList.remove('go', 'back'); }, 480);
   }
 
   function goPage(n, anim) {
@@ -397,8 +465,9 @@
       else { showTip('已经是最后一章'); setTimeout(hideTip, 1200); }
       return;
     }
+    const dir = n > ST.page ? 1 : -1;
     ST.page = n;
-    applyTransform(!!anim);
+    applyTransform(!!anim, dir);
   }
 
   function onResize() {
@@ -483,25 +552,53 @@
     if (!list.length) {
       box.innerHTML = '<div class="sr-sheet-hd">目录<span id="srSheetX">关闭</span></div><div class="sr-sheet-body"><div class="sr-empty">这个源还没解析出目录，稍等或换个源</div></div>';
       sheet.classList.add('on');
+      guardSheet();
       const x = box.querySelector('#srSheetX'); if (x) x.onclick = closeSheet;
       if (!ST.loadedList) loadList().then(() => { if (sheet.classList.contains('on')) openToc(); });
       return;
     }
     box.innerHTML = '<div class="sr-sheet-hd">目录 · 共 ' + list.length + ' 章<span id="srSheetX">关闭</span></div>'
-      + '<div class="sr-sheet-body" id="srTocBody">' + list.map((c, i) =>
-        '<button class="sr-toc-item' + (i === ST.idx ? ' on' : '') + '" data-i="' + i + '">' + esc(c.title) + '</button>').join('') + '</div>';
+      + (list.length > 30 ? '<div class="sr-toc-s"><input id="srTocQ" type="search" placeholder="搜索章节名" autocomplete="off"></div>' : '')
+      + '<div class="sr-sheet-body" id="srTocBody"></div>';
     sheet.classList.add('on');
+    guardSheet();
     const body = box.querySelector('#srTocBody');
-    const cur = body.querySelector('.sr-toc-item.on');
-    if (cur) setTimeout(() => { body.scrollTop = Math.max(0, cur.offsetTop - body.clientHeight / 2); }, 30);
-    box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => {
-      const i = Number(b.getAttribute('data-i'));
-      closeSheet();
-      goChapter(list[i].url, i, 'start');
-    });
-    const x = box.querySelector('#srSheetX'); if (x) x.onclick = closeSheet;
+    const paint = (kw) => {
+      const q = String(kw || '').trim();
+      const idxs = [];
+      for (let i = 0; i < list.length; i++) {
+        if (!q || String(list[i].title || '').indexOf(q) >= 0) idxs.push(i);
+      }
+      body.innerHTML = idxs.length
+        ? idxs.map(i => '<button class="sr-toc-item' + (i === ST.idx ? ' on' : '') + '" data-i="' + i + '">' + esc(list[i].title) + '</button>').join('')
+        : '<div class="sr-empty">没有匹配的章节</div>';
+      body.querySelectorAll('[data-i]').forEach(b => b.onclick = () => {
+        const i = Number(b.getAttribute('data-i'));
+        closeSheet();
+        goChapter(list[i].url, i, 'start');
+      });
+      if (!q) {
+        const cur = body.querySelector('.sr-toc-item.on');
+        if (cur) setTimeout(() => { body.scrollTop = Math.max(0, cur.offsetTop - body.clientHeight / 2); }, 30);
+      } else { body.scrollTop = 0; }
+    };
+    paint('');
+    const qi = box.querySelector('#srTocQ');
+    if (qi) {
+      let t = null;
+      qi.oninput = () => { clearTimeout(t); t = setTimeout(() => paint(qi.value), 160); };
+    }
+    const x = box.querySelector('#srSheetX'); if (x) x.onclick = () => closeSheet();
   }
-  function closeSheet() { const s = root && root.querySelector('#srSheet'); if (s) s.classList.remove('on'); }
+  function closeSheet(fromPop) {
+    const s = root && root.querySelector('#srSheet');
+    const was = !!(s && s.classList.contains('on'));
+    if (s) s.classList.remove('on');
+    if (was && sheetGuard) {
+      sheetGuard = false;
+      if (!fromPop) { skipPop++; try { history.back(); } catch (e) { } }
+    }
+  }
 
   /* ---------- 换源 ---------- */
   function swapSource() {
@@ -553,6 +650,12 @@
     if (hd) { hd.style.display = ''; }
     window.removeEventListener('resize', onResize);
     window.removeEventListener('orientationchange', onResize);
+    window.removeEventListener('popstate', onPop);
+    if (window.visualViewport && ST.vv) {
+      window.visualViewport.removeEventListener('resize', ST.vv);
+      window.visualViewport.removeEventListener('scroll', ST.vv);
+    }
+    menuGuard = false; sheetGuard = false; skipPop = 0;
   }
 
   window.SourceReader = { open: open, close: close, isOpen: () => !!document.querySelector('.sr-root') };

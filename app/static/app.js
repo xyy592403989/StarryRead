@@ -2830,39 +2830,111 @@ async function renderTags() {
 }
 
 // ---------- 路由 ----------
+function srcCardHtml(x) {
+  return `<a class="set-row" style="display:block;text-decoration:none;color:inherit" href="#/source-book?sid=${x.source_id}&u=${encodeURIComponent(x.url)}">
+    <div style="display:flex;gap:10px;align-items:flex-start">
+      ${x.cover ? `<img src="${esc(x.cover)}" alt="" style="width:44px;height:58px;object-fit:cover;border-radius:6px;flex:none" loading="lazy">` : ''}
+      <div style="min-width:0;flex:1">
+        <div style="font-size:15px;color:#222;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</div>
+        <div style="font-size:12px;color:#888;margin-top:3px">${esc(x.author || '佚名')} · ${esc(x.source_name || '')}</div>
+        <div style="font-size:12px;color:#999;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.intro || '')}</div>
+      </div>
+    </div></a>`;
+}
+
+// 流式搜索：先到的结果先显示，慢源不再卡住整页
+async function streamSourceSearch(kw, onBatch, onDone) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 22000);
+  try {
+    const r = await fetch('/api/source/search/stream?q=' + encodeURIComponent(kw), { signal: ctrl.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const rd = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const line = chunk.split('\n').find(l => l.indexOf('data:') === 0);
+        if (!line) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+        if (ev.t === 'batch') onBatch(ev.d || []);
+        else if (ev.t === 'done') { onDone(ev.d || {}); return; }
+      }
+    }
+    onDone({});
+  } catch (e) {
+    if (e.name === 'AbortError') onDone({ timeout: true });
+    else throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function loadSourceSearch(kw) {
   const box = document.getElementById('srcResult');
   if (!box) return;
-  box.innerHTML = '<div class="hint" style="padding:14px 2px">正在从书源里找…</div>';
+  let items = [], seen = new Set(), finished = false;
+  box.innerHTML = '<div class="hint" style="padding:14px 2px" id="srcTip">正在从书源里找…</div><div class="card list" id="srcList" style="display:none"></div>';
+  const tip = () => document.getElementById('srcTip');
+  const listEl = () => document.getElementById('srcList');
+
+  const paintHead = () => {
+    const t = tip();
+    if (!t) return;
+    t.innerHTML = '书源结果 · ' + items.length + ' 本' + (finished ? '' : ' <span style="color:#b0b0b8">（还在搜…）</span>');
+  };
+
   try {
-    const d = await api('/api/source/search?q=' + encodeURIComponent(kw));
-    if (!d.items || !d.items.length) {
-      const st = d.stats || {};
-      const errs = d.errors || [];
-      const dnsN = errs.filter(e => e.kind === 'dns').length;
-      let tip = '书源里没有找到「' + esc(kw) + '」';
-      if (dnsN && dnsN >= (st.checked || 0)) {
-        tip = '所有书源域名都解析失败（' + dnsN + ' 个），请检查 NAS 容器网络或 DNS';
-      } else if (errs.length && (st.ok || 0) > 0) {
-        tip = '已尝试 ' + st.checked + ' 个书源，其中 ' + errs.length + ' 个请求失败，没有匹配结果';
-      } else if (!errs.length) {
-        tip = '已搜索 ' + (st.ok || 0) + ' 个书源，没有这本书';
-      }
-      box.innerHTML = '<div class="hint" style="padding:8px 2px">' + tip + '</div>';
-      return;
-    }
-    box.innerHTML = '<div class="sug-hd" style="padding:8px 2px">书源结果 · ' + d.items.length + ' 本</div>'
-      + '<div class="card list">' + d.items.map(x => `<a class="set-row" style="display:block;text-decoration:none;color:inherit" href="#/source-book?sid=${x.source_id}&u=${encodeURIComponent(x.url)}">
-        <div style="display:flex;gap:10px;align-items:flex-start">
-          ${x.cover ? `<img src="${esc(x.cover)}" alt="" style="width:44px;height:58px;object-fit:cover;border-radius:6px;flex:none" loading="lazy">` : ''}
-          <div style="min-width:0;flex:1">
-            <div style="font-size:15px;color:#222;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</div>
-            <div style="font-size:12px;color:#888;margin-top:3px">${esc(x.author || '佚名')} · ${esc(x.source_name || '')}</div>
-            <div style="font-size:12px;color:#999;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.intro || '')}</div>
-          </div>
-        </div></a>`).join('') + '</div>';
-  } catch (e) {
-    box.innerHTML = '<div class="hint" style="padding:8px 2px">书源搜索失败：' + esc(e.message) + '</div>';
+      await streamSourceSearch(kw, (batch) => {
+        let n = 0;
+        for (const x of batch) {
+          const k = (x.name || '') + '|' + (x.author || '');
+          if (seen.has(k)) continue;
+          seen.add(k); items.push(x); n++;
+        }
+        if (!n) return;
+        // 增量结果按匹配度重排，避免先到的源把不相关的书顶到前面
+        const rk = (x) => {
+          const nm = String(x.name || '');
+          let v = 0;
+          if (nm === kw) v += 100; else if (nm.indexOf(kw) === 0) v += 60; else if (nm.indexOf(kw) >= 0) v += 30;
+          if (x.author && String(x.author).indexOf(kw) >= 0) v += 15;
+          return v;
+        };
+        items.sort((a, b) => rk(b) - rk(a));
+        const le = listEl();
+        if (le) {
+          le.style.display = '';
+          le.innerHTML = items.map(srcCardHtml).join('');
+        }
+        paintHead();
+      }, (d) => {
+        finished = true;
+        const le = listEl();
+        if (!items.length) {
+          const st = d.stats || {};
+          const errs = d.errors || [];
+          const dnsN = errs.filter(e => e.kind === 'dns').length;
+          let m = '书源里没有找到「' + esc(kw) + '」';
+          if (d.timeout) m = '搜索超时了，换个关键词再试';
+          else if (dnsN && dnsN >= (st.checked || 0) && dnsN > 0) m = '所有书源域名都解析失败（' + dnsN + ' 个），请检查 NAS 容器网络或 DNS';
+          else if (errs.length && (st.ok || 0) > 0) m = '已尝试 ' + (st.checked || 0) + ' 个书源，其中 ' + errs.length + ' 个请求失败，没有匹配结果';
+          else if (!errs.length && st.checked) m = '已搜索 ' + (st.ok || 0) + ' 个书源，没有这本书';
+          box.innerHTML = '<div class="hint" style="padding:8px 2px">' + m + '</div>';
+          return;
+        }
+        paintHead();
+      });
+    } catch (e) {
+      if (!items.length) box.innerHTML = '<div class="hint" style="padding:8px 2px">书源搜索失败：' + esc(e.message) + '</div>';
+      else paintHead();
   }
 }
 

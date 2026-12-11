@@ -1116,7 +1116,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "1.21.1"
+APP_VERSION = "1.22.0"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -2144,6 +2144,23 @@ def admin_book_delete(book_id: int, request: Request, x_admin_token: str = Heade
         _CACHE.clear()
     audit(request, "删除书籍", (title["title"] if title else "") + "#%d" % book_id)
     return {"ok": True}
+
+
+@app.get("/api/source/search/stream")
+def source_search_stream(q: str = "", source_id: int = 0):
+    """流式书源搜索：边搜边推，先回车快的结果，慢源不阻塞首屏。"""
+    def gen():
+        try:
+            for typ, payload in source_engine.search_sources_stream(q, sid=source_id):
+                yield "data: " + json.dumps({"t": typ, "d": payload}, ensure_ascii=False) + "\n\n"
+        except Exception as e:
+            yield "data: " + json.dumps({"t": "done", "d": {"items": [], "errors": [{"error": str(e)[:120]}], "stats": {}}}, ensure_ascii=False) + "\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    })
 
 
 @app.get("/api/source/search")

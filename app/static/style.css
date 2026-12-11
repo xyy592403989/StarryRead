@@ -845,3 +845,42 @@ body.night .sr-mini,body.night .sr-nb,body.night .sr-modes button{border-color:r
 .sr-err-ft{display:flex;gap:8px}
 .sr-err-ft button{flex:1;height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#f2f2f5;font-size:13.5px}
 .sr-err-ft button:active{background:rgba(255,255,255,.14)}
+
+/* ---- 阅读器增强：亮度 / 骨架 / 章末 / 目录搜索 / 反向翻书 ---- */
+.sr-dim{position:absolute;inset:0;z-index:7;background:#000;opacity:0;pointer-events:none;transition:opacity .18s}
+.sr-skel{position:absolute;inset:0;z-index:4;display:none;padding:6px 0 0;background:var(--sr-bg)}
+.sr-skel.on{display:block}
+.sr-skel i{display:block;height:13px;border-radius:6px;background:rgba(0,0,0,.06);margin:0 0 17px}
+.sr-skel i:nth-child(1){width:52%;height:17px;margin-bottom:26px}
+.sr-skel i:nth-child(2){width:96%}
+.sr-skel i:nth-child(3){width:100%}
+.sr-skel i:nth-child(4){width:88%}
+.sr-skel i:nth-child(5){width:94%}
+.sr-skel i:nth-child(6){width:99%}
+.sr-skel i:nth-child(7){width:62%}
+body.night .sr-skel i{background:rgba(255,255,255,.08)}
+.sr-bright{flex:1;min-width:0;height:26px;margin:0;background:transparent;-webkit-appearance:none;appearance:none}
+.sr-bright::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(0,0,0,.13)}
+.sr-bright::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#e2542f;margin-top:-7px;border:0}
+body.night .sr-bright::-webkit-slider-runnable-track{background:rgba(255,255,255,.18)}
+.sr-chapend{display:block;width:100%;margin:26px 0 30px;padding:15px 12px;border-radius:12px;text-indent:0;
+  border:1px dashed rgba(0,0,0,.14);background:transparent;color:var(--sr-sub);font-size:13.5px;line-height:1.7}
+.sr-chapend b{display:block;font-size:15px;font-weight:600;color:var(--sr-fg);margin-bottom:4px}
+.sr-chapend:active{background:rgba(0,0,0,.05)}
+body.night .sr-chapend{border-color:rgba(255,255,255,.16)}
+.sr-toc-s{padding:10px 14px 8px;border-bottom:1px solid rgba(0,0,0,.05)}
+.sr-toc-s input{width:100%;height:36px;border-radius:9px;border:1px solid rgba(0,0,0,.09);background:rgba(0,0,0,.03);
+  padding:0 12px;font-size:14px;color:inherit;outline:none;box-sizing:border-box}
+.sr-toc-s input::placeholder{color:var(--sr-sub)}
+body.night .sr-toc-s input{border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.05)}
+.sr-root[data-mode="flip"] .sr-flipfx.back{transform-origin:right center;
+  background:linear-gradient(270deg,rgba(255,255,255,.96) 0%,rgba(255,255,255,.86) 62%,rgba(0,0,0,.10) 100%),
+             linear-gradient(270deg,rgba(0,0,0,0) 60%,rgba(0,0,0,.26) 100%);
+  box-shadow:-2px 0 14px rgba(0,0,0,.18)}
+.sr-root[data-mode="flip"] .sr-flipfx.go.back{animation-name:srFlip3dBack}
+@keyframes srFlip3dBack{
+  0%{opacity:0;transform:perspective(1500px) rotateY(0deg)}
+  18%{opacity:.92}
+  100%{opacity:0;transform:perspective(1500px) rotateY(78deg)}
+}
+body.night .sr-flipfx.back{background:linear-gradient(270deg,rgba(30,30,33,.96) 0%,rgba(30,30,33,.86) 62%,rgba(0,0,0,.2) 100%)}
