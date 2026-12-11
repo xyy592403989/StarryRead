@@ -1282,7 +1282,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.1.4"
+APP_VERSION = "2.1.5"
 APP_STARTED_AT = time.time()
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"

@@ -27,11 +27,38 @@ const readCount = () => Object.keys(localStorage).filter(k => k.startsWith('nove
 const getFont = () => Number(localStorage.getItem('novel:font') || 17);
 const getLH = () => { const v = Number(localStorage.getItem('novel:lh') || 0); return v > 0 ? v : 1.85; };
 const getPM = () => { const v = Number(localStorage.getItem('novel:pm') || 0); return v > 0 ? v : 0.78; };
+const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || 0));
+function rdFlag(key, def) {
+  const v = localStorage.getItem(key);
+  return v == null ? !!def : v === '1';
+}
+function setRdFlag(key, on) {
+  localStorage.setItem(key, on ? '1' : '0');
+  persistReaderPrefs();
+}
+const getBright = () => clampNum(localStorage.getItem('novel:rdBright') || 100, 20, 100);
+const getRdBg = () => localStorage.getItem('novel:rdBg') || '';
+const getRdFg = () => localStorage.getItem('novel:rdFg') || '';
+const rdWarmOn = () => localStorage.getItem('novel:rdWarm') === '1';
+const RD_BGS = [
+  ['', '默认'], ['#F6EEDB', '羊皮纸'], ['#FAF8F2', '米白'], ['#F2F2F2', '浅灰'],
+  ['#E8F1E7', '浅绿'], ['#E6EDF5', '浅蓝'], ['#161616', '深色']
+];
+const RD_COLORS = [
+  ['#2B2B2B', '墨黑'], ['#FFFFFF', '白色'], ['#4F6B52', '松绿'], ['#3E5C78', '雾蓝'],
+  ['#000000', '纯黑'], ['#6B6B6B', '深灰']
+];
 const READER_PREF_KEYS = {
   font: 'novel:font', lh: 'novel:lh', pm: 'novel:pm', fontfam: 'novel:fontfam',
   anim: 'novel:rdAnim', theme: 'novel:theme', hant: 'novel:hant',
   nightAuto: 'novel:nightAuto', ttsEngine: 'novel:ttsEngine', ttsEdgeVoice: 'novel:ttsEdgeVoice',
   ttsModel: 'novel:ttsModel', ttsDialogVoice: 'novel:ttsDialogVoice', ttsLoop: 'novel:ttsLoop',
+  rdBg: 'novel:rdBg', rdFg: 'novel:rdFg', rdBright: 'novel:rdBright', rdWarm: 'novel:rdWarm',
+  rdAuto: 'novel:rdAutoSec', rdSkinDay: 'novel:rdSkinDay', showStatus: 'novel:showStatus',
+  ttsSync: 'novel:ttsSync', singleHand: 'novel:singleHand', showStats: 'novel:showStats',
+  pullBm: 'novel:pullBm', volTurn: 'novel:volTurn', sideExit: 'novel:sideExit',
+  rdImgs: 'novel:rdImgs', keepOn: 'novel:keepOn', progMode: 'novel:rdProg', walkGuide: 'novel:walkGuide',
+  nightStart: 'novel:nightStart', dayStart: 'novel:dayStart',
 };
 function restoreReaderPrefs() {
   try {
@@ -59,6 +86,86 @@ function applyLook() {
     document.documentElement.style.setProperty('--rd-lh', String(getLH()));
     document.documentElement.style.setProperty('--rd-pm', getPM() + 'em');
   } catch (e) { }
+}
+function applyReaderLook() {
+  const bg = getRdBg(), fg = getRdFg();
+  const body = document.body;
+  body.classList.toggle('rd-skin', !!bg);
+  body.classList.toggle('rd-hide-stats', !rdFlag('novel:showStats', true));
+  if (bg) {
+    body.style.setProperty('--rd-bg', bg);
+    body.style.setProperty('--rd-fg', fg || (isDarkHex(bg) ? '#D8D8D8' : '#2B2B2B'));
+    body.style.setProperty('--rd-fg-2', fg || (isDarkHex(bg) ? '#A8A8A8' : '#77777F'));
+  } else {
+    body.style.removeProperty('--rd-bg');
+    body.style.removeProperty('--rd-fg');
+    body.style.removeProperty('--rd-fg-2');
+  }
+  let dim = document.getElementById('rdDim');
+  let warm = document.getElementById('rdWarm');
+  if (!dim) {
+    dim = document.createElement('div');
+    dim.id = 'rdDim';
+    dim.className = 'rd-dim';
+    document.body.appendChild(dim);
+  }
+  if (!warm) {
+    warm = document.createElement('div');
+    warm.id = 'rdWarm';
+    warm.className = 'rd-warm';
+    document.body.appendChild(warm);
+  }
+  dim.style.opacity = String((100 - getBright()) / 100 * 0.62);
+  warm.style.opacity = rdWarmOn() ? '0.14' : '0';
+}
+function isDarkHex(hex) {
+  const h = String(hex || '').replace('#', '');
+  if (h.length !== 6) return false;
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  return (r * 0.299 + g * 0.587 + b * 0.114) < 130;
+}
+function setRdBg(v) {
+  if (v) localStorage.setItem('novel:rdBg', v); else localStorage.removeItem('novel:rdBg');
+  persistReaderPrefs();
+  applyReaderLook();
+}
+function setRdFg(v) {
+  if (v) localStorage.setItem('novel:rdFg', v); else localStorage.removeItem('novel:rdFg');
+  persistReaderPrefs();
+  applyReaderLook();
+}
+function setBright(v) {
+  localStorage.setItem('novel:rdBright', String(clampNum(v, 20, 100)));
+  persistReaderPrefs();
+  applyReaderLook();
+}
+function setRdWarm(on) {
+  localStorage.setItem('novel:rdWarm', on ? '1' : '0');
+  persistReaderPrefs();
+  applyReaderLook();
+}
+
+let rdWake = null, rdWakeTimer = 0;
+async function applyReaderWake() {
+  clearTimeout(rdWakeTimer);
+  const reading = document.body.classList.contains('reading');
+  const keep = localStorage.getItem('novel:keepOn') || 'system';
+  try { if (rdWake) { await rdWake.release(); rdWake = null; } } catch (e) { rdWake = null; }
+  if (!reading || keep === 'system' || !navigator.wakeLock) return;
+  try {
+    rdWake = await navigator.wakeLock.request('screen');
+    if (/^\d+$/.test(keep)) {
+      rdWakeTimer = setTimeout(() => { try { if (rdWake) rdWake.release(); rdWake = null; } catch (e) { } }, Number(keep) * 60000);
+    }
+  } catch (e) { }
+}
+function applyReaderChrome() {
+  const reading = document.body.classList.contains('reading');
+  const showStatus = rdFlag('novel:showStatus', false);
+  try { if (window.UiNative && UiNative.immersive) UiNative.immersive(reading && !showStatus); } catch (e) { }
+  try { if (window.UiNative && UiNative.setReaderActive) UiNative.setReaderActive(reading); } catch (e) { }
+  try { if (window.UiNative && UiNative.setVolumeTurn) UiNative.setVolumeTurn(rdFlag('novel:volTurn', true)); } catch (e) { }
+  applyReaderWake();
 }
 function setLH(v) { localStorage.setItem('novel:lh', String(v)); persistReaderPrefs(); applyLook(); refreshReader(); }
 function setPM(v) { localStorage.setItem('novel:pm', String(v)); persistReaderPrefs(); applyLook(); refreshReader(); }
@@ -91,12 +198,13 @@ function setHant(on) {
   if (typeof rd !== 'undefined' && rd && rd.cid) { const cid = rd.cid; const pg = rd.page; renderRead(cid).then(() => { if (typeof rdJumpPos === 'function') rdJumpPos(pg, 1); }); }
   else route();
 }
-const FONTFAMS = [['sans', '黑体'], ['serif', '宋体'], ['kai', '楷体']];
+const FONTFAMS = [['sans', '系统黑体'], ['yh', '方正悠黑'], ['serif', '宋体'], ['kai', '楷体']];
 const getFontFam = () => localStorage.getItem('novel:fontfam') || 'sans';
 function applyFontFam() {
   const f = getFontFam();
   document.body.classList.toggle('rdf-serif', f === 'serif');
   document.body.classList.toggle('rdf-kai', f === 'kai');
+  document.body.classList.toggle('rdf-yh', f === 'yh');
 }
 function setFontFam(f) {
   localStorage.setItem('novel:fontfam', f);
@@ -104,8 +212,11 @@ function setFontFam(f) {
   applyFontFam(); refreshReader();
   toast('字体已切换为' + (FONTFAMS.find(x => x[0] === f) || FONTFAMS[0])[1]);
 }
-const ANIMS = [['none', '无动画'], ['slide', '平移'], ['cover', '覆盖'], ['fade', '淡入']];
-const getAnim = () => localStorage.getItem('novel:rdAnim') || 'none';
+const ANIMS = [['flip', '仿真'], ['cover', '覆盖'], ['slide', '平移'], ['updown', '上下'], ['none', '无动画']];
+const getAnim = () => {
+  const a = localStorage.getItem('novel:rdAnim') || 'none';
+  return ANIMS.some(x => x[0] === a) ? a : 'none';
+};
 function setAnim(a) { localStorage.setItem('novel:rdAnim', a); persistReaderPrefs(); toast('翻页动画：' + (ANIMS.find(x => x[0] === a) || ANIMS[0])[1]); }
 
 // ---------- 外观：跟随系统 / 浅色 / 深色 / 水墨屏 ----------
@@ -119,8 +230,17 @@ function getTheme() {
 }
 function nightScheduleOn() {
   if (localStorage.getItem('novel:nightAuto') !== '1') return false;
-  const h = new Date().getHours();
-  return h >= 22 || h < 7;
+  const toMin = (v, def) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || ''));
+    if (!m) return def;
+    return Math.min(1439, Math.max(0, Number(m[1]) * 60 + Number(m[2])));
+  };
+  const start = toMin(localStorage.getItem('novel:nightStart'), 22 * 60);
+  const day = toMin(localStorage.getItem('novel:dayStart'), 7 * 60);
+  if (start === day) return false;
+  const now = new Date();
+  const cur = now.getHours() * 60 + now.getMinutes();
+  return start > day ? (cur >= start || cur < day) : (cur >= start && cur < day);
 }
 function themeDark() {
   const t = getTheme();
@@ -144,7 +264,26 @@ function setTheme(t) {
   applyTheme();
   route();
 }
-function toggleNight() { setTheme(themeDark() ? 'light' : 'dark'); }
+function rdDarkNow() { const bg = getRdBg(); return bg ? isDarkHex(bg) : themeDark(); }
+function toggleNight() {
+  const dark = themeDark();
+  if (!dark) {
+    // 进夜间前把白天的自定义皮肤收起来，切回白天时恢复
+    const bg = getRdBg(), fg = getRdFg();
+    if (bg || fg) localStorage.setItem('novel:rdSkinDay', JSON.stringify({ bg: bg, fg: fg }));
+    localStorage.removeItem('novel:rdBg');
+    localStorage.removeItem('novel:rdFg');
+    setTheme('dark');
+  } else {
+    try {
+      const saved = JSON.parse(localStorage.getItem('novel:rdSkinDay') || 'null');
+      if (saved && saved.bg) localStorage.setItem('novel:rdBg', saved.bg);
+      if (saved && saved.fg) localStorage.setItem('novel:rdFg', saved.fg);
+    } catch (e) { }
+    setTheme('light');
+  }
+  applyReaderLook();
+}
 
 const getCoins = () => Number(localStorage.getItem('novel:coins') || 0);
 const signedToday = () => localStorage.getItem('novel:sign') === new Date().toDateString();
@@ -782,7 +921,7 @@ async function ttsOptions() {
   }
   return ttsOptsCache;
 }
-function closeSheet() { const m = document.getElementById('setMask'); if (m) m.remove(); }
+function closeSheet() { const m = document.getElementById('setMask'); if (m) m.remove(); document.body.classList.remove('rd-panel'); }
 function openSheet(title, body) {
   closeSheet();
   const m = document.createElement('div');
@@ -813,6 +952,316 @@ function clientVer() {
   return '';
 }
 
+// ---------- 2.1.5 阅读页半浮设置面板 ----------
+let rdAutoOn = false, rdAutoTimer = 0;
+function getAutoSec() { return clampNum(localStorage.getItem('novel:rdAutoSec') || 8, 3, 60); }
+function setAutoSec(v) {
+  localStorage.setItem('novel:rdAutoSec', String(clampNum(v, 3, 60)));
+  persistReaderPrefs();
+  if (rdAutoOn) scheduleAutoRead();
+  toast('自动阅读：每 ' + getAutoSec() + ' 秒翻一页');
+}
+function stopAutoRead() {
+  rdAutoOn = false;
+  clearTimeout(rdAutoTimer);
+  rdAutoTimer = 0;
+}
+function setAutoRead(on) {
+  if (on) {
+    rdAutoOn = true;
+    scheduleAutoRead();
+    toast('已开启自动阅读，每 ' + getAutoSec() + ' 秒翻一页');
+  } else {
+    stopAutoRead();
+    toast('已关闭自动阅读');
+  }
+  const b = document.getElementById('rdAutoBtn');
+  if (b) {
+    b.classList.toggle('on', rdAutoOn);
+    b.innerHTML = rdAutoOn ? '自动阅读中 · ' + getAutoSec() + 's' : '开启自动阅读 ▶';
+  }
+}
+function scheduleAutoRead() {
+  clearTimeout(rdAutoTimer);
+  if (!rdAutoOn) return;
+  rdAutoTimer = setTimeout(() => {
+    if (!rdAutoOn) return;
+    const reading = document.body.classList.contains('reading');
+    const panelOpen = !!document.getElementById('setMask');
+    if (reading && !panelOpen && !tts.playing) {
+      if (rd.page >= rd.pages - 1 && !rd.next) { setAutoRead(false); toast('已到最后一章'); return; }
+      rdTurn(1);
+    }
+    scheduleAutoRead();
+  }, getAutoSec() * 1000);
+}
+function readerFontName() { return (FONTFAMS.find(x => x[0] === getFontFam()) || FONTFAMS[0])[1]; }
+function readerFgNow() {
+  const bg = getRdBg();
+  return getRdFg() || (bg && isDarkHex(bg) ? '#FFFFFF' : '#2B2B2B');
+}
+function openReadPanel() {
+  closeSheet();
+  const pg = document.querySelector('.reader2');
+  if (pg) pg.classList.remove('imm');
+  const float = document.getElementById('rdFloat');
+  if (float) float.style.display = 'none';
+  document.body.classList.add('rd-panel');
+  try { window.scrollTo(0, 0); } catch (e) { }
+  const bg = getRdBg(), fg = readerFgNow();
+  const m = document.createElement('div');
+  m.id = 'setMask';
+  m.className = 'set-mask rdset-mask';
+  m.innerHTML = '<div class="rdset-box">'
+    + '<div class="rdset-grab"></div>'
+    + '<div class="rdset-line">'
+    + '<span class="rdset-lab">亮度</span>'
+    + '<input class="rdset-range" id="rdBright" type="range" min="20" max="100" step="1" value="' + getBright() + '">'
+    + '<button class="rdset-warm' + (rdWarmOn() ? ' on' : '') + '" id="rdWarmBtn">护眼模式 <i>☾</i></button>'
+    + '</div>'
+    + '<div class="rdset-line">'
+    + '<span class="rdset-lab">字号</span>'
+    + '<button class="rdset-fs" data-fs2="-1">A−</button>'
+    + '<span class="rdset-fsval" id="rdFsVal">' + getFont() + '</span>'
+    + '<button class="rdset-fs" data-fs2="1">A＋</button>'
+    + '<button class="rdset-font" id="rdFontBtn">' + esc(readerFontName()) + ' ›</button>'
+    + '</div>'
+    + '<div class="rdset-line"><span class="rdset-lab">颜色</span><div class="rdset-dots">'
+    + RD_COLORS.map(c => '<button class="rdset-dot' + (fg === c[0] ? ' on' : '') + '" style="--dot:' + c[0] + '" data-fg="' + c[0] + '" title="' + c[1] + '"></button>').join('')
+    + '</div></div>'
+    + '<div class="rdset-line"><span class="rdset-lab">背景</span><div class="rdset-bgs">'
+    + RD_BGS.map((b, i) => '<button class="rdset-bg' + (bg === b[0] ? ' on' : '') + '" data-bg="' + b[0] + '" style="' + (b[0] ? '--bg:' + b[0] : '') + '" title="' + b[1] + '">' + (b[0] ? '' : '<em>默认</em>') + '</button>').join('')
+    + '<button class="rdset-bg rdset-bg-add" id="rdBgAdd" title="自定义背景">＋</button>'
+    + '<input id="rdBgPick" type="color" value="' + (bg || '#F6EEDB') + '" style="display:none">'
+    + '</div></div>'
+    + '<div class="rdset-line"><span class="rdset-lab">翻页</span><div class="rdset-seg">'
+    + ANIMS.map(a => '<button class="rdset-segbtn' + (getAnim() === a[0] ? ' on' : '') + '" data-anim2="' + a[0] + '">' + a[1] + '</button>').join('')
+    + '</div></div>'
+    + '<div class="rdset-other">'
+    + '<button id="rdAutoBtn" class="' + (rdAutoOn ? 'on' : '') + '">' + (rdAutoOn ? '自动阅读中 · ' + getAutoSec() + 's' : '开启自动阅读 ▶') + '</button>'
+    + '<button id="rdSpaceBtn">间距设置</button>'
+    + '<button id="rdMoreBtn2">更多设置</button>'
+    + '</div>'
+    + '</div>';
+  document.body.appendChild(m);
+  m.addEventListener('click', e => { if (e.target === m) closeSheet(); });
+  const bright = m.querySelector('#rdBright');
+  bright.oninput = () => setBright(bright.value);
+  const warm = m.querySelector('#rdWarmBtn');
+  warm.onclick = () => {
+    const on = !rdWarmOn();
+    setRdWarm(on);
+    warm.classList.toggle('on', on);
+    toast(on ? '护眼模式已开启' : '护眼模式已关闭');
+  };
+  m.querySelectorAll('[data-fs2]').forEach(b => b.onclick = () => {
+    setFont(getFont() + Number(b.getAttribute('data-fs2')));
+    m.querySelector('#rdFsVal').textContent = getFont();
+  });
+  m.querySelector('#rdFontBtn').onclick = () => openFontPick();
+  m.querySelectorAll('[data-fg]').forEach(b => b.onclick = () => {
+    setRdFg(b.getAttribute('data-fg'));
+    m.querySelectorAll('.rdset-dot').forEach(x => x.classList.toggle('on', x === b));
+  });
+  m.querySelectorAll('[data-bg]').forEach(b => b.onclick = () => {
+    const v = b.getAttribute('data-bg');
+    setRdBg(v);
+    if (v && isDarkHex(v)) setRdFg('#E8E8E8');
+    else if (v) setRdFg('#2B2B2B');
+    else setRdFg('');
+    openReadPanel();
+  });
+  const add = m.querySelector('#rdBgAdd'), pick = m.querySelector('#rdBgPick');
+  add.onclick = () => { try { pick.click(); } catch (e) { toast('当前设备不支持自定义取色'); } };
+  pick.oninput = () => { setRdBg(pick.value); openReadPanel(); };
+  m.querySelectorAll('[data-anim2]').forEach(b => b.onclick = () => {
+    setAnim(b.getAttribute('data-anim2'));
+    m.querySelectorAll('.rdset-segbtn').forEach(x => x.classList.toggle('on', x === b));
+  });
+  m.querySelector('#rdAutoBtn').onclick = () => setAutoRead(!rdAutoOn);
+  m.querySelector('#rdSpaceBtn').onclick = () => openSpacingSheet();
+  m.querySelector('#rdMoreBtn2').onclick = () => openReaderMore();
+}
+function openFontPick() {
+  const m = openSheet('选择字体',
+    '<div class="set-note">没有安装的字体自动回退到系统字体，排版不会乱。</div>'
+    + '<div class="rdset-fontlist">' + FONTFAMS.map(f => '<button class="rdset-fontrow' + (getFontFam() === f[0] ? ' on' : '') + '" data-fam2="' + f[0] + '"><span>' + f[1] + '</span><i>' + (getFontFam() === f[0] ? '✓' : '') + '</i></button>').join('') + '</div>');
+  m.querySelectorAll('[data-fam2]').forEach(b => b.onclick = () => {
+    setFontFam(b.getAttribute('data-fam2'));
+    closeSheet();
+    setTimeout(openReadPanel, 30);
+  });
+}
+function openSpacingSheet() {
+  const m = openSheet('间距设置',
+    '<div class="set-hd-sub">行距</div><div class="rdset-seg" id="rdLhSeg">'
+    + [[1.5, '紧凑'], [1.7, '较紧'], [1.85, '标准'], [2.05, '宽松'], [2.25, '超宽']].map(x => '<button class="rdset-segbtn' + (Math.abs(getLH() - x[0]) < .01 ? ' on' : '') + '" data-lh2="' + x[0] + '">' + x[1] + '</button>').join('')
+    + '</div><div class="set-hd-sub" style="margin-top:14px">段间距</div><div class="rdset-seg" id="rdPmSeg">'
+    + [[0.45, '紧凑'], [0.62, '较紧'], [0.78, '标准'], [1.0, '宽松'], [1.25, '超宽']].map(x => '<button class="rdset-segbtn' + (Math.abs(getPM() - x[0]) < .01 ? ' on' : '') + '" data-pm2="' + x[0] + '">' + x[1] + '</button>').join('')
+    + '</div><div class="set-note">改完立即重排，当前页码尽量保持。</div>');
+  m.querySelectorAll('[data-lh2]').forEach(b => b.onclick = () => { setLH(b.getAttribute('data-lh2')); m.querySelectorAll('#rdLhSeg .rdset-segbtn').forEach(x => x.classList.toggle('on', x === b)); });
+  m.querySelectorAll('[data-pm2]').forEach(b => b.onclick = () => { setPM(b.getAttribute('data-pm2')); m.querySelectorAll('#rdPmSeg .rdset-segbtn').forEach(x => x.classList.toggle('on', x === b)); });
+}
+function dnSwitchHTML(on, id) {
+  return '<button class="rdset-switch' + (on ? ' on' : '') + '" id="' + id + '"><i></i></button>';
+}
+function openDayNightSheet() {
+  const follow = getTheme() === 'auto';
+  const auto = localStorage.getItem('novel:nightAuto') === '1';
+  const ns = localStorage.getItem('novel:nightStart') || '22:00';
+  const ds = localStorage.getItem('novel:dayStart') || '07:00';
+  const m = openSheet('日夜间设置',
+    '<div class="rdset-card">'
+    + '<div class="rdset-setrow"><div><b>夜间模式跟随系统</b></div>' + dnSwitchHTML(follow, 'dnFollow') + '</div>'
+    + '</div>'
+    + '<div class="rdset-card">'
+    + '<div class="rdset-setrow"><div><b>定时切换日夜间</b></div>' + dnSwitchHTML(auto, 'dnAuto') + '</div>'
+    + '<div class="rdset-setrow rdset-time"><span>日间模式</span><input type="time" id="dnDay" value="' + ds + '"' + (auto ? '' : ' disabled') + '></div>'
+    + '<div class="rdset-setrow rdset-time"><span>夜间模式</span><input type="time" id="dnNight" value="' + ns + '"' + (auto ? '' : ' disabled') + '></div>'
+    + '</div>'
+    + '<div class="set-note">开启定时切换后，阅读器会在设定时间自动切到对应外观；夜间模式跟随系统时使用手机的深色模式状态。</div>');
+  const followBtn = m.querySelector('#dnFollow');
+  followBtn.onclick = () => {
+    const on = getTheme() !== 'auto';
+    localStorage.setItem('novel:theme', on ? 'auto' : (themeDark() ? 'dark' : 'light'));
+    localStorage.removeItem('novel:night');
+    persistReaderPrefs(); applyTheme(); applyReaderLook(); followBtn.classList.toggle('on', on);
+    toast(on ? '夜间模式跟随系统' : '已改为手动日夜间');
+  };
+  const autoBtn = m.querySelector('#dnAuto');
+  autoBtn.onclick = () => {
+    const on = localStorage.getItem('novel:nightAuto') !== '1';
+    localStorage.setItem('novel:nightAuto', on ? '1' : '0');
+    persistReaderPrefs();
+    autoBtn.classList.toggle('on', on);
+    m.querySelector('#dnDay').disabled = !on;
+    m.querySelector('#dnNight').disabled = !on;
+    applyTheme(); applyReaderLook();
+    toast(on ? '已开启定时切换日夜间' : '已关闭定时切换');
+  };
+  m.querySelector('#dnDay').onchange = e => {
+    localStorage.setItem('novel:dayStart', e.target.value || '07:00');
+    persistReaderPrefs(); applyTheme(); applyReaderLook();
+  };
+  m.querySelector('#dnNight').onchange = e => {
+    localStorage.setItem('novel:nightStart', e.target.value || '22:00');
+    persistReaderPrefs(); applyTheme(); applyReaderLook();
+  };
+}
+function openReaderMore() {
+  const m = openSheet('更多设置',
+    '<div class="set-hd-sub">自动阅读速度</div><div class="rdset-seg" id="rdAutoSeg">'
+    + [5, 8, 12, 20].map(v => '<button class="rdset-segbtn' + (getAutoSec() === v ? ' on' : '') + '" data-auto2="' + v + '">' + v + ' 秒</button>').join('')
+    + '</div>'
+    + '<div class="rdset-card">'
+    + rdSetRow('rdmStatus', '手机状态栏常驻显示', '显示后台程序、通知、信号等', 'novel:showStatus', false)
+    + rdSetRow('rdmTtsSync', '点击听书自动进入听读同步', '听书时自动跟随朗读位置翻页', 'novel:ttsSync', true)
+    + rdSetRow('rdmWalk', '步行场景听读模式引导', '首次听书时提示锁屏与音量键用法', 'novel:walkGuide', true)
+    + rdSetRow('rdmSide', '侧滑退出阅读器', '从左边缘向右滑退出阅读', 'novel:sideExit', true)
+    + rdSetRow('rdmImgs', '阅读器正文插图显示', rdImgsSubtitle(), 'novel:rdImgs', true)
+    + rdSetRow('rdmVol', '音量键翻页', '音量下键下一页，上键上一页', 'novel:volTurn', true)
+    + '</div>'
+    + '<div class="rdset-card">'
+    + rdSetRow('rdmSingle', '单手模式', '点正文左右两侧都翻下一页', 'novel:singleHand', true)
+    + rdSetRow('rdmStats', '展示进度、时间和电量', '正文底部显示阅读状态', 'novel:showStats', true)
+    + rdSetRow('rdmPull', '下拉页面快捷添加书签', '仅左右翻页模式', 'novel:pullBm', true)
+    + '</div>'
+    + '<div class="rdset-card">'
+    + '<button class="set-row" id="rdmProg"><span>阅读进度设置</span><i class="val">' + progModeName() + ' ›</i></button>'
+    + '<button class="set-row" id="rdmLock"><span>锁屏时间</span><i class="val">' + lockTimeName() + ' ›</i></button>'
+    + '<button class="set-row" id="rdmDayNight"><span>日夜间设置</span><i class="val">' + (getTheme() === 'auto' ? '跟随系统' : '手动') + ' ›</i></button>'
+    + '</div>'
+    + '<div class="rdset-card">'
+    + '<button class="set-row" id="rdmHant"><span>繁体阅读</span><i class="val">' + (hantOn() ? '已开启' : '关闭') + '</i></button>'
+    + '<button class="set-row" id="rdmDual"><span>双音色（旁白/对话分开）</span><i class="val">' + (localStorage.getItem('novel:ttsDialogVoice') ? '已开启' : '关闭') + '</i></button>'
+    + '<button class="set-row" id="rdmReset"><span>恢复默认阅读设置</span><i class="val">›</i></button>'
+    + '</div>'
+    + '<div class="set-note">自动阅读会在没有听书、没有打开设置面板时自动翻页。</div>');
+  m.querySelectorAll('[data-auto2]').forEach(b => b.onclick = () => {
+    setAutoSec(b.getAttribute('data-auto2'));
+    m.querySelectorAll('#rdAutoSeg .rdset-segbtn').forEach(x => x.classList.toggle('on', x === b));
+    const main = document.getElementById('rdAutoBtn');
+    if (main && rdAutoOn) main.innerHTML = '自动阅读中 · ' + getAutoSec() + 's';
+  });
+  bindRdSwitch(m, 'rdmStatus', 'novel:showStatus', false, () => { applyReaderChrome(); });
+  bindRdSwitch(m, 'rdmTtsSync', 'novel:ttsSync', true);
+  bindRdSwitch(m, 'rdmWalk', 'novel:walkGuide', true);
+  bindRdSwitch(m, 'rdmSide', 'novel:sideExit', true);
+  bindRdSwitch(m, 'rdmImgs', 'novel:rdImgs', true, () => { if (rd.imgs && rd.imgs.length) toast('本章有 ' + rd.imgs.length + ' 张插图'); });
+  bindRdSwitch(m, 'rdmVol', 'novel:volTurn', true, () => { applyReaderChrome(); });
+  bindRdSwitch(m, 'rdmSingle', 'novel:singleHand', true);
+  bindRdSwitch(m, 'rdmStats', 'novel:showStats', true, () => { applyReaderLook(); });
+  bindRdSwitch(m, 'rdmPull', 'novel:pullBm', true);
+  m.querySelector('#rdmProg').onclick = () => openProgMode();
+  m.querySelector('#rdmLock').onclick = () => openLockTime();
+  m.querySelector('#rdmDayNight').onclick = () => openDayNightSheet();
+  const hb = m.querySelector('#rdmHant');
+  hb.onclick = () => { const on = !hantOn(); hb.querySelector('.val').textContent = on ? '已开启' : '关闭'; closeSheet(); setHant(on); };
+  const db = m.querySelector('#rdmDual');
+  db.onclick = () => {
+    if (localStorage.getItem('novel:ttsDialogVoice')) { localStorage.removeItem('novel:ttsDialogVoice'); db.querySelector('.val').textContent = '关闭'; toast('已关闭双音色'); }
+    else { localStorage.setItem('novel:ttsDialogVoice', '1'); db.querySelector('.val').textContent = '已开启'; toast('已开启双音色'); }
+  };
+  m.querySelector('#rdmReset').onclick = () => {
+    ['novel:font', 'novel:lh', 'novel:pm', 'novel:fontfam', 'novel:rdAnim', 'novel:rdBg', 'novel:rdFg', 'novel:rdBright', 'novel:rdWarm', 'novel:rdAutoSec',
+     'novel:showStatus', 'novel:ttsSync', 'novel:walkGuide', 'novel:sideExit', 'novel:rdImgs', 'novel:volTurn', 'novel:singleHand', 'novel:showStats',
+     'novel:pullBm', 'novel:keepOn', 'novel:rdProg', 'novel:nightStart', 'novel:dayStart']
+      .forEach(k => localStorage.removeItem(k));
+    stopAutoRead(); applyFontFam(); applyLook(); applyReaderLook(); applyReaderChrome(); closeSheet();
+    if (typeof rdLayout === 'function') rdLayout(true);
+    toast('已恢复默认阅读设置');
+  };
+}
+function rdSetRow(id, title, sub, key, def) {
+  return '<div class="rdset-setrow"><div><b>' + esc(title) + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>'
+    + '<button class="rdset-switch' + (rdFlag(key, def) ? ' on' : '') + '" id="' + id + '"><i></i></button></div>';
+}
+function bindRdSwitch(m, id, key, def, after) {
+  const b = m.querySelector('#' + id);
+  if (!b) return;
+  b.onclick = () => {
+    const on = !rdFlag(key, def);
+    setRdFlag(key, on);
+    b.classList.toggle('on', on);
+    if (after) after(on);
+    toast((on ? '已开启：' : '已关闭：') + (b.parentNode.querySelector('b') || {}).textContent);
+  };
+}
+function rdImgsSubtitle() {
+  const n = (rd && rd.imgs) ? rd.imgs.length : 0;
+  return n ? '本章有 ' + n + ' 张插图可显示' : '本书没有插图时不影响阅读';
+}
+function progModeName() {
+  return ({ page: '显示页码', percent: '显示百分比', none: '不显示进度' }[localStorage.getItem('novel:rdProg') || 'page'] || '显示页码');
+}
+function openProgMode() {
+  const cur = localStorage.getItem('novel:rdProg') || 'page';
+  const m = openSheet('阅读进度设置',
+    '<div class="set-note">选择正文底部显示哪一种进度。</div>'
+    + [['page', '显示页码', '例如 3/12 页'], ['percent', '显示百分比', '例如 25%']].map(x =>
+      '<button class="set-row" data-prog="' + x[0] + '"><span>' + x[1] + '<small style="display:block;color:#9b968c;font-size:12px;margin-top:3px">' + x[2] + '</small></span><i class="val">' + (cur === x[0] ? '<b class="tick">✓</b>' : '') + '</i></button>').join(''));
+  m.querySelectorAll('[data-prog]').forEach(b => b.onclick = () => {
+    localStorage.setItem('novel:rdProg', b.getAttribute('data-prog'));
+    persistReaderPrefs(); closeSheet(); if (typeof rdRenderPage === 'function') rdRenderPage();
+    toast('阅读进度' + b.querySelector('span').textContent.split('例如')[0]);
+  });
+}
+function lockTimeName() {
+  const v = localStorage.getItem('novel:keepOn') || 'system';
+  return v === 'system' ? '系统时间' : v === 'always' ? '阅读时常亮' : v + ' 分钟';
+}
+function openLockTime() {
+  const cur = localStorage.getItem('novel:keepOn') || 'system';
+  const m = openSheet('锁屏时间',
+    '<div class="set-note">选择阅读时是否让屏幕保持常亮；不修改手机系统的自动锁屏时间。</div>'
+    + [['system', '跟随系统', '按手机系统设置的自动锁屏时间'], ['always', '阅读时常亮', '阅读页不自动息屏'], ['10', '10 分钟', '阅读 10 分钟后允许息屏'], ['30', '30 分钟', '阅读 30 分钟后允许息屏']].map(x =>
+      '<button class="set-row" data-lock="' + x[0] + '"><span>' + x[1] + '<small style="display:block;color:#9b968c;font-size:12px;margin-top:3px">' + x[2] + '</small></span><i class="val">' + (cur === x[0] ? '<b class="tick">✓</b>' : '') + '</i></button>').join(''));
+  m.querySelectorAll('[data-lock]').forEach(b => b.onclick = () => {
+    localStorage.setItem('novel:keepOn', b.getAttribute('data-lock'));
+    persistReaderPrefs(); applyReaderWake(); closeSheet();
+    toast('锁屏时间：' + b.querySelector('span').childNodes[0].textContent);
+  });
+}
 function openSettings(kind) {
   kind = kind || 'menu';
   if (kind === 'menu') {
@@ -1365,6 +1814,7 @@ function goRead(cid, push, page) {
 
 function rdBack() {
   if (rdBackLock) return;
+  stopAutoRead();
   rdBackLock = true;
   setTimeout(() => { rdBackLock = false; }, 700);
   // 听书不随离开阅读页停止：回首页后继续播，底部迷你条可回听书处/停止
@@ -1374,7 +1824,7 @@ function rdBack() {
   catch (e) { location.hash = '#/'; }
 }
 let rdNotes = {};
-let rdClock = null;
+let rdClock = null, rdNowTimer = 0;
 let rdPendingLast = false;
 let rdAutoPlayNext = false;
 function renderSleepRow() {
@@ -1651,6 +2101,14 @@ function openParaJump() {
   if (goBtn) goBtn.onclick = () => go(Math.max(1, Number(m.querySelector('#pjNo').value || 1)) - 1);
 }
 
+function rdProgressText() {
+  const mode = localStorage.getItem('novel:rdProg') || 'page';
+  if (mode === 'percent') {
+    const pct = rd.pages > 1 ? Math.round((rd.page + 1) / rd.pages * 100) : 100;
+    return pct + '%';
+  }
+  return (rd.page + 1) + '/' + rd.pages + ' 页';
+}
 function rdRenderPage() {
   const body = document.getElementById('rdBody');
   if (!body) return;
@@ -1662,7 +2120,7 @@ function rdRenderPage() {
       if (a !== 'none') {
         const cls = a === 'fade' ? 'pg-fade' : ('pg-' + a + '-' + ((rd.dir || 1) < 0 ? 'back' : 'go'));
         void wrap.offsetWidth; wrap.classList.add(cls);
-        setTimeout(() => wrap.classList.remove(cls), 340);
+        setTimeout(() => wrap.classList.remove(cls), a === 'flip' ? 430 : 340);
       }
     }
   } catch (e) { }
@@ -1690,7 +2148,7 @@ function rdRenderPage() {
   const info = document.getElementById('rdInfo');
   if (info) info.textContent = (rd.page + 1) + ' / ' + rd.pages;
   const pno = document.getElementById('rdPageNo');
-  if (pno) pno.textContent = (rd.page + 1) + '/' + rd.pages + ' 页';
+  if (pno) pno.textContent = rdProgressText();
   try { scheduleRdPos(); } catch (e) { }
   const slider = document.getElementById('rdSlider');
   if (slider) { slider.max = String(Math.max(1, rd.pages - 1)); slider.value = String(rd.page); }
@@ -1794,6 +2252,23 @@ function rdTurn(delta) {
   }
 }
 
+function openChapterImages() {
+  const list = (rd && rd.imgs) || [];
+  if (!list.length) { toast('本章没有插图'); return; }
+  const m = openSheet('本章插图',
+    '<div class="set-note">共 ' + list.length + ' 张。点图片可放大查看，长按可保存。</div>'
+    + '<div class="rd-imglist">' + list.map((u, i) => '<a class="rd-imgitem" href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" loading="lazy" alt="插图 ' + (i + 1) + '"></a>').join('') + '</div>');
+  m.querySelectorAll('.rd-imgitem img').forEach(img => img.onclick = e => { e.preventDefault(); openImageViewer(img.src); });
+}
+function openImageViewer(url) {
+  closeSheet();
+  const m = document.createElement('div');
+  m.id = 'setMask';
+  m.className = 'set-mask rdimg-mask';
+  m.innerHTML = '<div class="rdimg-view"><button class="rdimg-x">✕</button><img src="' + esc(url) + '" alt="插图"></div>';
+  document.body.appendChild(m);
+  m.onclick = e => { if (e.target === m || e.target.classList.contains('rdimg-x')) closeSheet(); };
+}
 function rdBind() {
   const wrap = document.getElementById('rdWrap');
   if (!wrap) return;
@@ -1811,6 +2286,8 @@ function rdBind() {
   if (rd.book) syncDlBtn(rd.book.id);
   const searchBtn = document.getElementById('rdSearchBtn');
   if (searchBtn) searchBtn.onclick = () => { if (OFFLINE) return toast('离线模式不能搜索正文'); openBookSearch(rd.book.id); };
+  const imgsBtn = document.getElementById('rdImgsBtn');
+  if (imgsBtn) imgsBtn.onclick = openChapterImages;
   const moreBtn = document.getElementById('rdMoreBtn');
   if (moreBtn) moreBtn.onclick = () => openBookMore();
   syncReaderShelf();
@@ -1825,7 +2302,7 @@ function rdBind() {
     setPlayUI();
   };
 
-  let sx = 0, sy = 0, st = 0, moved = false, lastTap = 0, tapEl = null, pullHint = null, pullDone = false;
+  let sx = 0, sy = 0, st = 0, moved = false, lastTap = 0, tapEl = null, pullHint = null, pullDone = false, edgeStart = false;
   const TAP_MS = 260, TAP_PX = 10, PULL_PX = 90;
   const barHidden = () => { const pg = document.querySelector('.reader2'); return !!(pg && pg.classList.contains('imm')); };
   const pullTip = txt => {
@@ -1846,11 +2323,13 @@ function rdBind() {
     if (y < h * 0.12) { toggleFloat(); return; }
     // 只有正文区域的正中间才唤出/收起底栏菜单；左右两侧一律翻页
     if (x > w * 0.28 && x < w * 0.72 && y > h * 0.16 && y < h * 0.84) { toggleFloat(); return; }
+    if (rdFlag('novel:singleHand', true)) { rdTurn(1); return; }
     if (x <= w * 0.28) rdTurn(-1);
     else if (x >= w * 0.72) rdTurn(1);
   };
   wrap.addEventListener('touchstart', e => {
     const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); moved = false; pullDone = false;
+    edgeStart = !!(rdFlag('novel:sideExit', true) && sx <= 26);
     tapEl = e.target && e.target.closest ? e.target.closest('.pa-cm') : null;
     pullTip('');
   }, { passive: true });
@@ -1858,7 +2337,7 @@ function rdBind() {
     const t = e.touches[0];
     if (Math.abs(t.clientX - sx) > TAP_PX || Math.abs(t.clientY - sy) > TAP_PX) moved = true;
     const dy = t.clientY - sy;
-    if (dy > 36 && Math.abs(t.clientX - sx) < 40) {
+    if (rdFlag('novel:pullBm', true) && dy > 36 && Math.abs(t.clientX - sx) < 40) {
       pullTip(dy >= PULL_PX ? '松开' + (bmHas() ? '取消' : '添加') + '书签' : '下拉添加书签');
       if (dy >= PULL_PX && !pullDone) { pullDone = true; toggleBookmark(); }
     } else if (pullHint) pullTip('');
@@ -1866,8 +2345,11 @@ function rdBind() {
   wrap.addEventListener('touchend', e => {
     const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
     pullTip('');
+    if (edgeStart && dx > 76 && Math.abs(dx) > Math.abs(dy) * 1.2) { rdBack(); return; }
+    if (!rdFlag('novel:pullBm', true)) { edgeStart = false; }
     // 下拉手势：加/取消书签，不翻页（move 阶段已触发过就不再重复）
-    if ((dy >= PULL_PX || pullDone) && Math.abs(dx) < 60) { if (!pullDone) { pullDone = true; toggleBookmark(); } return; }
+    if (rdFlag('novel:pullBm', true) && (dy >= PULL_PX || pullDone) && Math.abs(dx) < 60) { if (!pullDone) { pullDone = true; toggleBookmark(); } return; }
+    edgeStart = false;
     if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) { rdTurn(dx < 0 ? 1 : -1); return; }
     if (moved || Date.now() - st > TAP_MS || Math.abs(dx) >= TAP_PX || Math.abs(dy) >= TAP_PX) return;
     lastTap = Date.now();
@@ -1956,7 +2438,7 @@ function showReaderTips() {
   const el = document.createElement('div');
   el.id = 'rdTipBar';
   el.className = 'rd-tipbar';
-  el.innerHTML = '点正文中间唤底栏 · 点左右翻页 · 下拉加书签 · 长按段落看段评';
+  el.innerHTML = '点正文中间收起工具栏 · 点左右翻页 · 下拉加书签 · 长按段落看段评';
   document.body.appendChild(el);
   setTimeout(() => { if (el.parentNode) el.remove(); }, 3000);
   el.onclick = () => el.remove();
@@ -1994,8 +2476,23 @@ function openJump(cid, bookId) {
   m.querySelector('#jumpToc').onclick = () => { closeSheet(); openTocSheet(bookId, cid); };
 }
 
+function rdNowText() {
+  const d = new Date();
+  return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+}
+function paintRdNow() {
+  const el = document.getElementById('rdClockTime');
+  if (el) el.textContent = rdNowText();
+}
+function startRdNow() {
+  clearInterval(rdNowTimer);
+  paintRdNow();
+  rdNowTimer = setInterval(paintRdNow, 30000);
+}
+function stopRdNow() { clearInterval(rdNowTimer); rdNowTimer = 0; }
 function startReadClock(bookId) {
   stopReadClock();
+  startRdNow();
   rdClock = { book: bookId, sec: 0, t: Date.now() };
   rdClock.timer = setInterval(() => {
     const now = Date.now();
@@ -2013,6 +2510,7 @@ function flushReadClock() {
 }
 
 function stopReadClock() {
+  stopRdNow();
   if (!rdClock) return;
   clearInterval(rdClock.timer);
   flushReadClock();
@@ -2052,12 +2550,25 @@ async function startBattery() {
   if (e3) e3.innerHTML = '';
 }
 
+function parseChapterImages(text) {
+  const out = [];
+  const push = u => {
+    u = String(u || '').trim();
+    if (!u) return;
+    if (!/^https?:\/\//i.test(u) && !u.startsWith('/uploads/') && !u.startsWith('uploads/')) return;
+    if (!out.includes(u)) out.push(u);
+  };
+  String(text || '').replace(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g, (m, u) => { push(u); return ''; });
+  String(text || '').replace(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi, (m, u) => { push(u); return ''; });
+  return out;
+}
 async function renderRead(cid) {
   const seq = ++rdRenderSeq;
   if (!tts.playing) stopTts();     // 听书中途手动翻章：朗读继续按它自己的章节走
   headerBack('阅读');
   header.style.display = 'none';
   document.body.classList.add('reading');
+  applyReaderLook();
   window.scrollTo(0, 0);
   let d;
   try {
@@ -2081,9 +2592,15 @@ async function renderRead(cid) {
   pushHistory(b, ch.title, ch.id);
   if (uTok()) { api('/api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ book: ch.book_id, chapter: ch.id, pct: 0 }) }).catch(() => { }); }
   pushState(ch.book_id, { last_ch: ch.id });
+  const rawContent = hantOn() ? toHant(ch.content || '') : (ch.content || '');
+  const chapterImgs = parseChapterImages(rawContent);
+  const textContent = rawContent
+    .replace(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g, '')
+    .replace(/<img\b[^>]*>/gi, '');
   rd = {
     prev: d.prev_id || 0, next: d.next_id || 0, page: 0, pages: 1, sent: [], bookId: ch.book_id,
-    paras: (hantOn() ? toHant(ch.content || '') : (ch.content || '')).split(/\n+/).map(s => s.trim()).filter(Boolean)
+    imgs: chapterImgs,
+    paras: textContent.split(/\n+/).map(s => s.trim()).filter(Boolean)
   };
   rd.book = { id: ch.book_id, title: b.title || '', author: b.author || '', cover: b.cover || '' };
   rd.cid = ch.id; rd.ctitle = ch.title || '';
@@ -2103,6 +2620,7 @@ async function renderRead(cid) {
         <button class="rd-tb" id="rdDlBtn" data-dl-book="${ch.book_id}" aria-label="下载">${dlRingHTML('')}</button>
         <span class="rd-sp"></span>
         <button class="rd-tb" id="rdSearchBtn" aria-label="全书搜索">🔍</button>
+        ${(rd.imgs && rd.imgs.length && rdFlag('novel:rdImgs', true)) ? '<button class="rd-tb" id="rdImgsBtn" aria-label="本章插图">🖼</button>' : ''}
         <button class="rd-tb" id="rdMoreBtn" aria-label="更多">⋮</button>
       </div>
       <h2 id="rdTitleBtn" class="rd-title" title="点击跳转">${esc(hantOn() ? toHant(ch.title) : ch.title)}<span class="rd-jump-ic">↕</span></h2>
@@ -2118,8 +2636,8 @@ async function renderRead(cid) {
         </div>
         <div class="rd-acts">
           <button id="rdTocBtn"><i>☰</i><span>目录</span></button>
-          <button onclick="toggleNight()"><i>☾</i><span>夜间</span></button>
-          <button onclick="openSettings('look')"><i>⚙</i><span>设置</span></button>
+          <button onclick="toggleNight()"><i>${rdDarkNow() ? '☀' : '☾'}</i><span>${rdDarkNow() ? '白天' : '夜间'}</span></button>
+          <button onclick="openReadPanel()"><i>⚙</i><span>设置</span></button>
           <button id="rdVoiceBtn"><i>🎙</i><span>语音</span></button>
           <button id="rdTtsBtn"><i>▶</i><span>听书</span></button>
         </div>
@@ -2129,16 +2647,16 @@ async function renderRead(cid) {
         <button id="rdLiveHere">从本页听</button>
         <button id="rdLiveBack">回到听书处</button>
       </div>
-      <div class="rd-status"><span id="rdPageNo" class="pg">1/1 页</span><span id="rdBatt" class="bt"><i class="bi"><b></b></i><em>--</em></span></div>
+      <div class="rd-status"><span id="rdPageNo" class="pg">1/1 页</span><span id="rdClockTime" class="cl"></span><span id="rdBatt" class="bt"><i class="bi"><b></b></i><em>--</em></span></div>
     </div>`;
   rd.pc = {};
   api('/api/comments/counts?book=' + ch.book_id + '&chapter=' + ch.id).then(d => {
     (d.items || []).forEach(x => { rd.pc[Number(x.para) - 1] = Number(x.n); });
     if (typeof rdRenderPage === 'function') rdRenderPage();
   }).catch(() => { });
-  try { if (window.UiNative) window.UiNative.immersive(true); } catch (e) { }
+  applyReaderChrome();
   const pg0 = document.querySelector('.reader2');
-  if (pg0) { pg0.classList.add('imm'); pg0.setAttribute('data-bar', '0'); }
+  if (pg0) pg0.setAttribute('data-bar', '0');
   rdLayout(false);
   rdBind();
   rdNavLock = false;
@@ -2693,6 +3211,7 @@ async function renderComics(q) {
   header.innerHTML = '<div class="hd-row"><div class="hd-title">漫画</div></div>';
   setTab('comic');
   document.body.classList.remove('reading');
+  applyReaderChrome();
   window.scrollTo(0, 0);
   q = q || '';
   const d = await api('/api/books?kind=comic&size=60' + (q ? '&q=' + encodeURIComponent(q) : ''));
@@ -2933,8 +3452,8 @@ async function renderTags() {
 
 async function route() {
   const hash = location.hash || '#/';
-  try { if (window.UiNative) window.UiNative.immersive(hash.indexOf('#/read') === 0); } catch (e) { }
   if (hash.indexOf('#/read') !== 0) stopReadClock();
+  if (hash.indexOf('#/read') !== 0) stopAutoRead();
   const path = hash.replace(/^#\//, '');
   const parts = path.split('?')[0].split('/');
   const query = new URLSearchParams(path.split('?')[1] || '');
@@ -2942,6 +3461,7 @@ async function route() {
   const resetToken = query.get('token') || '';
   if (comicCleanup) { comicCleanup(); comicCleanup = null; }
   document.body.classList.remove('reading');
+  applyReaderChrome();
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.remove('active'));
   view.innerHTML = '';
   try { setPlayUI(); } catch (e) { }
@@ -3798,12 +4318,14 @@ window.ttsNextLine = () => { if (!tts.playing || !tts.own) return; tts.own.idx =
 window.ttsPrevLine = () => { if (!tts.playing || !tts.own) return; tts.own.idx = Math.max(0, tts.own.idx - 1); speakCurrent(); };
 window.ttsStop = () => { if (tts.playing) stopTts(); };
 window.ttsResume = () => { if (!tts.playing) listenFromHere(); };
+window.onVolumePage = d => { if (!document.body.classList.contains('reading') || !rd || !rd.pages) return; if (document.getElementById('setMask')) return; rdTurn(Number(d) || 1); };
 
 (async function boot() {
   restoreReaderPrefs();
   persistReaderPrefs();
   applyLook();
   applyFontFam();
+  applyReaderLook();
   // 提前预热系统 TTS，点听书时不再等 1-2 秒
   try { if (window.AndroidTTS && window.AndroidTTS.warmup) window.AndroidTTS.warmup(); } catch (e) { }
   applyTheme();

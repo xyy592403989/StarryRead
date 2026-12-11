@@ -437,7 +437,7 @@ function startTts(fromPage) {
     try { window.AndroidTTS.setRate(clampRate(tts.rate)); } catch (e) { }
   }
   tts.playing = true;
-  tts.follow = true;
+  tts.follow = typeof rdFlag === 'function' ? rdFlag('novel:ttsSync', true) : true;
   const sm = Number(localStorage.getItem('novel:ttsSleep') || 0);
   if (sm > 0 && (!tts.sleepAt || tts.sleepAt < Date.now())) tts.sleepAt = Date.now() + sm * 60000;
   tts.page = typeof fromPage === 'number' ? fromPage : rd.page;
@@ -498,7 +498,14 @@ function prefetchChapter(cid) {
 
 function listenFromHere() {
   // 显式点「从本页听」才把朗读挪到当前这一章这一页
-  tts.page = rd.page; tts.idx = 0; tts.follow = true;
+  tts.page = rd.page; tts.idx = 0;
+  tts.follow = typeof rdFlag === 'function' ? rdFlag('novel:ttsSync', true) : true;
+  try {
+    if (typeof rdFlag === 'function' && rdFlag('novel:walkGuide', true) && !localStorage.getItem('novel:walkGuideShown')) {
+      localStorage.setItem('novel:walkGuideShown', '1');
+      toast('步行听读：建议戴耳机，锁屏后继续播放；音量键可翻页');
+    }
+  } catch (e) { }
   if (!tts.playing) { startTts(rd.page); return; }
   ttsOwnFromReader(rd.page);
   setPlayUI();

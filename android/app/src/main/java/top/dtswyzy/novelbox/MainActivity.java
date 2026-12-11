@@ -79,6 +79,8 @@ public class MainActivity extends Activity {
     private OfflineBridge offlineBridge;
     private boolean bridgesAttached = false;
     private SharedPreferences sp;
+    private volatile boolean readerActive = false;
+    private volatile boolean volumeTurn = true;
 
     // 连不上服务器时的兜底界面，避免外网打开白屏
     private LinearLayout errBox;
@@ -1147,6 +1149,18 @@ public class MainActivity extends Activity {
     }
 
     public class UiBridge {
+        /** 阅读页状态：音量键只在阅读页拦截。 */
+        @JavascriptInterface
+        public void setReaderActive(boolean on) {
+            readerActive = on;
+        }
+
+        /** 音量键翻页开关。 */
+        @JavascriptInterface
+        public void setVolumeTurn(boolean on) {
+            volumeTurn = on;
+        }
+
         /** 安卓 13+ 主动申请通知权限（首次开听书/追更时调用）。 */
         @JavascriptInterface
         public void askNotifyPermission() {
@@ -1536,6 +1550,14 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (readerActive && volumeTurn
+                && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (web != null) {
+                int dir = keyCode == KeyEvent.KEYCODE_VOLUME_UP ? -1 : 1;
+                web.evaluateJavascript("window.onVolumePage&&window.onVolumePage(" + dir + ")", null);
+            }
+            return true;
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK && web != null && web.canGoBack()) {
             web.goBack();
             return true;
