@@ -1,5 +1,5 @@
 appname=novelsite
-version=2.1.1
+version=2.1.2
 display_name=星空书城
 desc=自建小说阅读站：手机端书城/分类/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.1.1：修复桌面入口端口显示 ${wizard_port}、无法打开；固定 8090 端口。2.1.0：新增后台运行状态（端口/日志/容量）、听书 4 句预取、导入同内容去重与字节进度、书签云端同步、APK 断点续传+校验和、安全响应头。
+changelog=2.1.2：修复升级安装后旧数据库缺少 content_hash 字段导致服务启动失败；初始化改为先补字段再建索引。2.1.1：修复桌面入口端口显示 ${wizard_port}、无法打开；固定 8090 端口。2.1.0：新增后台运行状态（端口/日志/容量）、听书 4 句预取、导入同内容去重与字节进度、书签云端同步、APK 断点续传+校验和、安全响应头。
