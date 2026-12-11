@@ -706,14 +706,30 @@ async function loadTts() {
   } catch (e) { }
   try {
     const st = await api('/api/admin/tts/engine');
+    $('ttsDir').value = st.dir || '';
     $('ttsEngineState').textContent = st.installed
       ? '本地离线引擎：已启用（' + (st.runner || '') + (st.models ? '，' + st.models + ' 个模型' : '') + '，当前 ' + (st.model || '无') + '，'
         + Math.round(st.size / 1024 / 1024) + 'MB）'
       : '本地离线引擎：未安装（当前用在线合成 / 上面填的引擎地址）';
+    $('ttsEngineDir').textContent = st.external
+      ? '当前模型目录：' + (st.dir || '') + (st.models ? '（已识别 ' + st.models + ' 个模型）' : '（目录里还没识别到模型）')
+      : '当前使用应用内置目录；建议改用 NAS 授权目录。';
     $('ttsState').textContent = st.installed
       ? '当前：本地离线引擎优先' : (($('tts_url').value || '').trim() ? '当前：自建引擎地址' : '当前：站内在线合成');
   } catch (e) { $('ttsState').textContent = '当前：无法读取引擎状态'; }
 }
+
+$('saveTtsDir').onclick = async () => {
+  const path = $('ttsDir').value.trim();
+  $('ttsDirMsg').textContent = path ? '读取目录中…' : '已恢复使用内置目录';
+  try {
+    const st = await api('/api/admin/tts/dir', json('POST', { path }));
+    $('ttsDirMsg').textContent = st.installed
+      ? '目录可用：识别到 ' + (st.models || 0) + ' 个模型'
+      : '目录已保存，但没有识别到可用模型（需 .onnx + tokens.txt + lexicon.txt）';
+    await loadTts();
+  } catch (e) { $('ttsDirMsg').textContent = '设置失败：' + e.message; }
+};
 
 $('uploadTts').onclick = async () => {
   const f = $('ttsZip').files[0];

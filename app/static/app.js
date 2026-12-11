@@ -2724,46 +2724,83 @@ async function renderComics(q) {
   input.addEventListener('keydown', e => { if (e.key === 'Enter') goSearch(); });
 }
 
-let comicScroll = null;
+let comicCleanup = null;
 
 async function renderComic(id) {
-  if (comicScroll) { window.removeEventListener('scroll', comicScroll); comicScroll = null; }
+  if (comicCleanup) { comicCleanup(); comicCleanup = null; }
   header.style.display = 'none';
   document.body.classList.add('reading');
   window.scrollTo(0, 0);
   const d = await api('/api/comics/' + id + '/info');
   const b = d.book || {}, pages = Number(d.pages || 0);
+  if (!pages) { view.innerHTML = '<div class="empty">这本漫画没有可显示的页</div>'; return; }
   const tok = uTok();
-  const saved = Math.min(Math.max(1, comicProgress(id) || 1), pages || 1);
+  let page = Math.min(Math.max(1, comicProgress(id) || 1), pages);
   const src = n => '/api/comics/' + id + '/pages/' + n + '.jpg' + (tok ? '?t=' + encodeURIComponent(tok) : '');
   view.innerHTML = `<div class="comic-reader">
     <div class="comic-bar">
-      <button class="cb-back" onclick="go('#/comics')" aria-label="返回">‹</button>
+      <button class="cb-back" aria-label="返回">‹</button>
       <div class="cb-title">${esc(b.title || '漫画')}</div>
-      <span class="cb-count" id="comicCount">${saved}/${pages}</span>
+      <span class="cb-count" id="comicCount">${page}/${pages}</span>
     </div>
-    <div class="comic-pages" id="comicPages">
-      ${Array.from({length: pages}, (_, i) => `<img src="${src(i + 1)}" alt="第 ${i + 1} 页" loading="${i < 2 ? 'eager' : 'lazy'}" decoding="async" data-page="${i + 1}">`).join('')}
+    <div class="comic-stage" id="comicStage">
+      <img id="comicImg" alt="${esc(b.title || '漫画')}" draggable="false" style="width:100%;height:100%;object-fit:contain;background:#000">
     </div>
-    <div class="comic-page-tip">已到最后一页</div>
+    <button class="comic-nav left" id="comicPrev" aria-label="上一页">‹</button>
+    <button class="comic-nav right" id="comicNext" aria-label="下一页">›</button>
   </div>`;
-  const imgs = Array.from(document.querySelectorAll('#comicPages img'));
+  const img = document.getElementById('comicImg');
   const count = document.getElementById('comicCount');
-  const update = () => {
-    const y = window.scrollY + 90;
-    let idx = 0;
-    for (let i = 0; i < imgs.length; i++) {
-      const r = imgs[i].getBoundingClientRect();
-      if (r.top + window.scrollY <= y) idx = i; else break;
-    }
-    const page = idx + 1;
+  const stage = document.getElementById('comicStage');
+  const preload = n => { if (n >= 1 && n <= pages) { const im = new Image(); im.src = src(n); } };
+  const show = n => {
+    page = Math.min(Math.max(1, n), pages);
+    img.src = src(page);
     count.textContent = page + '/' + pages;
     localStorage.setItem('novel:comic:' + id, String(page));
+    preload(page + 1); preload(page - 1);
   };
-  comicScroll = () => { if (!comicScroll) return; requestAnimationFrame(update); };
-  window.addEventListener('scroll', comicScroll, { passive: true });
-  if (saved > 1) setTimeout(() => { const im = imgs[saved - 1]; if (im) im.scrollIntoView({ block: 'start' }); update(); }, 350);
-  update();
+  const step = delta => show(page + delta);
+  document.querySelector('.comic-bar .cb-back').onclick = () => go('#/comics');
+  document.getElementById('comicPrev').onclick = e => { e.stopPropagation(); step(-1); };
+  document.getElementById('comicNext').onclick = e => { e.stopPropagation(); step(1); };
+
+  let sx = 0, sy = 0, moved = false, lastSwipe = 0;
+  const onStart = e => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; moved = false; };
+  const onMove = e => {
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - sx) > 12 && Math.abs(t.clientX - sx) > Math.abs(t.clientY - sy)) moved = true;
+  };
+  const onEnd = e => {
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+      lastSwipe = Date.now();
+      e.preventDefault();
+      step(dx < 0 ? 1 : -1);
+    }
+  };
+  const onClick = e => {
+    if (Date.now() - lastSwipe < 350) return;
+    if (e.target.closest('.comic-nav') || e.target.closest('.comic-bar')) return;
+    const x = e.clientX;
+    if (x < window.innerWidth * 0.3) step(-1);
+    else if (x > window.innerWidth * 0.7) step(1);
+  };
+  stage.addEventListener('touchstart', onStart, { passive: true });
+  stage.addEventListener('touchmove', onMove, { passive: true });
+  stage.addEventListener('touchend', onEnd, { passive: false });
+  stage.addEventListener('click', onClick);
+  const onKey = e => { if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); };
+  window.addEventListener('keydown', onKey);
+  comicCleanup = () => {
+    stage.removeEventListener('touchstart', onStart);
+    stage.removeEventListener('touchmove', onMove);
+    stage.removeEventListener('touchend', onEnd);
+    stage.removeEventListener('click', onClick);
+    window.removeEventListener('keydown', onKey);
+  };
+  show(page);
 }
 
 function renderSearch(q) {
@@ -2910,7 +2947,7 @@ async function route() {
   const path = hash.replace(/^#\//, '');
   const parts = path.split('?')[0].split('/');
   const q = new URLSearchParams(path.split('?')[1] || '').get('q') || '';
-  if (comicScroll) { window.removeEventListener('scroll', comicScroll); comicScroll = null; }
+  if (comicCleanup) { comicCleanup(); comicCleanup = null; }
   document.body.classList.remove('reading');
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.remove('active'));
   view.innerHTML = '';

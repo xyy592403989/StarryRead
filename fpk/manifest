@@ -1,5 +1,5 @@
 appname=novelsite
-version=2.0.4
+version=2.0.5
 display_name=星空书城
 desc=自建小说漫画阅读站：手机端书城/漫画/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.0.4：本地听书支持直接上传 sherpa-onnx VITS 中文模型包（model.onnx/tokens.txt/lexicon.txt，自动识别，多个模型累加）；模型常驻内存，句间停顿进一步缩短。
+changelog=2.0.5：语音模型可直接授权 NAS 目录，后台填路径即可使用；漫画改为全屏单页、左右滑动翻页。

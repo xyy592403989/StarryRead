@@ -314,10 +314,22 @@
         <div class="hint" style="margin-bottom:10px">上传一个 ZIP 模型包，服务器本地直接跑，断网也能听书。<br>
         支持 <b>sherpa-onnx VITS 中文模型包</b>（包内有 <b>model.onnx</b> 或任意 .onnx + tokens.txt + lexicon.txt，带 dict/ 更好），上传后自动识别，不用自己写 tts.py/tts.sh。多个模型包可分别上传、累加，手机端「语音配置」里选模型。<br>
         也兼容旧入口：<b>tts.sh</b>（文本/输出wav/语速）、<b>tts.py</b>（--text/--out/--spd），或 <b>piper</b> 二进制 + .onnx 中文模型。</div>
+        <div style="border-top:1px dashed #ddd;margin:12px 0 10px"></div>
+        <div class="hint" style="margin-bottom:8px"><b>更推荐：用 NAS 目录授权，不再上传</b><br>
+        在飞牛应用中心 → 星空书城 → 设置/权限里，把放语音包的文件夹授权给本应用；然后在这里填这个文件夹的绝对路径（例如 <b>/vol1/1000/语音包</b>），点「使用该目录」。目录下可以有多个模型子文件夹，自动识别。</div>
+        <label>语音模型目录（留空则用应用内置上传目录）</label>
+        <div class="row2" style="grid-template-columns:1fr auto;align-items:end">
+          <input id="ttsDir" placeholder="/vol1/1000/语音包">
+          <button class="btn2" id="saveTtsDir">使用该目录</button>
+        </div>
+        <div class="ok" id="ttsDirMsg"></div>
+        <div class="hint" id="ttsEngineDir"></div>
+        <div style="border-top:1px dashed #ddd;margin:12px 0 10px"></div>
+        <label>或者上传 ZIP 模型包（适合没有 NAS 目录时）</label>
         <input type="file" id="ttsZip" accept=".zip">
         <div class="btnline">
           <button class="btn2" id="uploadTts">上传并启用</button>
-          <button class="btn2 gray" id="delTts">删除本地引擎</button>
+          <button class="btn2 gray" id="delTts">删除内置引擎</button>
         </div>
         <div class="ok" id="ttsZipMsg"></div>
         <div class="hint" id="ttsEngineState"></div>

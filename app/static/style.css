@@ -775,14 +775,17 @@ body.night .dl-cover{background:#33251c;color:#e0b07c}
 .comic-card .cc-body{padding:9px 10px 11px}
 .comic-card .cc-title{font-size:14px;color:#222;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .comic-card .cc-sub{font-size:11.5px;color:#a0a0aa;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.comic-reader{background:#0e0e10;min-height:100vh;padding-top:calc(48px + env(safe-area-inset-top))}
-.comic-bar{position:fixed;top:0;left:0;right:0;max-width:640px;margin:0 auto;z-index:34;display:flex;align-items:center;gap:8px;padding:calc(7px + env(safe-area-inset-top)) 10px 7px;background:rgba(14,14,16,.92);color:#fff}
+.comic-reader{position:fixed;inset:0;z-index:40;background:#000;overflow:hidden}
+.comic-bar{position:absolute;top:0;left:0;right:0;z-index:45;display:flex;align-items:center;gap:8px;padding:calc(7px + env(safe-area-inset-top)) 10px 7px;background:linear-gradient(180deg,rgba(0,0,0,.86),rgba(0,0,0,.55) 75%,rgba(0,0,0,0));color:#fff}
 .comic-bar .cb-back{width:34px;height:34px;border:0;background:none;color:#fff;font-size:24px;line-height:1}
 .comic-bar .cb-title{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.comic-bar .cb-count{font-size:12px;color:#c8c8d0}
-.comic-pages{padding:0 0 env(safe-area-inset-bottom)}
-.comic-pages img{display:block;width:100%;height:auto;aspect-ratio:3/4;object-fit:contain;background:#1a1a1d}
-.comic-page-tip{color:#9a9aa3;font-size:12px;text-align:center;padding:18px 0}
+.comic-bar .cb-count{font-size:12px;color:#d8d8de}
+.comic-stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;background:#000}
+.comic-stage img{display:block;width:100%;height:100%;object-fit:contain;background:#000;user-select:none;-webkit-user-drag:none}
+.comic-nav{position:absolute;top:0;bottom:0;width:20%;z-index:42;display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:rgba(255,255,255,.22);font-size:34px;line-height:1;padding:0}
+.comic-nav.left{left:0}
+.comic-nav.right{right:0}
+.comic-nav:active{background:rgba(255,255,255,.06);color:rgba(255,255,255,.6)}
 
 /* 2.0.1 阅读页页码/电量固定在正文底部，不随工具栏显示或隐藏上下跳 */
 .reader2,

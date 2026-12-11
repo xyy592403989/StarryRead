@@ -1137,7 +1137,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.4"
+APP_VERSION = "2.0.5"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1375,14 +1375,23 @@ def _edge_tts(text, spd, voice=""):
 
 
 def engine_models():
-    """本地离线引擎里的模型清单（piper / sherpa VITS 的 *.onnx）。"""
-    if not TTS_ENGINE_DIR.exists():
+    """本地离线引擎里的模型清单（优先返回能直接跑的 VITS 包）。"""
+    root = _tts_root()
+    if not root.exists():
         return []
     out = []
-    for p in sorted(TTS_ENGINE_DIR.rglob("*.onnx")):
+    packs = _vits_packs()
+    if packs:
+        for m in packs:
+            try:
+                out.append(m["onnx"].relative_to(root).as_posix())
+            except Exception:
+                out.append(m["onnx"].name)
+        return sorted(dict.fromkeys(out))
+    for p in sorted(root.rglob("*.onnx")):
         if p.is_file():
             try:
-                out.append(p.relative_to(TTS_ENGINE_DIR).as_posix())
+                out.append(p.relative_to(root).as_posix())
             except Exception:
                 out.append(p.name)
     return out
@@ -1425,6 +1434,17 @@ def _local_tts(text, spd):
 TTS_ENGINE_DIR = DATA_DIR / "_tts_engine"
 
 
+def _tts_root():
+    """语音模型根目录：后台可授权 NAS 目录，留空则用应用数据目录里的模型。"""
+    try:
+        p = (settings_dict().get("tts_model_dir") or "").strip()
+    except Exception:
+        p = ""
+    if p:
+        return Path(os.path.expanduser(p))
+    return TTS_ENGINE_DIR
+
+
 def _engine_runner():
     """在本地引擎目录里找可执行入口：tts.sh > tts.py > piper 二进制。"""
     if not TTS_ENGINE_DIR.exists():
@@ -1462,11 +1482,12 @@ def _engine_model(name=""):
 
 
 def _vits_packs():
-    """找出上传的 sherpa-onnx VITS 模型包：目录里同时有 .onnx、tokens.txt、lexicon.txt。"""
-    if not TTS_ENGINE_DIR.exists():
+    """找出授权目录/上传目录里的 sherpa-onnx VITS 模型包：同目录有 .onnx、tokens.txt、lexicon.txt。"""
+    root = _tts_root()
+    if not root.exists() or not root.is_dir():
         return []
     out = []
-    for d in [TTS_ENGINE_DIR] + [p for p in TTS_ENGINE_DIR.rglob("*") if p.is_dir()]:
+    for d in [root] + [p for p in root.rglob("*") if p.is_dir()]:
         if d.name in ("dict", "__pycache__"):
             continue
         onnx = [p for p in d.glob("*.onnx") if p.is_file()]
@@ -1486,9 +1507,10 @@ def _vits_packs():
 
 def tts_engine_status():
     """本地离线引擎的安装情况，后台展示用。"""
+    root = _tts_root()
     runner = _engine_runner()
     packs = _vits_packs()
-    files = [p for p in TTS_ENGINE_DIR.rglob("*") if p.is_file()] if TTS_ENGINE_DIR.exists() else []
+    files = [p for p in root.rglob("*") if p.is_file()] if root.exists() and root.is_dir() else []
     size = sum(p.stat().st_size for p in files) if files else 0
     model = _engine_model()
     return {"installed": bool(runner) or bool(packs),
@@ -1496,6 +1518,8 @@ def tts_engine_status():
             "files": len(files),
             "size": size,
             "models": len(packs),
+            "dir": str(root),
+            "external": str(root) != str(TTS_ENGINE_DIR),
             "model": (packs[0]["onnx"].name if packs else (model.name if model else ""))}
 
 
@@ -1509,9 +1533,13 @@ def _vits_pick(name=""):
         return None
     want = (name or "").strip()
     if want:
+        root = _tts_root()
         for m in packs:
             d = m["dir"]
-            rel = d.relative_to(TTS_ENGINE_DIR).as_posix()
+            try:
+                rel = d.relative_to(root).as_posix()
+            except Exception:
+                rel = d.name
             on = m["onnx"]
             if want in (rel, on.name, on.stem, d.name, str(d)):
                 return m
@@ -1686,6 +1714,8 @@ async def admin_tts_engine_upload(file: UploadFile = File(...),
                                   x_admin_token: str = Header(default="")):
     """上传本地离线引擎模型包（ZIP）：内含 tts.sh / tts.py / piper 二进制 + onnx 模型。"""
     require_admin(x_admin_token, "owner")
+    if tts_engine_status().get("external"):
+        raise HTTPException(400, "当前已使用授权的语音模型目录，上传包不会生效；请先在上面把目录留空并保存")
     data = await file.read()
     if len(data) > 300 * 1024 * 1024:
         raise HTTPException(413, "模型包超过 300MB")
@@ -1703,9 +1733,29 @@ def admin_tts_engine_info(x_admin_token: str = Header(default="")):
     return tts_engine_status()
 
 
+class TtsDirIn(BaseModel):
+    path: str = ""
+
+
+@app.post("/api/admin/tts/dir")
+def admin_tts_dir(body: TtsDirIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    p = (body.path or "").strip()
+    if p and (not os.path.isdir(p) or not os.access(p, os.R_OK | os.X_OK)):
+        raise HTTPException(400, "语音模型目录不存在或应用没有读取权限：" + p)
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('tts_model_dir',?)", (p,))
+        c.commit()
+    _VITS_CACHE.clear()
+    _CACHE.clear()
+    return tts_engine_status()
+
+
 @app.delete("/api/admin/tts/engine")
 def admin_tts_engine_remove(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token, "owner")
+    if tts_engine_status().get("external"):
+        raise HTTPException(400, "当前用的是授权目录，不能从这里删除；请在上面把目录留空并保存")
     shutil.rmtree(str(TTS_ENGINE_DIR), ignore_errors=True)
     _VITS_CACHE.clear()
     _CACHE.clear()
