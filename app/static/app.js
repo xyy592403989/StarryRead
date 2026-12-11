@@ -1959,7 +1959,7 @@ function rdLayout(keepPage) {
   });
 
   // 分页缓存：同章 + 同字号/行距/段距 + 同宽度可直接复用
-  const cacheKey = 'novel:pgc:' + (rd.cid || 0) + ':' + fs + ':' + width + ':' + lh + ':' + pm + ':' + getFontFam();
+  const cacheKey = 'novel:pgc:' + (rd.cid || 0) + ':' + fs + ':' + width + ':' + Math.round(avail) + ':' + lh + ':' + pm + ':' + getFontFam();
   if (items.length && !rd._splitting) {
     try {
       const counts = JSON.parse(localStorage.getItem(cacheKey) || 'null');
