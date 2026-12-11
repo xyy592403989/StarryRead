@@ -367,11 +367,11 @@ function headerBack(title) {
 
 // ---------- 书城 ----------
 let feedGen = 0;
-let feed = { gen: 0, seed: rnd(), page: 0, size: 10, loading: false, done: false, total: 0, shown: [] };
+let feed = { gen: 0, seed: rnd(), page: 0, size: 24, loading: false, done: false, total: 0, shown: [] };
 function rnd() { return Math.floor(Math.random() * 1000000); }
 function resetFeed() {
   feedGen += 1;
-  feed = { gen: feedGen, seed: rnd(), page: 0, size: 10, loading: false, done: false, total: 0, shown: [] };
+  feed = { gen: feedGen, seed: rnd(), page: 0, size: 24, loading: false, done: false, total: 0, shown: [] };
 }
 
 const likedIds = () => {
@@ -411,31 +411,48 @@ const heroBig = b => `
   </a>`;
 
 function renderRankList(list) {
-  const rank = (list || []).slice(0, 8), hero = (list || []).slice(8, 10);
+  const all = (list || []).slice(0, 24);
+  const pages = [];
+  for (let i = 0; i < all.length; i += 8) pages.push(all.slice(i, i + 8));
+  const hero = all.slice(-2);
   const rb = document.getElementById('rankBoard');
-  if (rb) {
-    const grid = rb.querySelector('.rank-mini-grid');
-    if (grid) grid.innerHTML = rank.length ? rank.map(rankMini).join('') : '<div class="empty" style="grid-column:1/3">这个榜单还没有书</div>';
+  const sw = document.getElementById('rankSwipe');
+  if (sw) {
+    sw.innerHTML = pages.length ? pages.map((page, pi) => `<div class="rank-page"><div class="rank-mini-grid">${page.map((b, j) => rankMini(b, pi * 8 + j)).join('')}</div></div>`).join('') : '<div class="empty">这个榜单还没有书</div>';
+    const dots = document.getElementById('rankDots');
+    if (dots) dots.innerHTML = pages.map((_, i) => `<i class="${i === 0 ? 'on' : ''}" data-p="${i}"></i>`).join('');
+    bindRankPager(sw);
     bindLongPress(rb);
   }
   const hp = document.getElementById('heroPair');
-  if (hp) {
-    hp.innerHTML = hero.map(heroBig).join('');
-    bindLongPress(hp);
-  }
+  if (hp) { hp.innerHTML = hero.map(heroBig).join(''); bindLongPress(hp); }
+}
+
+function bindRankPager(sw) {
+  const dots = document.getElementById('rankDots');
+  if (!sw || !dots) return;
+  const sync = () => {
+    const w = sw.clientWidth || 1;
+    const idx = Math.round(sw.scrollLeft / w);
+    dots.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i === idx));
+  };
+  sw.onscroll = sync;
+  dots.querySelectorAll('i').forEach(d => {
+    d.onclick = () => sw.scrollTo({ left: Number(d.dataset.p) * (sw.clientWidth || 0), behavior: 'smooth' });
+  });
 }
 
 async function switchHomeRank(type, tab) {
   const tabs = document.querySelectorAll('#rankTabs [data-rt]');
   tabs.forEach(x => x.classList.toggle('on', x === tab));
   if (type === 'rec') { renderRankList(window.__homeRec || []); return; }
-  const grid = document.querySelector('#rankBoard .rank-mini-grid');
-  if (grid) grid.style.opacity = '.45';
+  const swipe = document.getElementById('rankSwipe');
+  if (swipe) swipe.style.opacity = '.45';
   try {
     const d = await api('/api/rank?type=' + encodeURIComponent(type) + '&limit=20');
     renderRankList(d.items || []);
   } catch (e) { toast('榜单加载失败，稍后再试'); }
-  finally { if (grid) grid.style.opacity = ''; }
+  finally { if (swipe) swipe.style.opacity = ''; }
 }
 
 function bindHomeRankTabs() {
@@ -459,7 +476,7 @@ function renderHomeBoard(list) {
       <span data-rt="top">评分榜</span>
       <span data-rt="rising">飙升榜</span>
       <a href="#/rank" class="all">完整榜单 ›</a>
-    </div><div class="rank-mini-grid"></div>`;
+    </div><div class="rank-swipe" id="rankSwipe"></div><div class="rank-dots" id="rankDots"></div>`;
   bindHomeRankTabs();
   renderRankList(list);
 }
