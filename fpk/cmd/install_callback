@@ -3,7 +3,7 @@
 LOG="${TRIM_PKGVAR}/install.log"
 # 把安装向导填写的端口持久化，后续启动优先用它
 if [ -f "${TRIM_PKGETC}/settings.conf" ]; then . "${TRIM_PKGETC}/settings.conf"; fi
-PORT="${wizard_port:-${PORT:-${TRIM_SERVICE_PORT:-8090}}}"
+PORT="8090"
 mkdir -p "${TRIM_PKGETC}"
 printf 'PORT=%s\n' "$PORT" > "${TRIM_PKGETC}/settings.conf"
 # 升级安装不会再弹安装向导，桌面入口里的 ${wizard_port} 可能没有被替换成实际端口。

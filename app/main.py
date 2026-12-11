@@ -1166,7 +1166,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 APP_STARTED_AT = time.time()
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
@@ -1213,6 +1213,7 @@ REPO_RELEASES = REPO_URL + "/releases"
 LICENSE_NAME = "MIT License"
 # 本地兜底更新日志（GitHub 拉不到时用）
 LOCAL_CHANGELOG = [
+    ("2.1.1", "修复飞牛桌面入口端口显示 ${wizard_port} 导致无法打开；固定使用 8090 端口，去掉自定义端口向导。"),
     ("2.1.0", "新增后台运行状态（端口/日志/容量）、听书 4 句预取、导入同内容去重与字节进度、书签云端同步、APK 断点续传+校验和。"),
     ("1.7.6", "点段评气泡只开段评不再翻页；阅读页下拉手势添加/取消书签；阅读页禁用下拉刷新；后台新增「关于」页。"),
     ("1.7.5", "阅读页真实像素测量分页，正文铺满整屏；顶部章节名+正文铺满+底部页码电量。"),

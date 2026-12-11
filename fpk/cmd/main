@@ -6,7 +6,7 @@ LOGFILE="${TRIM_PKGVAR}/app.log"
 if [ -f "${TRIM_PKGETC}/settings.conf" ]; then
   . "${TRIM_PKGETC}/settings.conf"
 fi
-PORT="${PORT:-${TRIM_SERVICE_PORT:-8090}}"
+PORT=8090
 if [ -d /var/apps/python312/target/bin ]; then export PATH="/var/apps/python312/target/bin:$PATH"; fi
 
 start_app() {
