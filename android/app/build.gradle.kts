@@ -16,8 +16,8 @@ android {
         applicationId = "top.dtswyzy.novelbox"
         minSdk = 21
         targetSdk = 34
-        versionCode = 158
-        versionName = "2.1.9"
+        versionCode = 159
+        versionName = "2.1.10"
         // 首次安装不再内置服务器地址，由用户在连接页填写
         val publicUrl = (project.findProperty("PUBLIC_URL") as String?) ?: ""
         buildConfigField("String", "PUBLIC_URL", "\"$publicUrl\"")

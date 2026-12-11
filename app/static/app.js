@@ -1119,6 +1119,7 @@ function openReadPanel() {
   if (float) float.style.display = 'none';
   document.body.classList.add('rd-panel');
   try { window.scrollTo(0, 0); } catch (e) { }
+  requestAnimationFrame(() => { try { rdLayout(true); } catch (e) { } });
   const bg = getRdBg(), fg = readerFgNow();
   const m = document.createElement('div');
   m.id = 'setMask';
@@ -2411,6 +2412,8 @@ function rdBind() {
     const on = page ? page.classList.toggle('imm') : false;
     if (box) box.style.display = on ? 'flex' : 'none';
     setPlayUI();
+    // 切换沉浸/工具栏后可用高度变了，按新高度重排当前页，避免底部留一大片空白
+    requestAnimationFrame(() => { try { rdLayout(true); } catch (e) { } });
   };
 
   let sx = 0, sy = 0, st = 0, moved = false, lastTap = 0, tapEl = null, pullHint = null, pullDone = false, edgeStart = false;
