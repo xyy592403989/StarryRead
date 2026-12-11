@@ -1,5 +1,5 @@
 appname=novelsite
-version=2.0.14
+version=2.0.15
 display_name=星空书城
 desc=自建小说阅读站：手机端书城/分类/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.0.14：修复边听边看时翻页后「从本页听 / 回到听书处」切换条不出现的漏项；备份删除、安装自定义端口、旧漫画清理保留。
+changelog=2.0.15：修复升级/改端口后桌面图标仍指向旧端口、旧进程占端口不重启；边听边看切换条、备份删除、安装自定义端口保留。

@@ -6,6 +6,13 @@ if [ -f "${TRIM_PKGETC}/settings.conf" ]; then . "${TRIM_PKGETC}/settings.conf";
 PORT="${wizard_port:-${PORT:-${TRIM_SERVICE_PORT:-8090}}}"
 mkdir -p "${TRIM_PKGETC}"
 printf 'PORT=%s\n' "$PORT" > "${TRIM_PKGETC}/settings.conf"
+# 升级安装不会再弹安装向导，桌面入口里的 ${wizard_port} 可能没有被替换成实际端口。
+# 这里把已安装的 ui/config 端口改成 settings.conf 里的端口，避免图标仍指向空/旧端口。
+UI_CONFIG="${TRIM_APPDEST}/ui/config"
+if [ -f "$UI_CONFIG" ]; then
+  sed -i -E 's/("port"[[:space:]]*:[[:space:]]*")[^"]*(")/\1'"$PORT"'\2/' "$UI_CONFIG" 2>/dev/null || true
+  echo "ui_port=${PORT} file=${UI_CONFIG}" >> "${LOG}"
+fi
 VENDOR="${TRIM_PKGVAR}/vendor"
 LIB="${TRIM_PKGVAR}/lib"
 if [ -d /var/apps/python312/target/bin ]; then export PATH="/var/apps/python312/target/bin:$PATH"; fi

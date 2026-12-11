@@ -1,3 +1,10 @@
 #!/bin/bash
-echo "[NovelSite] upgrade_callback"
+# 升级后：保留原端口，并修复桌面入口端口（升级不会重新弹安装向导）
+if [ -f "${TRIM_PKGETC}/settings.conf" ]; then . "${TRIM_PKGETC}/settings.conf"; fi
+PORT="${PORT:-${TRIM_SERVICE_PORT:-8090}}"
+UI_CONFIG="${TRIM_APPDEST}/ui/config"
+if [ -f "$UI_CONFIG" ]; then
+  sed -i -E 's/("port"[[:space:]]*:[[:space:]]*")[^"]*(")/\1'"$PORT"'\2/' "$UI_CONFIG" 2>/dev/null || true
+fi
+echo "[NovelSite] upgrade_callback port=${PORT}" >> "${TRIM_PKGVAR}/install.log" 2>/dev/null || true
 exit 0

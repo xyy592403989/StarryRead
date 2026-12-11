@@ -6,6 +6,11 @@ if [ -f "${TRIM_PKGETC}/settings.conf" ]; then . "${TRIM_PKGETC}/settings.conf";
 PORT="${wizard_port:-${PORT:-${TRIM_SERVICE_PORT:-8090}}}"
 mkdir -p "${TRIM_PKGETC}"
 printf 'PORT=%s\n' "$PORT" > "${TRIM_PKGETC}/settings.conf"
+# 应用设置里改端口后，桌面入口同步到新端口，避免图标仍打旧端口
+UI_CONFIG="${TRIM_APPDEST}/ui/config"
+if [ -f "$UI_CONFIG" ]; then
+  sed -i -E 's/("port"[[:space:]]*:[[:space:]]*")[^"]*(")/\1'"$PORT"'\2/' "$UI_CONFIG" 2>/dev/null || true
+fi
 "${HERE}/main" stop
 "${HERE}/main" start
 exit 0

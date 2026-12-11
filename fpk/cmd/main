@@ -10,8 +10,20 @@ PORT="${PORT:-${TRIM_SERVICE_PORT:-8090}}"
 if [ -d /var/apps/python312/target/bin ]; then export PATH="/var/apps/python312/target/bin:$PATH"; fi
 
 start_app() {
-  if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-    exit 0
+  if [ -f "$PIDFILE" ]; then
+    oldpid="$(head -n 1 "$PIDFILE" | tr -d '[:space:]')"
+    if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+      # PID 文件只记进程号，不记端口。升级/改端口后旧进程可能还占着旧端口；
+      # 只有当前 PORT 真能访问才算已启动，否则先结束旧进程再按新端口启动。
+      if curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api/site"; then
+        exit 0
+      fi
+      kill "$oldpid" 2>/dev/null
+      n=0
+      while kill -0 "$oldpid" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 1; n=$((n+1)); done
+      kill -0 "$oldpid" 2>/dev/null && kill -9 "$oldpid" 2>/dev/null
+      rm -f "$PIDFILE"
+    fi
   fi
   if [ ! -f "${TRIM_APPDEST}/main.py" ]; then
     echo "应用文件缺失：${TRIM_APPDEST}/main.py" > "${TRIM_TEMP_LOGFILE}"
@@ -19,6 +31,7 @@ start_app() {
   fi
   mkdir -p "${TRIM_PKGVAR}/data" "${TRIM_PKGVAR}/lib"
   cd "${TRIM_APPDEST}" || return 1
+  echo "=== $(date '+%F %T') start port=${PORT} app=${TRIM_APPNAME:-novelsite} ===" >> "${LOGFILE}"
   PYTHONPATH="${TRIM_PKGVAR}/vendor:${TRIM_PKGVAR}/lib" \
   DATA_DIR="${TRIM_PKGVAR}/data" \
   TRUST_PROXY="${TRUST_PROXY:-1}" \
