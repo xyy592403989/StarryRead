@@ -30,7 +30,11 @@ docker compose up -d --build
 # 访问 http://NAS_IP:8090
 ```
 
-后台 `http://NAS_IP:8090/admin`，Docker 默认密码 `tomato123`，改 `docker-compose.yml` 里的 `ADMIN_PASSWORD` 后重建容器。FPK 首次安装默认 `admin`，登录后会被强制要求改密，改完才能进后台功能。
+后台入口：先打开应用首页，再在浏览器地址末尾加 `/admin`（即 `http://NAS_IP:8090/admin`）。
+
+> **更新顺序（前后端必须配套）**：先在 NAS 应用中心把「星空书城」后端更新到最新版；手机端旧版再次打开时，会自动检测到与后端相同版本的新包并提示更新，无需手动找安装包。建议先更新后端，再打开手机端。
+
+Docker 默认密码 `tomato123`，改 `docker-compose.yml` 里的 `ADMIN_PASSWORD` 后重建容器。FPK 首次安装默认 `admin`，登录后会被强制要求改密，改完才能进后台功能。
 
 如果 8090 前面有反向代理，应用默认已开启 `TRUST_PROXY=1`，会读取 `X-Forwarded-For`、`X-Real-IP`、`CF-Connecting-IP` 或标准 `Forwarded` 头，Fonu / Lucky / Nginx / NPM / Caddy 都通用。默认只信任本机、内网和 Docker 网段的来源；反代不在这些网段时，用 `TRUSTED_PROXY_IPS=1.2.3.4,10.0.0.0/8` 指定可信反代 IP。直接把 8090 暴露到公网时改回 `TRUST_PROXY=0`，避免伪造请求头绕过登录锁定。
 

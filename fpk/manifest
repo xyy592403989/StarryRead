@@ -1,7 +1,7 @@
 appname=novelsite
-version=2.1.6
+version=2.1.7
 display_name=星空书城
-desc=自建小说阅读站：手机端书城/分类/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
+desc=自建小说阅读站：手机端书城/分类/书架，NAS 本地 TXT/EPUB/PDF 自动扫描入库；后台入口：应用网址末尾加 /admin。使用说明：前后端需配套使用，请先在 NAS 应用中心把后端更新到最新版；手机端旧版再次打开会自动检测到与后端同版本的新包并提示更新，无需手动找安装包。建议先更新后端，再打开手机端。
 source=thirdparty
 platform=all
 install_dep_apps=python312
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.1.6：阅读正文视口固定，工具栏和设置面板显示时不再挤压、缩小文字；页码/时间/电量固定到底部工具栏上方，不再跑到正文下方。
+changelog=2.1.7：阅读页菜单/设置打开时隐藏电池页码，设置面板紧贴底栏不留白；后台精简为站长常用模块，书籍列表可逐本上传封面；新增恐怖分类并排第四、分类可拖动排序；授权目录自动扫描，文件名括号作者自动识别；扫描不再逐本联网找封面，速度大幅提升；安装包统一 StarryRead 命名；应用介绍补充后台入口和前后端更新顺序。

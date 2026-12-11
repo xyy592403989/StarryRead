@@ -73,7 +73,7 @@ $('loginBtn').onclick = async () => {
 };
 
 // ---------- tab ----------
-const TAB_TITLES = { books: '书籍', review: '审核', chapters: '章节', rec: '智能推荐', cats: '分类', collections: '书单',
+const TAB_TITLES = { books: '书籍', review: '审核', chapters: '章节', rec: '推荐', cats: '分类', collections: '书单',
   comments: '评论', users: '用户', stats: '数据', tools: '工具', library: '书库', about: '关于' };
 document.querySelectorAll('.tabs button').forEach(btn => {
   btn.onclick = () => {
@@ -377,14 +377,54 @@ $('fillCovers').onclick = async () => {
 
 // ---------- 书籍 ----------
 let catCache = [];
+let bookCache = [];
+let catDrag = null;
 
 async function loadCats() {
   catCache = await api('/api/admin/categories');
   const opts = '<option value="0">未分类</option>' + catCache.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
   $('b_cat').innerHTML = opts;
-  $('catsTable').innerHTML = `<table><tr><th>ID</th><th>名称</th><th>排序</th><th></th></tr>${
-    catCache.map(c => `<tr><td>${c.id}</td><td>${esc(c.name)}</td><td>${c.sort}</td>
+  $('catsTable').innerHTML = `<table><tr><th style="width:40px"></th><th>名称</th><th style="width:90px"></th></tr>${
+    catCache.map(c => `<tr data-cid="${c.id}"><td><span class="cat-drag" title="按住拖动排序">≡</span></td><td>${esc(c.name)}</td>
       <td><button class="mini" onclick="delCat(${c.id})">删除</button></td></tr>`).join('')}</table>`;
+  bindCatDrag();
+}
+
+function bindCatDrag() {
+  const rows = [...document.querySelectorAll('#catsTable tr[data-cid]')];
+  rows.forEach(row => {
+    const handle = row.querySelector('.cat-drag');
+    if (!handle) return;
+    const end = async () => {
+      if (!catDrag || catDrag.row !== row) return;
+      catDrag = null;
+      row.classList.remove('dragging');
+      const ids = [...document.querySelectorAll('#catsTable tr[data-cid]')].map(r => Number(r.dataset.cid));
+      try {
+        await api('/api/admin/categories/reorder', json('POST', { ids }));
+        $('catMsg').textContent = '分类顺序已保存';
+        await loadCats();
+      } catch (e) { $('catMsg').textContent = '排序保存失败：' + e.message; }
+    };
+    handle.onpointerdown = e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      catDrag = { row };
+      row.classList.add('dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch (err) { }
+    };
+    handle.onpointermove = e => {
+      if (!catDrag || catDrag.row !== row) return;
+      const y = e.clientY;
+      const others = [...document.querySelectorAll('#catsTable tr[data-cid]')];
+      const target = others.find(r => { const b = r.getBoundingClientRect(); return y >= b.top && y <= b.bottom; });
+      if (!target || target === row) return;
+      const rect = target.getBoundingClientRect();
+      if (y < rect.top + rect.height / 2) target.before(row); else target.after(row);
+    };
+    handle.onpointerup = end;
+    handle.onpointercancel = end;
+  });
 }
 
 async function loadReviewBooks() {
@@ -421,6 +461,7 @@ async function loadBooks() {
     const c = catCache.find(x => x.id === id);
     return c ? c.name : ('分类' + id);
   };
+  bookCache = d.items || [];
   $('booksTable').innerHTML = d.items.length ? `<div class="batchbar">
       <select id="bcatSel">${catCache.map(c => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('')}</select>
       <button class="mini" id="bcatGo">批量改分类</button>
@@ -439,9 +480,17 @@ async function loadBooks() {
       <td>${esc(catName(b.category_id))}</td><td>${b.chapter_count}</td>
       <td>
         <button class="mini" data-ed="${b.id}">编辑</button>
+        <button class="mini" data-cov="${b.id}">封面</button>
         <button class="mini" data-st="${b.id}">数据</button>
         <button class="mini" onclick="delBook(${b.id})">删除</button>
       </td></tr>`).join('')}</table>` : '<div class="hint">还没有书</div>';
+  document.querySelectorAll('#booksTable [data-cov]').forEach(btn => btn.onclick = () => {
+    const inp = $('bkCoverFile');
+    if (!inp) return;
+    inp.dataset.bookId = btn.dataset.cov;
+    inp.value = '';
+    inp.click();
+  });
   document.querySelectorAll('#booksTable [data-st]').forEach(b => b.onclick = () => showBookStats(Number(b.dataset.st)));
   document.querySelectorAll('#booksTable [data-ed]').forEach(btn => btn.onclick = () => {
     const b = d.items.find(x => Number(x.id) === Number(btn.dataset.ed));
@@ -591,10 +640,13 @@ function editBook(raw) {
   $('b_tags').value = b.tags || '';
   pubatSet(b.publish_at || '');
   showCover(b.cover || '');
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const m = $('bookModal');
+  if (m) m.classList.add('on');
 }
 
 async function saveBook() {
+  const m = $('bookModal');
+  if (!m || !m.classList.contains('on')) return;
   const body = {
     title: $('b_title').value.trim(), author: $('b_author').value.trim(),
     category_id: Number($('b_cat').value || 0), cover: $('b_cover').value.trim(),
@@ -610,7 +662,7 @@ async function saveBook() {
     const catSel = $('b_cat').selectedOptions[0];
     const catName = catSel ? catSel.textContent : '未分类';
     $('bookMsg').textContent = d.cover && !body.cover ? `已保存（分类：${catName}），并自动配好了封面` : `已保存（分类：${catName}）`;
-    resetBook(); await loadBooks(); loadCoverLib();
+    await loadBooks();
   } catch (e) { $('bookMsg').textContent = '保存失败：' + e.message; }
 }
 function resetBook() {
@@ -634,13 +686,32 @@ async function delBook(id) {
 }
 
 $('saveBook').onclick = saveBook;
-$('resetBook').onclick = resetBook;
+$('bModalClose').onclick = () => { const m = $('bookModal'); if (m) m.classList.remove('on'); };
+$('bookModal').onclick = e => { if (e.target === $('bookModal')) $('bookModal').classList.remove('on'); };
 $('b_cover_file').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   $('bookMsg').textContent = '上传中…';
-  $('b_cover').value = await uploadFile(f);
-  showCover($('b_cover').value);
-  $('bookMsg').textContent = '封面已上传';
+  try {
+    $('b_cover').value = await uploadFile(f);
+    showCover($('b_cover').value);
+    $('bookMsg').textContent = '封面已上传，记得保存书籍';
+  } catch (err) { $('bookMsg').textContent = '上传失败：' + err.message; }
+};
+$('bkCoverFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const id = Number(e.target.dataset.bookId || 0);
+  const b = bookCache.find(x => Number(x.id) === id);
+  if (!b) return;
+  try {
+    const url = await uploadFile(f);
+    await api('/api/admin/books/' + id, json('PUT', {
+      title: b.title, author: b.author || '', category_id: b.category_id || 0,
+      cover: url, intro: b.intro || '', status: b.status || '连载',
+      tags: b.tags || '', publish_at: b.publish_at || ''
+    }));
+    alert('《' + b.title + '》封面已更新');
+    await loadBooks();
+  } catch (err) { alert('封面更新失败：' + err.message); }
 };
 
 // ---------- 书籍文件导入 ----------
@@ -696,7 +767,8 @@ $('importUpload').onclick = async () => {
 $('addCat').onclick = async () => {
   const name = $('cat_name').value.trim();
   if (!name) { $('catMsg').textContent = '名称不能为空'; return; }
-  await api('/api/admin/categories', json('POST', { name, sort: Number($('cat_sort').value || 0) }));
+  const maxSort = catCache.length ? Math.max(...catCache.map(x => Number(x.sort) || 0)) + 1 : 0;
+  await api('/api/admin/categories', json('POST', { name, sort: maxSort }));
   $('cat_name').value = ''; $('catMsg').textContent = '已添加';
   await loadCats();
 };
@@ -962,9 +1034,11 @@ async function loadLibrary() {
     const bd = $('libBookDir'); if (bd && !libPoll) bd.value = c.book_dir || c.dir || '';
     const rec = $('libRec'); if (rec) rec.checked = c.recursive !== false;
     const inc = $('libInc'); if (inc) inc.checked = c.incremental !== false;
+    const au = $('libAuto'); if (au) au.checked = c.auto !== false;
     const okBook = d.book_exists !== false;
     $('libMsg').textContent = (okBook ? '书城目录可访问' : '书城目录不存在（先去应用设置授权）')
-      + (c.last_scan_at ? '；上次扫描：' + c.last_scan_at : '');
+      + (c.last_scan_at ? '；上次扫描：' + c.last_scan_at : '')
+      + (c.auto ? '；自动扫描已开启' : '；自动扫描已关闭');
     $('libStats').innerHTML = `书城 <b>${d.stats.books_text || 0}</b> 本（文件 ${d.stats.files_text || 0} 个）`
       + (d.last && d.last.finished_at ? `；上次扫描新增 ${d.last.added || 0}、更新 ${d.last.updated || 0}、跳过 ${d.last.skipped || 0}、失败 ${d.last.failed || 0}` : '');
     const fd = await api('/api/admin/library/files?limit=80&kind=book');
@@ -978,7 +1052,8 @@ async function saveLibraryDirs() {
     const d = await api('/api/admin/library/config', json('POST', {
       book_dir: $('libBookDir').value.trim(),
       recursive: $('libRec').checked,
-      incremental: $('libInc').checked
+      incremental: $('libInc').checked,
+      auto: $('libAuto') ? $('libAuto').checked : true
     }));
     $('libMsg').textContent = '已保存书城目录：' + d.config.book_dir + (d.book_exists ? '' : '（不可访问）');
   } catch (e) { $('libMsg').textContent = '保存失败：' + e.message; }
@@ -1021,7 +1096,10 @@ async function boot() {
   // 站长拥有全部权限：书籍/章节/审核/工具都保留；编辑账号只隐藏站长级入口
   document.querySelectorAll('.tabs button').forEach(b => {
     if (role !== 'owner' && (b.dataset.tab === 'review' || b.dataset.tab === 'tools')) b.style.display = 'none';
+    if (role === 'owner' && b.dataset.tab === 'chapters') b.style.display = 'none';
   });
+  const chPane = document.getElementById('tab-chapters');
+  if (role === 'owner' && chPane) chPane.style.display = 'none';
   // 书库对编辑也开放，因为上传书籍入口在这里；目录配置/扫描/统计仍只给站长
   document.querySelectorAll('#tab-library .owner-only').forEach(el => { el.style.display = role === 'owner' ? '' : 'none'; });
   api('/api/about').then(d => {
@@ -1031,7 +1109,8 @@ async function boot() {
   $('loginPanel').style.display = 'none';
   $('main').style.display = 'block';
   try {
-    await Promise.all([loadCats(), loadBooks(), loadRec(),  loadCommentsAdmin(1), loadUsersAdmin(1), loadCollections(), loadMailAdmin()]);
+    await loadCats();
+    await Promise.all([loadBooks(), loadRec(), loadCommentsAdmin(1), loadUsersAdmin(1), loadMailAdmin()]);
     loadCoverLib();
     loadTagOps();
     await loadDirs();

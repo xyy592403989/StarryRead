@@ -677,16 +677,34 @@ def fts_init(c):
         print("FTS 不可用，搜索回退 LIKE：", e)
 
 
+DEFAULT_CATEGORIES = ["玄幻", "都市", "仙侠", "恐怖", "科幻", "悬疑", "言情", "历史", "游戏"]
+
+
 def init_db():
     with db() as c:
         c.executescript(SCHEMA)
         if c.execute("SELECT COUNT(*) FROM categories").fetchone()[0] == 0:
-            for i, name in enumerate(["玄幻", "都市", "仙侠", "科幻", "悬疑", "言情", "历史", "游戏"]):
+            for i, name in enumerate(DEFAULT_CATEGORIES):
                 c.execute("INSERT INTO categories(name, sort) VALUES(?,?)", (name, i))
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('cat_order_v217','1')")
+        else:
+            # 2.1.7 一次性把“恐怖”插到第 4 位；之后用户拖动排序不会被重启重置
+            has_mark = c.execute("SELECT 1 FROM settings WHERE key='cat_order_v217'").fetchone()
+            if not has_mark:
+                have = {r["name"] for r in c.execute("SELECT name FROM categories")}
+                for i, name in enumerate(DEFAULT_CATEGORIES):
+                    if name in have:
+                        c.execute("UPDATE categories SET sort=? WHERE name=?", (i, name))
+                    else:
+                        c.execute("INSERT INTO categories(name, sort) VALUES(?,?)", (name, i))
+                c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('cat_order_v217','1')")
         existing = {r["key"] for r in c.execute("SELECT key FROM settings")}
         for k, v in DEFAULT_SETTINGS.items():
             if k not in existing:
                 c.execute("INSERT INTO settings(key, value) VALUES(?,?)", (k, v))
+        if not c.execute("SELECT 1 FROM settings WHERE key='library_auto_v217'").fetchone():
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_auto','1')")
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_auto_v217','1')")
         # 后台密码迁移：老库明文 admin_password → 加密值 + PBKDF2 哈希；新库直接用环境变量或 admin
         legacy_row = c.execute("SELECT value FROM settings WHERE key='admin_password'").fetchone()
         legacy = ((legacy_row["value"] if legacy_row else "") or "").strip()
@@ -1153,6 +1171,67 @@ def download_cover(url):
     return f"/uploads/{name}"
 
 
+def local_cover(title, author=""):
+    """本地生成一张渐变文字封面（毫秒级），扫描导入时不再逐本联网找图。"""
+    title = (title or "未命名").strip()[:36]
+    author = (author or "").strip()[:18]
+    key = hashlib.md5((title + "|" + author).encode("utf-8", "ignore")).hexdigest()[:10]
+    name = f"local_{key}.jpg"
+    out = UPLOAD_DIR / name
+    if out.is_file():
+        return f"/uploads/{name}"
+    try:
+        import colorsys
+        from PIL import Image, ImageDraw, ImageFont
+    except Exception:
+        return ""
+    try:
+        seed = int(key[:8], 16)
+        h1 = (seed % 360) / 360.0
+        h2 = ((seed // 360) % 360) / 360.0
+        c1 = tuple(int(v * 255) for v in colorsys.hsv_to_rgb(h1, 0.52, 0.34))
+        c2 = tuple(int(v * 255) for v in colorsys.hsv_to_rgb(h2, 0.58, 0.20))
+        w, h = 600, 800
+        im = Image.new("RGB", (w, h))
+        px = im.load()
+        for y in range(h):
+            t = y / (h - 1)
+            px_row = tuple(int(c1[i] * (1 - t) + c2[i] * t) for i in range(3))
+            for x in range(w):
+                px[x, y] = px_row
+        d = ImageDraw.Draw(im, "RGBA")
+        d.ellipse((w - 260, -100, w + 180, 340), fill=(255, 255, 255, 22))
+        d.ellipse((-160, h - 280, 260, h + 140), fill=(255, 255, 255, 16))
+        font_paths = [
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        ]
+        fp = next((x for x in font_paths if os.path.exists(x)), "")
+        size = 66 if len(title) <= 18 else (56 if len(title) <= 30 else 46)
+        try:
+            ft = ImageFont.truetype(fp, size) if fp else ImageFont.load_default()
+            fs = ImageFont.truetype(fp, 26) if fp else ImageFont.load_default()
+        except Exception:
+            ft, fs = ImageFont.load_default(), ImageFont.load_default()
+        lines = [title[i:i + 6] for i in range(0, len(title), 6)][:5]
+        if len(lines) == 5 and len(title) > 30:
+            lines[-1] = lines[-1][:6] + "…"
+        txt = "\n".join(lines)
+        bbox = d.multiline_textbbox((0, 0), txt, font=ft, spacing=16, align="center")
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        d.multiline_text(((w - tw) / 2, 250 - th / 2), txt, font=ft, fill=(255, 255, 255, 245), spacing=16, align="center")
+        if author:
+            d.text((w / 2, 690), author, font=fs, fill=(255, 255, 255, 210), anchor="mm")
+        d.text((w / 2, 742), "星空书城", font=fs, fill=(255, 255, 255, 120), anchor="mm")
+        d.rectangle((0, h - 8, w, h), fill=(255, 255, 255, 30))
+        im.save(out, "JPEG", quality=86, optimize=True)
+        return f"/uploads/{name}"
+    except Exception:
+        return ""
+
+
 def auto_cover(title, author=""):
     """找第一张能下载的图，成功返回 /uploads/xxx。"""
     for u in find_cover_urls(title, author):
@@ -1173,6 +1252,8 @@ async def lifespan(_app: FastAPI):
     cleanup_comic_legacy()
     try: start_backup_thread()
     except Exception: pass
+    try: start_library_auto_thread()
+    except Exception as e: print("自动扫描启动失败：", e)
     try:
         start_discovery_responder(
             lambda: {"name": settings_dict().get("site_name") or "星空书城", "version": APP_VERSION},
@@ -1282,7 +1363,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.1.6"
+APP_VERSION = "2.1.7"
 APP_STARTED_AT = time.time()
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
@@ -2659,7 +2740,7 @@ class LibraryConfigIn(BaseModel):
     book_dir: str = ""
     recursive: bool = True
     incremental: bool = True
-    auto: bool = False
+    auto: bool = True
 
 
 class LibraryScanIn(BaseModel):
@@ -2724,12 +2805,10 @@ def admin_library_scan(body: LibraryScanIn, x_admin_token: str = Header(default=
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_recursive',?)", ("1" if body.recursive else "0",))
         c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('library_incremental',?)", ("1" if body.incremental else "0",))
         c.commit()
-    job_id = uuid.uuid4().hex[:12]
-    LIBRARY_ACTIVE_JOB = job_id
-    LIBRARY_JOBS[job_id] = {"job": job_id, "state": "running", "kind": kind, "dir": root, "total": 0, "done": 0,
-                            "added": 0, "updated": 0, "skipped": 0, "failed": 0, "items": [],
-                            "failures": [], "started_at": now(), "finished_at": ""}
-    threading.Thread(target=_library_scan_worker, args=(job_id, root, bool(body.recursive), bool(body.incremental), kind), daemon=True).start()
+    job_id = _spawn_library_scan(root, bool(body.recursive), bool(body.incremental), "manual", kind)
+    if not job_id:
+        old = LIBRARY_JOBS.get(LIBRARY_ACTIVE_JOB)
+        return {"job": LIBRARY_ACTIVE_JOB, "state": "running", "total": old.get("total", 0) if old else 0, "kind": kind}
     return {"job": job_id, "state": "running", "kind": kind, "dir": root}
 
 
@@ -2856,6 +2935,23 @@ def admin_chapter_delete(chapter_id: int, x_admin_token: str = Header(default=""
 class CatIn(BaseModel):
     name: str
     sort: int = 0
+
+
+class CategoryOrderIn(BaseModel):
+    ids: list[int] = []
+
+
+@app.post("/api/admin/categories/reorder")
+def admin_categories_reorder(body: CategoryOrderIn, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token, "owner")
+    ids = [int(x) for x in (body.ids or []) if int(x) > 0]
+    if not ids:
+        raise HTTPException(400, "分类顺序为空")
+    with db() as c:
+        for i, cid in enumerate(ids):
+            c.execute("UPDATE categories SET sort=? WHERE id=?", (i, cid))
+        c.commit()
+    return {"ok": True, "ids": ids}
 
 
 @app.get("/api/admin/categories")
@@ -3219,14 +3315,15 @@ BOOK_EXTS = (".txt", ".md", ".text", ".epub", ".pdf")
 COMIC_EXTS = (".pdf",)
 
 CATEGORY_KEYWORDS = [
-    ("玄幻", ("玄幻", "异世", "斗气", "神魔", "高武", "大陆", "西幻")),
-    ("仙侠", ("仙侠", "修真", "修仙", "飞升", "剑仙", "洪荒", "蜀山")),
-    ("都市", ("都市", "重生", "校园", "职场", "总裁", "兵王", "赘婿", "神医")),
-    ("科幻", ("科幻", "星际", "末世", "机甲", "未来", "赛博", "诸天")),
-    ("悬疑", ("悬疑", "盗墓", "推理", "灵异", "惊悚", "诡秘", "奇闻")),
-    ("历史", ("历史", "三国", "大唐", "大宋", "明朝", "架空", "春秋")),
-    ("言情", ("言情", "甜宠", "豪门", "宠文", "青梅", "虐恋")),
-    ("游戏", ("游戏", "网游", "电竞", "副本", "全服")),
+    ("玄幻", ("玄幻", "异世", "斗气", "神魔", "高武", "西幻", "魔法", "领主", "巨龙", "武魂", "血脉", "斗罗", "斗破", "苍穹", "异火", "神帝", "大帝", "万古", "命名术")),
+    ("都市", ("都市", "重生", "校园", "职场", "总裁", "兵王", "赘婿", "神医", "神豪", "娱乐圈", "官场", "商战", "校花", "异能", "四合院", "上门女婿", "龙王")),
+    ("仙侠", ("仙侠", "修真", "修仙", "飞升", "剑仙", "剑来", "洪荒", "蜀山", "宗门", "渡劫", "灵根", "丹药", "法宝", "道侣", "元婴", "金丹", "仙尊", "仙帝", "长生")),
+    ("恐怖", ("恐怖", "惊悚", "灵异", "怪谈", "凶宅", "诅咒", "怨灵", "阴森", "诡异", "克苏鲁", "规则怪谈", "鬼故事", "见鬼", "招魂", "僵尸", "冥婚", "阴间")),
+    ("科幻", ("科幻", "星际", "末世", "机甲", "未来", "赛博", "诸天", "无限流", "虫族", "飞船", "基因", "人工智能", "废土", "太空", "三体", "深空", "灵境", "宇宙", "机器人", "克隆", "维度")),
+    ("悬疑", ("悬疑", "盗墓", "推理", "侦探", "谜案", "诡秘", "奇闻", "谋杀", "失踪", "案件", "真相", "法医", "鬼吹灯", "摸金", "刑侦", "罪案", "密室", "凶手", "打更")),
+    ("言情", ("言情", "甜宠", "豪门", "宠文", "青梅", "虐恋", "婚恋", "暗恋", "替身", "白月光", "先婚后爱", "恋综")),
+    ("历史", ("历史", "三国", "大唐", "大宋", "明朝", "架空", "春秋", "秦汉", "民国", "皇帝", "丞相", "科举", "朝堂", "抗战", "庆余年", "赘婿", "宰相", "边关")),
+    ("游戏", ("游戏", "网游", "电竞", "副本", "全服", "公会", "玩家", "攻略", "竞技", "职业选手", "虚拟现实", "全息", "BOSS")),
 ]
 
 
@@ -3310,14 +3407,28 @@ def _split_book_text(text):
     return [("第1章", body)] if body else []
 
 
-def _guess_category(title, intro="", folder=""):
+def _guess_category(title, intro="", folder="", sample=""):
+    """按书名/文件夹/正文开头给分类打分；信号太弱就留空，交给人工处理。"""
+    title = title or ""
     folder = folder or ""
-    for name, _ in CATEGORY_KEYWORDS:
-        if name in folder:
-            return name
-    blob = (title or "") + " " + (intro or "") + " " + folder
+    sample = (sample or intro or "")[:3000]
+    scores = {}
     for name, kws in CATEGORY_KEYWORDS:
-        if any(k in blob for k in kws):
+        score = 0
+        for kw in kws:
+            if kw and kw in title:
+                score += 6
+            if kw and kw in folder:
+                score += 4
+            if kw and kw in sample:
+                score += 2
+        if score:
+            scores[name] = score
+    if not scores:
+        return ""
+    best = max(scores.values())
+    for name, kws in CATEGORY_KEYWORDS:
+        if scores.get(name) == best:
             return name
     return ""
 
@@ -3329,27 +3440,88 @@ def _ensure_category(name):
         r = c.execute("SELECT id FROM categories WHERE name=?", (name,)).fetchone()
         if r:
             return r["id"]
-        cur = c.execute("INSERT INTO categories(name, sort) VALUES(?,?)", (name, 0))
+        nxt = c.execute("SELECT COALESCE(MAX(sort),-1)+1 FROM categories").fetchone()[0]
+        cur = c.execute("INSERT INTO categories(name, sort) VALUES(?,?)", (name, nxt))
         return cur.lastrowid
 
 
+_BAD_AUTHOR_TAGS = (
+    "精校", "全本", "完结", "连载", "番外", "txt", "校对", "整理", "未删", "无删",
+    "高清", "收藏", "典藏", "修订", "新版", "旧版", "全集", "合集", "作品", "小说",
+    "文字版", "扫描版", "电子书", "epub", "pdf", "作者", "著者", "原著", "无限流",
+    "系统", "重生", "穿越", "都市", "玄幻", "仙侠", "恐怖", "科幻", "悬疑", "言情",
+    "历史", "游戏", "男频", "女频", "爽文", "甜文", "虐文", "上册", "下册", "中册",
+)
+
+
+def _author_candidate(raw):
+    """从括号/书名后面的文字里判断是不是作者名，不是就返回空。"""
+    s = (raw or "").strip(" -_—·:：")
+    s = re.sub(r"^(?:作者|著者|原著|作\s*者)\s*[:：]\s*", "", s, flags=re.I).strip()
+    s = re.sub(r"\s*(?:著|编著|原著|作品|写)\s*$", "", s, flags=re.I).strip()
+    if not s or len(s) < 2 or len(s) > 24:
+        return ""
+    low = s.lower()
+    if any(tag in low for tag in _BAD_AUTHOR_TAGS):
+        return ""
+    if re.search(r"[0-9０-９，,。；;、/\\|《》<>（）()【】\[\]]", s):
+        return ""
+    if re.search(r"(章|节|集|部|卷|册|话|期|版|篇|季|回|折)$", s):
+        return ""
+    return s
+
+
+def _author_from_bracket(raw):
+    m = re.match(r"^[（(【\[]\s*(.+?)\s*[）)】\]]$", (raw or "").strip())
+    return _author_candidate(m.group(1)) if m else ""
+
+
 def _clean_book_name(filename):
-    """从文件名猜书名和作者：支持《书名》作者、书名 - 作者、书名（作者）"""
+    """从文件名猜书名和作者：支持《书名》作者、书名 - 作者、书名（作者）。"""
     stem = Path(filename).stem.strip()
-    stem = re.sub(r"[【\[（(](精校|全本|完结|TXT|txt|番外)[】\]）)]", "", stem).strip()
-    author = ""
-    m = re.match(r"《(.+?)》\s*([^\s《》]*)$", stem)
+    # 去掉常见的版本/格式括号标签，但不要动作者括号
+    tag_re = re.compile(r"[【\[（(](?:精校版?|全本|完结版?|连载|TXT|txt|番外|校对版?|整理|未删减版?|无删减版?|高清|收藏版|典藏版|电子版|文字版)[】\]）)]", re.I)
+    range_re = re.compile(r"[【\[（(]\s*[0-9０-９]+(?:\s*[-~至—]\s*[0-9０-９]+)?\s*[章节集卷部册回]?\s*[】\]）)]")
+    for _ in range(3):
+        new = tag_re.sub("", stem).strip()
+        new = range_re.sub("", new).strip()
+        if new == stem:
+            break
+        stem = new
+    stem = re.sub(r"[\s._-]*(?:TXT|txt|全本|精校版|完结版|校对版|未删减版|无删减版)\s*$", "", stem).strip()
+
+    m = re.match(r"^《(.+?)》\s*(.*)$", stem)
     if m:
-        return m.group(1).strip(), m.group(2).strip()
-    m = re.match(r"(.+?)[\s\-_—]*作者[：:]\s*(\S+)", stem)
+        title = m.group(1).strip()
+        rest = m.group(2).strip(" -_—")
+        author = _author_candidate(rest) or _author_from_bracket(rest)
+        if author:
+            return title, author
+        return title, ""
+
+    m = re.match(r"^(.+?)\s*[（(【\[]\s*([^（）()【】\[\]]{1,30})\s*[）)】\]]\s*$", stem)
     if m:
-        return m.group(1).strip(" -_—"), m.group(2).strip()
-    for sep in (" - ", "—", " -"):
+        title = m.group(1).strip(" -_—")
+        author = _author_candidate(m.group(2))
+        if author:
+            return title, author
+
+    m = re.match(r"^(.+?)\s*(?:作者|著者|原著)\s*[:：]\s*([^\s]{1,24})\s*$", stem, re.I)
+    if m:
+        title = m.group(1).strip(" -_—")
+        author = _author_candidate(m.group(2))
+        if author:
+            return title, author
+
+    for sep in (" - ", " — "):
         if sep in stem:
             a, b = stem.split(sep, 1)
-            if a.strip() and b.strip() and len(a.strip()) <= 20:
-                return a.strip(), b.strip()
-    return stem, author
+            a, b = a.strip(), b.strip()
+            if a and b and len(a) <= 20:
+                author = _author_candidate(b)
+                if author:
+                    return a, author
+    return stem, ""
 
 
 def _content_hash(text):
@@ -3390,12 +3562,8 @@ def _import_one_impl(title, author, text, folder="", overwrite=False):
     parts = _split_book_text(text)
     if not parts:
         return {"ok": False, "reason": "正文为空"}
-    cat_id = _ensure_category(_guess_category(title, "", folder))
-    cover = ""
-    try:
-        cover = auto_cover(title, author)
-    except Exception:
-        cover = ""
+    cat_id = _ensure_category(_guess_category(title, "", folder, text))
+    cover = local_cover(title, author)
     with db() as c:
         cur = c.execute("INSERT INTO books(title,author,category_id,cover,intro,status,created_at,updated_at,content_hash) "
                         "VALUES(?,?,?,?,?,?,?,?,?)",
@@ -3405,11 +3573,13 @@ def _import_one_impl(title, author, text, folder="", overwrite=False):
             c.execute("INSERT INTO chapters(book_id,idx,title,content,created_at) VALUES(?,?,?,?,?)",
                       (bid, i, ct, cc, now()))
     return {"ok": True, "id": bid, "title": title, "chapters": len(parts),
-            "cover": cover, "category": _guess_category(title, "", folder) or "未分类"}
+            "cover": cover, "category": _guess_category(title, "", folder, text) or "未分类"}
 
 
 LIBRARY_JOBS = {}
 LIBRARY_ACTIVE_JOB = ""
+LIBRARY_AUTO_THREAD = None
+LIBRARY_AUTO_SIG = None
 
 
 IMPORT_LOCK = threading.Lock()
@@ -3438,7 +3608,7 @@ def _library_config() -> dict:
         "dir": book,
         "recursive": (d.get("library_recursive") or "1") == "1",
         "incremental": (d.get("library_incremental") or "1") == "1",
-        "auto": (d.get("library_auto") or "0") == "1",
+        "auto": (d.get("library_auto") or "1") == "1",
         "last_scan_at": d.get("library_last_scan_at") or "",
     }
 
@@ -3545,10 +3715,12 @@ def _library_import_pdf(p: Path, rel: str, folder: str, incremental: bool, row, 
     pages = _pdf_page_count(str(p))
     if pages < 1:
         raise ValueError("PDF 没有页面")
-    cat_id = _ensure_category(_guess_category(title, "", folder))
-    cover = _pdf_cover(str(p))
+    cat_id = _ensure_category(_guess_category(title, "", folder, text))
+    pdf_cover = _pdf_cover(str(p))
     old_id = int(row["book_id"] or 0) if row else 0
     with db() as c:
+        old_book = c.execute("SELECT cover FROM books WHERE id=?", (old_id,)).fetchone() if old_id else None
+        cover = (old_book["cover"] if old_book and old_book["cover"] else "") or pdf_cover
         d = _dup_by_hash(c, h, old_id)
         if d:
             return {"ok": False, "dup": True, "book_id": d["id"], "file": p.name,
@@ -3593,7 +3765,7 @@ def _library_import_pdf_text(p: Path, rel: str, folder: str, incremental: bool, 
     parts = _split_book_text(text)
     if not parts:
         raise ValueError("PDF 没有可提取的正文")
-    cat_id = _ensure_category(_guess_category(title, "", folder))
+    cat_id = _ensure_category(_guess_category(title, "", folder, text))
     cover = _pdf_cover(str(p))
     old_id = int(row["book_id"] or 0) if row else 0
     with db() as c:
@@ -3679,12 +3851,10 @@ def _library_import_file_impl(path: str, folder: str = "", incremental: bool = T
     parts = _split_book_text(text)
     if not parts:
         raise ValueError("正文为空")
-    cat_id = _ensure_category(_guess_category(title, "", folder))
-    try:
-        cover = auto_cover(title, author)
-    except Exception:
-        cover = ""
+    cat_id = _ensure_category(_guess_category(title, "", folder, text))
     with db() as c:
+        old_book = c.execute("SELECT cover FROM books WHERE id=?", (old_id,)).fetchone() if old_id else None
+        cover = (old_book["cover"] if old_book and old_book["cover"] else "") or local_cover(title, author)
         d = _dup_by_hash(c, h, old_id)
         if d:
             return {"ok": False, "dup": True, "book_id": d["id"], "file": p.name,
@@ -3785,6 +3955,81 @@ def _library_scan_worker(job_id: str, root: str, recursive: bool, incremental: b
 
 
 IMPORT_JOBS = {}
+
+
+def _library_scan_signature(root: str, recursive: bool):
+    """目录快照：文件名 + 修改时间 + 大小；用来判断是否有新文件/改动。"""
+    sig = []
+    try:
+        if recursive:
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "@eaDir"]
+                for fn in filenames:
+                    if Path(fn).suffix.lower() not in BOOK_EXTS:
+                        continue
+                    fp = os.path.join(dirpath, fn)
+                    try:
+                        st = os.stat(fp)
+                        sig.append((fp, int(st.st_mtime), int(st.st_size)))
+                    except Exception:
+                        pass
+        else:
+            for fn in os.listdir(root):
+                fp = os.path.join(root, fn)
+                if not os.path.isfile(fp) or Path(fn).suffix.lower() not in BOOK_EXTS:
+                    continue
+                try:
+                    st = os.stat(fp)
+                    sig.append((fp, int(st.st_mtime), int(st.st_size)))
+                except Exception:
+                    pass
+    except Exception:
+        return None
+    return tuple(sorted(sig))
+
+
+def _spawn_library_scan(root: str, recursive: bool, incremental: bool, source: str = "manual", kind: str = "book"):
+    global LIBRARY_ACTIVE_JOB
+    old = LIBRARY_JOBS.get(LIBRARY_ACTIVE_JOB)
+    if old and old.get("state") == "running":
+        return None
+    job_id = uuid.uuid4().hex[:12]
+    LIBRARY_ACTIVE_JOB = job_id
+    LIBRARY_JOBS[job_id] = {"job": job_id, "state": "running", "kind": kind, "dir": root,
+                            "source": source, "total": 0, "done": 0, "added": 0, "updated": 0,
+                            "skipped": 0, "failed": 0, "items": [], "failures": [],
+                            "started_at": now(), "finished_at": ""}
+    threading.Thread(target=_library_scan_worker,
+                     args=(job_id, root, bool(recursive), bool(incremental), kind), daemon=True).start()
+    return job_id
+
+
+def _library_auto_loop():
+    """后台轮询授权目录：有新增/改动就自动扫描入库。"""
+    global LIBRARY_AUTO_SIG
+    while True:
+        try:
+            cfg = _library_config()
+            root = cfg.get("book_dir") or ""
+            if cfg.get("auto") and root and os.path.isdir(root):
+                sig = _library_scan_signature(root, bool(cfg.get("recursive")))
+                if sig and sig != LIBRARY_AUTO_SIG:
+                    jid = _spawn_library_scan(root, bool(cfg.get("recursive")), bool(cfg.get("incremental")), "auto")
+                    if jid:
+                        LIBRARY_AUTO_SIG = sig
+            else:
+                LIBRARY_AUTO_SIG = None
+        except Exception as e:
+            print("自动扫描异常：", e)
+        time.sleep(20)
+
+
+def start_library_auto_thread():
+    global LIBRARY_AUTO_THREAD
+    if LIBRARY_AUTO_THREAD and LIBRARY_AUTO_THREAD.is_alive():
+        return
+    LIBRARY_AUTO_THREAD = threading.Thread(target=_library_auto_loop, daemon=True)
+    LIBRARY_AUTO_THREAD.start()
 
 
 def _import_worker(job_id, files, overwrite):

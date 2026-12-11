@@ -955,3 +955,9 @@ body.rd-panel .rd-status{opacity:0!important;visibility:hidden!important}
 body.rd-hide-stats .rd-status{display:none!important}
 body.rd-hide-stats .reader2 .rd-status,
 body.rd-hide-stats .reader2.imm .rd-status{display:none!important}
+
+/* 2.1.7 阅读页：只有沉浸阅读时显示底部状态条；唤出菜单/设置面板时隐藏，避免电池页码一直挂在正文下 */
+.reader2:not(.imm) .rd-status{display:none!important}
+.reader2.imm .rd-status{display:flex!important}
+/* 设置面板贴到底部功能键上方，去掉面板与底栏之间的空白 */
+body.rd-panel .rdset-box{margin-bottom:calc(72px + env(safe-area-inset-bottom))!important}

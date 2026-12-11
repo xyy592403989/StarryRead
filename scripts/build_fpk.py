@@ -1,7 +1,7 @@
 """组装飞牛 FPK 应用包（按 x86 / arm 分别出包）。
 
 用法：
-    python scripts/build_fpk.py            # 生成 dist/novelsite-<version>-x86.fpk 和 -arm.fpk
+    python scripts/build_fpk.py            # 生成 dist/StarryRead-<version>-x86.fpk 和 -arm.fpk
 
 流程：
 1. 把 app/ 同步到 fpk/app，并把 packaging/ui 生成为 app/ui
@@ -107,7 +107,7 @@ def build_with_fnpack(src: Path, platform: str):
     subprocess.run(cmd, cwd=src, check=True)
     for item in src.glob("*.fpk"):
         DIST.mkdir(exist_ok=True)
-        out = DIST / f"novelsite-{VERSION}-{platform}.fpk"
+        out = DIST / f"StarryRead-{VERSION}-{platform}.fpk"
         shutil.move(str(item), out)
         print(f"[3/4] 已生成 {out}（{out.stat().st_size // 1024} KB）")
         return out
@@ -116,7 +116,7 @@ def build_with_fnpack(src: Path, platform: str):
 
 def build_tar(src: Path, platform: str):
     DIST.mkdir(exist_ok=True)
-    out = DIST / f"novelsite-{VERSION}-{platform}.fpk"
+    out = DIST / f"StarryRead-{VERSION}-{platform}.fpk"
     print(f"[3/4] {platform}: 未检测到 fnpack，按目录规范打 tar.gz")
     files = sorted(p for p in src.rglob("*") if p.is_file())
     with tarfile.open(out, "w:gz") as tar:

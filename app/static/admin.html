@@ -73,6 +73,23 @@
     .topbar h1{font-size:17px}
     .row2{grid-template-columns:1fr}
   }
+
+  body{font-size:15px}
+  .tabs button{font-size:15px;padding:11px 13px}
+  .panel h3{font-size:17px}
+  label{font-size:14px}
+  input,textarea,select{font-size:15px;padding:11px 13px}
+  .btn2{font-size:14.5px}
+  table{font-size:14px}
+  th{font-size:12.5px;padding:10px 9px}
+  td{padding:10px 9px}
+  .mini{font-size:13px;padding:5px 11px}
+  .hint{font-size:13px}
+  .cat-drag{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;border-radius:7px;background:#f2f4f7;color:#666;cursor:grab;touch-action:none;user-select:none;font-size:16px;letter-spacing:1px}
+  .cat-drag:active{cursor:grabbing;background:#ffe8df;color:var(--brand)}
+  #catsTable tr.dragging td{background:#fff6f1;opacity:.7}
+  #catsTable table{font-size:14px}
+  #catsTable td{padding:10px 8px}
 </style>
 </head>
 <body>
@@ -82,10 +99,9 @@
     <nav class="tabs">
       <button class="on" data-tab="books"><i>📚</i>书籍</button>
       <button data-tab="review"><i>✅</i>审核</button>
-      <button data-tab="rec"><i>✨</i>智能推荐</button>
+      <button data-tab="rec"><i>✨</i>推荐</button>
       <button data-tab="chapters"><i>📄</i>章节</button>
       <button data-tab="cats"><i>🏷️</i>分类</button>
-      <button data-tab="collections"><i>🗂️</i>书单</button>
       <button data-tab="comments"><i>💬</i>评论</button>
       <button data-tab="users"><i>👤</i>用户</button>
       <button data-tab="stats"><i>📈</i>数据</button>
@@ -122,54 +138,12 @@
 
 <div id="tab-books" class="tabpane">
       <div class="panel">
-        <h3>新增 / 编辑书籍</h3>
-        <input type="hidden" id="b_id">
-        <div class="row2">
-          <div><label>书名</label><input id="b_title" placeholder="书名"></div>
-          <div><label>作者</label><input id="b_author" placeholder="作者"></div>
-        </div>
-        <div class="row2">
-          <div><label>分类</label><select id="b_cat"></select></div>
-          <div><label>状态</label><select id="b_status"><option>连载</option><option>完结</option></select></div>
-          <div style="min-width:240px"><label>标签（空格或逗号分隔，最多 6 个）</label><input id="b_tags" placeholder="都市 爽文 悬疑"></div>
-          <div style="min-width:330px"><label>定时上架（不选年份＝立即上架）</label>
-            <div class="pubat">
-              <select id="b_pubY" title="年"></select>
-              <select id="b_pubM" title="月"></select>
-              <select id="b_pubD" title="日"></select>
-              <select id="b_pubH" title="时"></select>
-              <select id="b_pubMi" title="分"></select>
-            </div>
-            <div class="hint" id="b_pubPreview" style="margin-top:4px">立即上架</div>
-          </div>
-        </div>
-        <label>封面图片 <span class="hint" style="display:inline">（留空保存时自动上网找同名书籍的封面）</span></label>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <input id="b_cover" placeholder="可留空，自动找封面" style="flex:1;min-width:180px">
-          <button class="btn2 gray" id="findCover" style="padding:9px 12px">自动找封面</button>
-          <input type="file" id="b_cover_file" accept="image/*" style="width:150px;padding:6px">
-        </div>
-        <div id="coverPreview"></div>
-        <label>简介</label>
-        <textarea id="b_intro" style="min-height:80px"></textarea>
-        <div class="btnline">
-          <button class="btn2" id="saveBook">保存书籍</button>
-          <button class="btn2 gray" id="resetBook">清空</button>
-        </div>
-        <div class="ok" id="bookMsg"></div>
-      </div>
-      <div class="panel">
         <h3>书籍列表</h3>
+        <input type="file" id="bkCoverFile" accept="image/*" style="display:none">
         <div class="btnline" style="margin:0 0 10px">
           <button class="btn2 gray" id="fillCovers">给没封面的书自动补封面</button>
         </div>
         <div id="booksTable"></div>
-      </div>
-
-      <div class="panel">
-        <h3>本地封面库</h3>
-        <div class="hint" style="margin:0 0 10px">上传的封面会自动压成 webp（长边 800，约 100KB）。点一张图即填到上面的「封面图片」，再去保存。数字是被几本书在用。</div>
-        <div id="coverLib" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px"></div>
       </div>
 
       <div class="panel">
@@ -214,7 +188,7 @@
       <div class="panel">
         <h3>推荐策略</h3>
         <label style="display:flex;align-items:center;gap:8px">
-          <input type="checkbox" id="rec_on" checked style="width:auto"> 开启智能推荐（关闭则只按人气排）
+          <input type="checkbox" id="rec_on" checked style="width:auto"> 开启推荐（关闭则只按人气排）
         </label>
         <div class="row2">
           <div><label>同类偏好权重（读者看过的品类加权）</label><input id="rec_cat" type="number" step="0.5" value="3"></div>
@@ -238,28 +212,11 @@
     <div id="tab-cats" class="tabpane" style="display:none">
       <div class="panel">
         <h3>新增分类</h3>
-        <div class="row2">
-          <div><label>名称</label><input id="cat_name"></div>
-          <div><label>排序</label><input id="cat_sort" type="number" value="0"></div>
-        </div>
+        <div><label>名称</label><input id="cat_name" placeholder="例如 恐怖"></div>
         <div class="btnline"><button class="btn2" id="addCat">添加</button></div>
         <div class="ok" id="catMsg"></div>
       </div>
-      <div class="panel"><h3>分类列表</h3><div id="catsTable"></div></div>
-    </div>
-
-    <div id="tab-collections" class="tabpane" style="display:none">
-      <div class="panel">
-        <h3>书单 <span class="hint" style="display:inline">（手机端「书单」频道显示，按自己的口味给书友编榜单）</span></h3>
-        <div class="btnline" style="margin:0 0 10px">
-          <input id="cl_title" placeholder="书单名，如「熬夜也要看完的 5 本」" style="min-width:260px">
-          <input id="cl_intro" placeholder="一句话介绍（可留空）" style="min-width:240px">
-          <button class="btn2" id="clAdd">新建书单</button>
-          <button class="btn2 gray" id="clRefresh">刷新</button>
-        </div>
-        <div id="clList"></div>
-        <div class="ok" id="clMsg"></div>
-      </div>
+      <div class="panel"><h3>分类列表</h3><div class="hint" style="margin:0 0 10px">按住左侧「≡」上下拖动即可排序，松手自动保存；不用再填序号。</div><div id="catsTable"></div></div>
     </div>
 
     <div id="tab-comments" class="tabpane" style="display:none">
@@ -418,7 +375,7 @@
           <button class="btn2" id="importUpload">上传并导入</button>
         </div>
         <label class="hint" style="display:flex;align-items:center;gap:6px;margin:10px 0 0"><input type="checkbox" id="importOver" style="width:auto"> 同名书整本覆盖（勾选后会删掉旧书与该书评论）</label>
-        <div class="hint" style="margin-top:10px">方式二扫描 NAS 文件夹：用下方「扫描书城」按钮，扫描前先在「应用设置 → 可访问文件」授权目录。同名书已存在会自动跳过；书名按文件名识别，分类按书名/文件夹名自动匹配。</div>
+        <div class="hint" style="margin-top:10px">方式二扫描 NAS 文件夹：把 TXT/EPUB 放进已授权目录，开启「自动扫描」后会定时入库；也可用「扫描书城」手动扫描。书名括号里的作者会自动识别，分类按书名/文件夹/正文开头自动匹配，拿不准的留「未分类」由你手动改。</div>
         <datalist id="dirList"></datalist>
         <div class="ok" id="importMsg"></div>
         <div id="importResult"></div>
@@ -439,6 +396,7 @@
         <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px">
           <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="libRec" style="width:auto"> 含子文件夹</label>
           <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="libInc" style="width:auto"> 增量扫描（文件没变就跳过）</label>
+          <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="libAuto" style="width:auto"> 自动扫描（目录新增/改动时自动入库）</label>
           <button class="mini gray" id="libRefresh">刷新结果</button>
         </div>
         <div class="hint" id="libMsg"></div>
@@ -498,6 +456,37 @@
 </div>
   </main>
 </div>
+<div class="modal" id="bookModal">
+  <div class="modal-body">
+    <h3>编辑书籍</h3>
+    <input type="hidden" id="b_id">
+    <div class="row2">
+      <div><label>书名</label><input id="b_title" placeholder="书名"></div>
+      <div><label>作者</label><input id="b_author" placeholder="作者"></div>
+    </div>
+    <div class="row2">
+      <div><label>分类</label><select id="b_cat"></select></div>
+      <div><label>状态</label><select id="b_status"><option>连载</option><option>完结</option></select></div>
+    </div>
+    <label>标签（空格或逗号分隔，最多 6 个）</label><input id="b_tags" placeholder="都市 爽文 悬疑">
+    <label>定时上架（不选年份＝立即上架）</label>
+    <div class="pubat">
+      <select id="b_pubY" title="年"></select><select id="b_pubM" title="月"></select><select id="b_pubD" title="日"></select><select id="b_pubH" title="时"></select><select id="b_pubMi" title="分"></select>
+    </div>
+    <div class="hint" id="b_pubPreview" style="margin-top:4px">立即上架</div>
+    <label>封面图片</label>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input id="b_cover" placeholder="上传后自动填入，也可粘贴图片地址" style="flex:1;min-width:180px">
+      <button class="btn2 gray" id="findCover" style="padding:9px 12px">自动找封面</button>
+      <input type="file" id="b_cover_file" accept="image/*" style="width:150px;padding:6px">
+    </div>
+    <div id="coverPreview"></div>
+    <label>简介</label><textarea id="b_intro" style="min-height:80px"></textarea>
+    <div class="btnline"><button class="btn2" id="saveBook">保存书籍</button><button class="btn2 gray" id="bModalClose">关闭</button></div>
+    <div class="ok" id="bookMsg"></div>
+  </div>
+</div>
+
 <script src="/static/admin.js?v=__VER__"></script>
 
 
