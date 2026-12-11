@@ -734,6 +734,45 @@ const isAndroid = () => { try { return !!window.AndroidTTS; } catch (e) { return
 const engineLabel = k => ({ auto: '自动（本地优先）', local: '本地离线引擎', edge: 'Edge 在线语音', baidu: '在线合成' }[k] || '自动（本地优先）');
 let ttsOptsCache = null;
 function ttsModelLabel(n) { return String(n || '').replace(/^models\//, '').replace(/\.onnx$/i, '').replace(/\//g, ' · '); }
+
+let ttsSpkCache = {};
+async function mountTtsSpeakerBox(host, model) {
+  if (!host) return;
+  host.innerHTML = '<div class="set-note">正在读取这个模型的音色数…</div>';
+  const key = String(model || '');
+  let count = ttsSpkCache[key];
+  if (!count) {
+    count = await ttsSpeakerCount(model);
+    if (count) ttsSpkCache[key] = count;
+  }
+  if (!host.isConnected) return;
+  if (!count) { host.innerHTML = '<div class="set-note">音色数读取失败，仍会使用默认音色。</div>'; return; }
+  if (count <= 1) { host.innerHTML = '<div class="set-note">这个模型只有 1 个音色。</div>'; return; }
+  const cur = ttsSidClamp(ttsCfg().sid, count);
+  setTtsSid(cur);
+  host.innerHTML = '<div class="set-hd-sub">音色编号<small>共 ' + count + ' 个，编号 0～' + (count - 1) + '</small></div>'
+    + '<div class="set-row" style="display:flex;align-items:center;gap:10px;cursor:default">'
+    + '<span id="ttsSidLabel" style="flex:1">第 ' + (cur + 1) + ' 个音色</span>'
+    + '<input id="ttsSidInput" type="number" min="0" max="' + (count - 1) + '" value="' + cur + '" style="width:86px;padding:8px 6px;border:1px solid #d9d9df;border-radius:8px;text-align:center;font-size:15px">'
+    + '<button class="set-btn" id="ttsSidTest" style="flex:none;width:auto;height:36px;margin:0;padding:0 14px;border-radius:18px">试听</button></div>'
+    + '<div class="set-note">编号从 0 开始；改完直接生效。多说话人模型可以逐个试听挑一个。</div>';
+  const input = document.getElementById('ttsSidInput');
+  const test = document.getElementById('ttsSidTest');
+  if (input) input.onchange = () => {
+    const n = ttsSidClamp(input.value, count);
+    input.value = n;
+    setTtsSid(n);
+    const label = document.getElementById('ttsSidLabel');
+    if (label) label.textContent = '第 ' + (n + 1) + ' 个音色';
+    toast('已选择第 ' + (n + 1) + ' 个音色');
+  };
+  if (test) test.onclick = () => {
+    try {
+      const a = new Audio(ttsUrl('这是当前音色的试听。'));
+      a.play().catch(() => toast('试听失败，请稍后再试'));
+    } catch (e) { toast('试听失败'); }
+  };
+}
 async function ttsOptions() {
   if (ttsOptsCache) return ttsOptsCache;
   try {
@@ -969,7 +1008,8 @@ async function openVoiceSettings() {
         : '<div class="set-note">还没有本地模型库。到后台「语音听书」上传 piper 模型包，或在服务器上自建语音服务后填写地址。</div>';
       return '<div class="set-hd-sub">本地模型库' + (models.length ? '<i class="val">共 ' + models.length + ' 个</i>' : '') + '</div>'
         + '<div class="set-list">' + (models.length ? '<button class="set-row" data-model=""><span>自动选择</span><i class="val">' + (cur.model ? '' : '<b class="tick">✓</b>') + '</i></button>' + row : '') + '</div>'
-        + (opt.local && opt.local.installed ? '' : '<div class="set-note">本地引擎未安装，选择后会自动回落到在线语音。</div>');
+        + (opt.local && opt.local.installed ? '' : '<div class="set-note">本地引擎未安装，选择后会自动回落到在线语音。</div>')
+        + '<div id="vcSpk"></div>';
     }
     const vs = (opt.edge && opt.edge.voices) || [];
     return '<div class="set-hd-sub">在线音色' + (opt.edge && opt.edge.available ? '' : '<i class="val">服务器未装 edge-tts</i>') + '</div>'
@@ -996,6 +1036,7 @@ async function openVoiceSettings() {
         render(); toast('已选择音色');
       };
     });
+    if (ttsCfg().engine !== 'edge') mountTtsSpeakerBox(document.getElementById('vcSpk'), ttsCfg().model);
   };
   render();
   m.querySelectorAll('#vcEng .set-chip').forEach(c => {
@@ -1489,8 +1530,10 @@ async function openVoiceSheet() {
       rows.push('<button class="vrow' + (dv === v.n ? ' sel' : '') + '" data-kind="dual" data-v="' + esc(v.n) + '"><b>' + esc(v.n) + '</b><span>对话用 · ' + esc(v.l || '') + '</span></button>');
     });
   }
+  if (cfg.engine === 'local' && models.length) rows.push('<div id="rdSpk"></div>');
   const list = document.getElementById('rdVoiceList');
   list.innerHTML = rows.length ? rows.join('') : '<div class="empty">没找到可用音色，请先用手机系统安装中文语音包</div>';
+  mountTtsSpeakerBox(document.getElementById('rdSpk'), cfg.model);
   list.querySelectorAll('.vrow').forEach(b => {
     b.onclick = () => {
       const kind = b.getAttribute('data-kind'), val = b.getAttribute('data-v');
@@ -1500,6 +1543,7 @@ async function openVoiceSheet() {
       } else if (kind === 'local') {
         setStore('novel:ttsModel', val);
         setStore('novel:ttsEngine', 'local');
+        mountTtsSpeakerBox(document.getElementById('rdSpk'), val);
       } else if (kind === 'dual') {
         if (val) { setStore('novel:ttsDialogVoice', val); toast('双音色已开启：对话换音色'); }
         else { localStorage.removeItem('novel:ttsDialogVoice'); toast('已关闭双音色'); }
@@ -1514,6 +1558,7 @@ async function openVoiceSheet() {
       }
       list.querySelectorAll('.vrow').forEach(x => x.classList.remove('sel'));
       b.classList.add('sel');
+      if (kind !== 'local') { const sp = document.getElementById('rdSpk'); if (sp) sp.innerHTML = ''; }
       toast('已切换音色');
       if (tts.playing) {
         tts.mode = ttsMode();

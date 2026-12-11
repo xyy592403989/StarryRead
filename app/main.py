@@ -1137,7 +1137,7 @@ def site_info():
     return d
 
 
-APP_VERSION = "2.0.5"
+APP_VERSION = "2.0.6"
 APK_PAGE = "https://github.com/xyy592403989/StarryRead/releases/latest"
 APK_DIR = BASE / "apk"
 APK_DL = ("https://github.com/xyy592403989/StarryRead/releases/download/v%s/"
@@ -1550,13 +1550,9 @@ def _vits_pick(name=""):
     return packs[0]
 
 
-def _vits_tts(text, spd, model_name=""):
-    """用 sherpa-onnx 直接跑 VITS 模型包（常驻内存，避免每句重新加载 100MB 模型）。"""
-    m = _vits_pick(model_name)
-    if not m:
-        return None
+def _vits_load(m):
+    """加载/复用 VITS 模型；最多常驻 2 个，避免多个大模型占满内存。"""
     try:
-        import numpy as np
         import sherpa_onnx
     except Exception:
         return None
@@ -1564,32 +1560,64 @@ def _vits_tts(text, spd, model_name=""):
     key = (str(on), on.stat().st_mtime, str(d / "tokens.txt"), str(d / "lexicon.txt"))
     with _VITS_LOCK:
         tts = _VITS_CACHE.get(key)
-        if tts is None:
-            try:
-                cfg = sherpa_onnx.OfflineTtsConfig(
-                    model=sherpa_onnx.OfflineTtsModelConfig(
-                        vits=sherpa_onnx.OfflineTtsVitsModelConfig(
-                            model=str(on),
-                            lexicon=str(d / "lexicon.txt"),
-                            tokens=str(d / "tokens.txt"),
-                            dict_dir=str(d / "dict") if (d / "dict").is_dir() else "",
-                            data_dir=str(d),
-                        ),
-                        num_threads=2,
-                        debug=False,
-                        provider="cpu",
-                    ),
-                    max_num_sentences=1,
-                )
-                tts = sherpa_onnx.OfflineTts(cfg)
-            except Exception:
-                return None
-            # 只常驻最近用的 2 个模型，避免 5 个 100MB 模型占满内存
-            if len(_VITS_CACHE) >= 2:
-                _VITS_CACHE.pop(next(iter(_VITS_CACHE)), None)
-            _VITS_CACHE[key] = tts
+        if tts is not None:
+            return tts
         try:
-            audio = tts.generate(str(text), sid=0, speed=max(0.5, min(2.0, float(spd) / 5.0)))
+            cfg = sherpa_onnx.OfflineTtsConfig(
+                model=sherpa_onnx.OfflineTtsModelConfig(
+                    vits=sherpa_onnx.OfflineTtsVitsModelConfig(
+                        model=str(on),
+                        lexicon=str(d / "lexicon.txt"),
+                        tokens=str(d / "tokens.txt"),
+                        dict_dir=str(d / "dict") if (d / "dict").is_dir() else "",
+                        data_dir=str(d),
+                    ),
+                    num_threads=max(2, min(4, os.cpu_count() or 2)),
+                    debug=False,
+                    provider="cpu",
+                ),
+                max_num_sentences=1,
+            )
+            tts = sherpa_onnx.OfflineTts(cfg)
+        except Exception:
+            return None
+        if len(_VITS_CACHE) >= 2:
+            _VITS_CACHE.pop(next(iter(_VITS_CACHE)), None)
+        _VITS_CACHE[key] = tts
+        return tts
+
+
+def _vits_speakers(model_name=""):
+    """返回模型说话人数；单说话人返回 1。"""
+    m = _vits_pick(model_name)
+    if not m:
+        return 0
+    tts = _vits_load(m)
+    if tts is None:
+        return 0
+    try:
+        return max(1, int(tts.num_speakers or 1))
+    except Exception:
+        return 1
+
+
+def _vits_tts(text, spd, model_name="", sid=0):
+    """用 sherpa-onnx 直接跑 VITS 模型包（常驻内存，避免每句重新加载 100MB 模型）。"""
+    m = _vits_pick(model_name)
+    if not m:
+        return None
+    try:
+        import numpy as np
+    except Exception:
+        return None
+    tts = _vits_load(m)
+    if tts is None:
+        return None
+    with _VITS_LOCK:
+        try:
+            n = max(1, int(tts.num_speakers or 1))
+            sid = max(0, min(int(sid or 0), n - 1))
+            audio = tts.generate(str(text), sid=sid, speed=max(0.5, min(2.0, float(spd) / 5.0)))
         except Exception:
             return None
     try:
@@ -1605,9 +1633,9 @@ def _vits_tts(text, spd, model_name=""):
         return None
 
 
-def _engine_tts(text, spd, model_name=""):
+def _engine_tts(text, spd, model_name="", sid=0):
     """跑站内本地离线引擎（模型包由后台上传），返回音频字节或 None。"""
-    got = _vits_tts(text, spd, model_name)
+    got = _vits_tts(text, spd, model_name, sid)
     if got:
         return got
     runner = _engine_runner()
@@ -1762,6 +1790,12 @@ def admin_tts_engine_remove(x_admin_token: str = Header(default="")):
     return tts_engine_status()
 
 
+@app.get("/api/tts/speakers")
+def tts_speakers(model: str = ""):
+    """多说话人模型可选音色数（首次会加载模型，约 1~2 秒）。"""
+    return {"model": model or "", "speakers": _vits_speakers(model)}
+
+
 @app.get("/api/tts/options")
 def tts_options():
     """手机端「语音配置」用：可选的本地模型库 + Edge 音色。"""
@@ -1788,7 +1822,7 @@ def _tts_response(data, ext, key):
 
 
 @app.get("/api/tts")
-def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice: str = "", model: str = ""):
+def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice: str = "", model: str = "", sid: int = 0):
     """朗读音频。engine=local（本地离线引擎/自建地址）| edge（Edge 在线语音）| baidu；auto 走本地优先。"""
     if not rate_allow("tts:" + (client_ip(request) or "?"), 30):
         raise HTTPException(429, "语音合成太频繁，请稍后再试")
@@ -1811,14 +1845,14 @@ def api_tts(request: Request, t: str = "", spd: int = 5, engine: str = "", voice
         got = None
         if kind == "local":
             if tts_engine_status()["installed"]:
-                got = _engine_tts(text, spd, local_model)
+                got = _engine_tts(text, spd, local_model, sid)
             elif (cfg.get("tts_local_url") or "").strip():
                 got = _local_tts(text, spd)
         elif kind == "edge":
             got = _edge_tts(text, spd, edge_voice)
         if got:
             data, ext = got
-            key = hashlib.md5(("%s|%s|%d|%s" % (kind, local_model or edge_voice, spd, text)).encode("utf-8")).hexdigest()
+            key = hashlib.md5(("%s|%s|%d|%d|%s" % (kind, local_model or edge_voice, spd, sid, text)).encode("utf-8")).hexdigest()
             return _tts_response(data, ext, key)
 
     spd_b = min(7, spd)

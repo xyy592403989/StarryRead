@@ -213,6 +213,7 @@ function ttsCfg() {
     engine: localStorage.getItem('novel:ttsEngine') || 'auto',
     voice: localStorage.getItem('novel:ttsEdgeVoice') || '',
     model: localStorage.getItem('novel:ttsModel') || '',
+    sid: Math.max(0, Number(localStorage.getItem('novel:ttsSid') || 0) || 0),
   };
 }
 function ttsUrl(text) {
@@ -221,6 +222,7 @@ function ttsUrl(text) {
   if (c.engine && c.engine !== 'auto') u += '&engine=' + encodeURIComponent(c.engine);
   if (c.engine === 'edge' && c.voice) u += '&voice=' + encodeURIComponent(c.voice);
   if (c.engine === 'local' && c.model) u += '&model=' + encodeURIComponent(c.model);
+  if (c.engine === 'local') u += '&sid=' + encodeURIComponent(String(c.sid || 0));
   return u;
 }
 const TTS_CACHE_NAME = 'novel-tts-v1';
@@ -235,13 +237,33 @@ function ttsCacheWarm(text) {
   } catch (e) { }
 }
 
+function ttsSpeakersUrl(model) {
+  return '/api/tts/speakers?model=' + encodeURIComponent(String(model || ''));
+}
+async function ttsSpeakerCount(model) {
+  try {
+    const r = await fetch(ttsSpeakersUrl(model), { headers: { 'Accept': 'application/json' } });
+    if (!r.ok) return 0;
+    const d = await r.json();
+    return Number(d.speakers || 0);
+  } catch (e) { return 0; }
+}
+function ttsSidClamp(n, count) {
+  const max = Math.max(0, (Number(count) || 1) - 1);
+  return Math.min(max, Math.max(0, Math.round(Number(n) || 0)));
+}
+function setTtsSid(n) {
+  localStorage.setItem('novel:ttsSid', String(Math.max(0, Math.round(Number(n) || 0))));
+  ttsPre = null;
+}
+
 function serverSpeakLine(text) {
   const t = (text || '').trim();
   if (!t) { window.__ttsLineDone(); return; }
   // 直接播放已经预取好的 Audio 对象，不要把它的 src 再赋给新对象。
   // 重新赋 src 会触发新一轮解码/缓冲，句间就会空 1~2 秒。
   let a = null;
-  if (ttsPre && ttsPre.dataset && ttsPre.dataset.txt === t && ttsPre.readyState >= 2) {
+  if (ttsPre && ttsPre.dataset && ttsPre.dataset.key === ttsUrl(t) && ttsPre.readyState >= 2) {
     a = ttsPre;
     ttsPre = null;
   }
@@ -265,7 +287,7 @@ function serverSpeakLine(text) {
   if (nx && nx.t) {
     ttsPre = new Audio();
     ttsPre.preload = 'auto';
-    ttsPre.dataset.txt = nx.t;
+    ttsPre.dataset.key = ttsUrl(nx.t);
     ttsPre.src = ttsUrl(nx.t);
     try { ttsPre.load(); } catch (e) { }
   } else ttsPre = null;

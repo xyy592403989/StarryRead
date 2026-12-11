@@ -1,5 +1,5 @@
 appname=novelsite
-version=2.0.5
+version=2.0.6
 display_name=星空书城
 desc=自建小说漫画阅读站：手机端书城/漫画/书架，NAS 本地 TXT/EPUB/PDF 扫描入库，后台管理
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=8090
 checkport=true
 disable_authorization_path=false
 ctl_stop=true
-changelog=2.0.5：语音模型可直接授权 NAS 目录，后台填路径即可使用；漫画改为全屏单页、左右滑动翻页。
+changelog=2.0.6：多说话人语音模型可选 187/804 个音色编号；本地模型自动用更多 CPU 线程，听书合成更快。
