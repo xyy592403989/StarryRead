@@ -1272,8 +1272,10 @@ def health():
 @app.get("/api/site")
 def site_info():
     d = settings_dict()
-    # 后台密码、TTS 本地 token/地址绝不能出现在公开接口里
+    # 后台密码、TTS 本地 token/地址、邮件服务凭据绝不能出现在公开接口里
     for k in ("admin_password", "admin_password_enc", "admin_pwd_hash", "tts_local_token", "tts_local_url"):
+        d.pop(k, None)
+    for k in [k for k in d if k.startswith("smtp_")]:
         d.pop(k, None)
     d["need_pwd_change"] = "1" if admin_password_weak() else "0"
     d.setdefault("user_reg", "1")
